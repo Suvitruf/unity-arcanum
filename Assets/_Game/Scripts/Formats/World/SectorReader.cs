@@ -110,7 +110,10 @@ namespace Arcanum.Formats.World
         {
             public int Version;                                // the 0xAA00NN placeholder (-1 if not present)
             public int TileScriptCount;                        // per-tile triggered scripts
+            public int TileScriptOffset = -1;                  // byte offset of the tile-script count (−1 if none)
             public int SectorScriptNum;                        // sector-wide script number (0 = none)
+            public uint SectorScriptFlags;                     // sector script's persistent local flags (Script.hdr.flags)
+            public uint SectorScriptCounters;                  // sector script's four packed counters (Script.hdr.counters)
             public int TownMapInfo;                            // sector → town-map link
             public int AptitudeAdjustment;                     // magick/tech aptitude bias of the sector
             public int LightScheme;                            // day/night lighting scheme id
@@ -136,13 +139,16 @@ namespace Arcanum.Formats.World
             o += 4;
             if (v != 0xAA0000) // tile-scripts
             {
+                s.TileScriptOffset = o;
                 s.TileScriptCount = ReadI32(b, o);
                 o += 4;
                 o += s.TileScriptCount * TileScriptNodeSize;
             }
 
-            if (v >= 0xAA0002) // sector-script (Script: hdr 8 + num 4)
+            if (v >= 0xAA0002) // sector-script (Script: hdr.flags 4 + hdr.counters 4 + num 4)
             {
+                s.SectorScriptFlags = (uint)ReadI32(b, o);
+                s.SectorScriptCounters = (uint)ReadI32(b, o + 4);
                 s.SectorScriptNum = ReadI32(b, o + 8);
                 o += ScriptStructSize;
             }
@@ -169,6 +175,48 @@ namespace Arcanum.Formats.World
 
             s.ObjectListOffset = o;
             return s;
+        }
+
+        /// <summary>One per-tile triggered script (engine <c>TileScriptListNodeSerializedData</c>): fires when a
+        /// critter steps onto the tile. <see cref="TileId"/> = <c>x | (y&lt;&lt;6)</c> within the 64×64 sector
+        /// (<c>TILE_MAKE</c>); <see cref="Flags"/>/<see cref="Counters"/> are the script's persistent local
+        /// flags + four packed counters (<c>Script.hdr</c>).</summary>
+        public readonly struct TileScriptEntry
+        {
+            public readonly int TileId;      // x | (y<<6), 0–4095
+            public readonly int ScriptNum;   // scr/<num>*.scr (0 = none)
+            public readonly uint Flags;       // Script.hdr.flags — persistent local flags
+            public readonly uint Counters;    // Script.hdr.counters — four packed 8-bit counters
+
+            public TileScriptEntry(int tileId, int scriptNum, uint flags, uint counters)
+            {
+                TileId = tileId; ScriptNum = scriptNum; Flags = flags; Counters = counters;
+            }
+
+            public int TileX => TileId & 0x3F;
+            public int TileY => (TileId >> 6) & 0x3F;
+        }
+
+        /// <summary>The sector's tile scripts (empty when the sector has none). Node layout (0x18):
+        /// <c>flags(4) id(4) scr{hdr.flags(4) hdr.counters(4) num(4)} next(4)</c>.</summary>
+        public static System.Collections.Generic.List<TileScriptEntry> ReadTileScripts(byte[] sectorBytes)
+        {
+            var list = new System.Collections.Generic.List<TileScriptEntry>();
+            SectorSections s = ReadSections(sectorBytes);
+            if (s.TileScriptOffset < 0 || s.TileScriptCount <= 0) return list;
+
+            int o = s.TileScriptOffset + 4; // past the count
+            for (int i = 0; i < s.TileScriptCount; i++)
+            {
+                if (o + TileScriptNodeSize > sectorBytes.Length) break;
+                int id = ReadI32(sectorBytes, o + 4);
+                uint flags = (uint)ReadI32(sectorBytes, o + 8);
+                uint counters = (uint)ReadI32(sectorBytes, o + 12);
+                int num = ReadI32(sectorBytes, o + 16);
+                if (num > 0) list.Add(new TileScriptEntry(id, num, flags, counters));
+                o += TileScriptNodeSize;
+            }
+            return list;
         }
 
         /// <summary>

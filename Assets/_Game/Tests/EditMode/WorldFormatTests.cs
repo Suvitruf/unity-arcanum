@@ -18,7 +18,8 @@ namespace Arcanum.Formats.Tests
         // Minimal .sec: 0 lights, 4096 zero tiles, empty roof, placeholder + sections, optional block mask,
         // then the trailing object count.
         private static byte[] BuildSector(int version, int tileScripts = 0, int sectorScriptNum = 0,
-                                          int townMap = 0, int aptitude = 0, int lightScheme = 0, byte[] blockMask = null, int objectCount = 0)
+                                          int townMap = 0, int aptitude = 0, int lightScheme = 0, byte[] blockMask = null,
+                                          int objectCount = 0, byte[] tileNodeBytes = null)
         {
             using var ms = new MemoryStream();
             using var w = new BinaryWriter(ms);
@@ -29,7 +30,7 @@ namespace Arcanum.Formats.Tests
             if (version != 0xAA0000)
             {
                 w.Write(tileScripts);                  // tile-script count
-                w.Write(new byte[tileScripts * 0x18]); // nodes (zeroed)
+                w.Write(tileNodeBytes ?? new byte[tileScripts * 0x18]); // node bytes (or zeroed)
             }
 
             if (version >= 0xAA0002)
@@ -67,6 +68,43 @@ namespace Arcanum.Formats.Tests
             Assert.That(s.AptitudeAdjustment, Is.EqualTo(-1));
             Assert.That(s.LightScheme, Is.EqualTo(3));
             Assert.That(s.BlockMaskOffset, Is.GreaterThan(0)); // 0xAA0004 has a block section
+        }
+
+        [Test]
+        public void ReadTileScriptsParsesEntries()
+        {
+            // Two nodes (0x18 each): flags(4) id(4) scr{hdr.flags(4) hdr.counters(4) num(4)} next(4).
+            // Node A: tile (3,5) → id = 3 | (5<<6) = 323, script 77, flags 0x2, counters 0x0100.
+            // Node B: tile (0,0) → id 0, script 0 (no script → skipped by the reader).
+            using var ms = new MemoryStream();
+            using var w = new BinaryWriter(ms);
+            void Node(int flags, int id, uint hf, uint hc, int num, int next)
+            { w.Write(flags); w.Write(id); w.Write(hf); w.Write(hc); w.Write(num); w.Write(next); }
+            Node(0, 3 | (5 << 6), 0x2u, 0x0100u, 77, 0);
+            Node(0, 0, 0u, 0u, 0, 0); // num 0 → dropped
+            byte[] nodes = ms.ToArray();
+
+            var list = SectorReader.ReadTileScripts(
+                BuildSector(V4, tileScripts: 2, tileNodeBytes: nodes));
+            Assert.That(list.Count, Is.EqualTo(1)); // the num-0 node is skipped
+            Assert.That(list[0].TileId, Is.EqualTo(3 | (5 << 6)));
+            Assert.That(list[0].TileX, Is.EqualTo(3));
+            Assert.That(list[0].TileY, Is.EqualTo(5));
+            Assert.That(list[0].ScriptNum, Is.EqualTo(77));
+            Assert.That(list[0].Flags, Is.EqualTo(0x2u));
+            Assert.That(list[0].Counters, Is.EqualTo(0x0100u));
+        }
+
+        [Test]
+        public void SectorScriptFlagsAndCountersAreParsed()
+        {
+            // The sector-script Script is hdr.flags, hdr.counters, num — the reader must read num at +8, not +0.
+            // BuildSector writes 0/0 for the header, so a correct offset yields num 42 (not the header zeros).
+            byte[] sec = BuildSector(0xAA0002, sectorScriptNum: 42);
+            SectorReader.SectorSections s = SectorReader.ReadSections(sec);
+            Assert.That(s.SectorScriptNum, Is.EqualTo(42));
+            Assert.That(s.SectorScriptFlags, Is.EqualTo(0u));    // BuildSector writes 0 for the header
+            Assert.That(s.SectorScriptCounters, Is.EqualTo(0u));
         }
 
         [Test]
@@ -121,6 +159,25 @@ namespace Arcanum.Formats.Tests
             var list = new List<KeyValuePair<int, string>>();
             foreach (var (k, v) in e) list.Add(new KeyValuePair<int, string>(k, v));
             return new MesFile(list);
+        }
+
+        [Test]
+        public void LocationRotation_SnapsToEightDirections()
+        {
+            // engine location_rot (0x4B8D50): (sx, sy) → rotation, the minor axis dropped below half the major.
+            Assert.AreEqual(4, LocationMath.Rotation(0, 0, 5, 5));
+            Assert.AreEqual(3, LocationMath.Rotation(0, 0, 0, 5));
+            Assert.AreEqual(5, LocationMath.Rotation(0, 0, 5, 0));
+            Assert.AreEqual(2, LocationMath.Rotation(0, 0, -5, 5));
+            Assert.AreEqual(1, LocationMath.Rotation(0, 0, -5, 0));
+            Assert.AreEqual(6, LocationMath.Rotation(0, 0, 5, -5));
+            Assert.AreEqual(7, LocationMath.Rotation(0, 0, 0, -5));
+            Assert.AreEqual(0, LocationMath.Rotation(0, 0, -5, -5));
+            Assert.AreEqual(5, LocationMath.Rotation(3, 3, 3, 3), "no delta");
+            Assert.AreEqual(5, LocationMath.Rotation(0, 0, 10, 4), "minor axis under half the major is dropped");
+            Assert.AreEqual(4, LocationMath.Rotation(0, 0, 10, 5));
+            Assert.AreEqual(3, LocationMath.Rotation(0, 0, 2, 10));
+            Assert.AreEqual(10, LocationMath.Distance(0, 0, -10, 4));
         }
     }
 }
