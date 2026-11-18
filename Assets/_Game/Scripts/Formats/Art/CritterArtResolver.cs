@@ -31,7 +31,6 @@ namespace Arcanum.Formats.Art
         private const int BodyHuman = 0, BodyDwarf = 1, BodyHalfling = 2, BodyElf = 4; // BodyStrs indices
         private const int GenderFemale = 0, GenderMale = 1;                            // GenderCodes indices ('F','M')
         internal const int WeaponSword = 3, WeaponTwoHandedSword = 7;
-        private const int AnimStand = 0, AnimExplode = 25;
 
         /// <summary>Weapon filename code, with the two-handed-sword-with-shield → sword special case (name.c).</summary>
         internal static char WeaponCode(int weapon, int shield)
@@ -39,8 +38,17 @@ namespace Arcanum.Formats.Art
 
         public static CritterArtResolver Create() => new CritterArtResolver();
 
+        /// <summary>The engine's missing-art table (<see cref="MissingArtTable.Probe"/>). When set, an
+        /// animation/weapon pair that does not ship for the body is substituted the way the engine does;
+        /// when null only the fixed per-animation weapon/shield rewrite applies.</summary>
+        public MissingArtTable MissingArt { get; set; }
+
         /// <summary>Path for a critter art id. <paramref name="forceStand"/> overrides the anim to the idle/STAND pose.</summary>
-        public string Resolve(uint artId, bool forceStand = false)
+        public string Resolve(uint artId, bool forceStand = false) => ResolveCore(artId, forceStand, MissingArt, true);
+
+        // allowBodyFallback = our non-engine "female non-human → the race's male body" remap; the missing-art
+        // probe turns it off so the table matches the engine's.
+        internal string ResolveCore(uint artId, bool forceStand, MissingArtTable missing, bool allowBodyFallback)
         {
             if (ArtId.Type(artId) != ArtId.TypeCritter) return null;
 
@@ -49,7 +57,7 @@ namespace Arcanum.Formats.Art
             int gender = (int)((artId >> 27) & 1);
             int shield = (int)((artId >> 19) & 1);
             int weapon = (int)(artId & 0xF);
-            int anim = forceStand ? AnimStand : (int)((artId >> 6) & 0x1F);
+            int anim = forceStand ? MissingArtTable.AnimStand : (int)((artId >> 6) & 0x1F);
 
             if (bodyType >= BodyStrs.Length || armor >= ArmorStrs.Length || weapon >= WeaponCodes.Length)
                 return null;
@@ -62,23 +70,26 @@ namespace Arcanum.Formats.Art
             if (gender == GenderFemale)
             {
                 if (bodyType == BodyElf) bodyType = BodyHuman;       // elf female → human female (engine)
-                else if (bodyType != BodyHuman) gender = GenderMale; // dwarf/halfling/half-ogre female → race's male body
+                else if (allowBodyFallback && bodyType != BodyHuman) gender = GenderMale; // → race's male body
             }
 
-            if (armor == ArmorPlate || armor == ArmorPlateClassic)
+            bool plate = armor == ArmorPlate || armor == ArmorPlateClassic;
+            if (plate)
             {
                 if (bodyType == BodyElf) bodyType = BodyHuman;
                 else if (bodyType == BodyHalfling) bodyType = BodyDwarf;
             }
 
-            // Plate armour uses a genderless body; EXPLODE uses the "XX" genderless gibs set.
-            char genderCode;
-            if (armor == ArmorPlate || armor == ArmorPlateClassic) genderCode = GenderCodes[2];
-            else genderCode = GenderCodes[gender];
+            // name_normalize_aid (name.c:648): substitute a missing animation, then apply the per-animation
+            // weapon/shield rewrite. Plate is looked up as the male body.
+            missing?.FixCritter((plate ? GenderMale : gender) + 2 * bodyType, ref anim, ref weapon);
+            MissingArtTable.NormalizeWield(anim, ref weapon, ref shield);
 
+            // Plate armour uses a genderless body; EXPLODE uses the "XX" genderless gibs set.
+            char genderCode = plate ? GenderCodes[2] : GenderCodes[gender];
             string bodyStr = BodyStrs[bodyType];
             string armorStr;
-            if (anim == AnimExplode)
+            if (anim == MissingArtTable.AnimExplode)
             {
                 armorStr = "XX";
                 genderCode = GenderCodes[2];
@@ -86,10 +97,7 @@ namespace Arcanum.Formats.Art
             else armorStr = ArmorStrs[armor];
 
             char shieldCode = ShieldCodes[shield];
-            char weaponCode = (weapon == WeaponTwoHandedSword && shield == 1)
-                ? WeaponCodes[WeaponSword]
-                : WeaponCodes[weapon];
-
+            char weaponCode = WeaponCode(weapon, shield);
             char animChar = (char)('a' + anim);
             return $"art/critter/{bodyStr}{genderCode}/{bodyStr}{genderCode}{armorStr}{shieldCode}{weaponCode}{animChar}.art"
                 .ToLowerInvariant();
@@ -124,18 +132,35 @@ namespace Arcanum.Formats.Art
         public MonsterArtResolver(MesFile monsterMes) => _names = monsterMes;
         public static MonsterArtResolver FromMes(MesFile monsterMes) => new MonsterArtResolver(monsterMes);
 
-        public string Resolve(uint artId, bool forceStand = true)
+        /// <summary>Number of entries in <c>monster.mes</c> — the engine's monster-art count.</summary>
+        internal int NameCount => _names != null ? _names.Count : 0;
+
+        /// <summary>The engine's missing-art table; see <see cref="CritterArtResolver.MissingArt"/>.</summary>
+        public MissingArtTable MissingArt { get; set; }
+
+        public string Resolve(uint artId, bool forceStand = true) => ResolveCore(artId, forceStand, MissingArt);
+
+        internal string ResolveCore(uint artId, bool forceStand, MissingArtTable missing)
         {
             if (ArtId.Type(artId) != ArtId.TypeMonster) return null;
-            string name = _names?.Get((int)((artId >> 23) & 0x1F)); // MONSTER_ID_SPECIE_SHIFT 23
+            int specie = (int)((artId >> 23) & 0x1F); // MONSTER_ID_SPECIE_SHIFT 23
+            string name = _names?.Get(specie);
             if (string.IsNullOrEmpty(name)) return null;
             int armor = (int)((artId >> 20) & 0x7); // MONSTER_ID_ARMOR_SHIFT 20 (3 bits)
             int shield = (int)((artId >> 19) & 1);
             int weapon = (int)(artId & 0xF);
             if (armor >= CritterArtResolver.ArmorStrs.Length || weapon >= CritterArtResolver.WeaponCodes.Length) return null;
-            // Idle 'a' by default; for combat anims honour the anim bits (6–10) so walk/attack animate.
-            char animChar = forceStand ? 'a' : (char)('a' + ((artId >> 6) & 0x1F));
-            return $"art/monster/{name}/{name}{CritterArtResolver.ArmorStrs[armor]}{CritterArtResolver.ShieldCodes[shield]}{CritterArtResolver.WeaponCode(weapon, shield)}{animChar}.art"
+            // Idle by default; for combat anims honour the anim bits (6–10) so walk/attack animate.
+            int anim = forceStand ? MissingArtTable.AnimStand : (int)((artId >> 6) & 0x1F);
+
+            // name_normalize_aid MONSTER branch (name.c:747), then the "XX" armour string for the explosion
+            // (name.c:985).
+            missing?.FixMonster(specie, ref anim, ref weapon);
+            MissingArtTable.NormalizeWield(anim, ref weapon, ref shield);
+            string armorStr = anim == MissingArtTable.AnimExplode ? "XX" : CritterArtResolver.ArmorStrs[armor];
+
+            char animChar = (char)('a' + anim);
+            return $"art/monster/{name}/{name}{armorStr}{CritterArtResolver.ShieldCodes[shield]}{CritterArtResolver.WeaponCode(weapon, shield)}{animChar}.art"
                 .ToLowerInvariant();
         }
     }
@@ -152,17 +177,32 @@ namespace Arcanum.Formats.Art
         public UniqueNpcArtResolver(MesFile uniqueMes) => _names = uniqueMes;
         public static UniqueNpcArtResolver FromMes(MesFile uniqueMes) => new UniqueNpcArtResolver(uniqueMes);
 
-        public string Resolve(uint artId, bool forceStand = true)
+        /// <summary>Number of entries in <c>unique_npc.mes</c> — the engine's unique-NPC art count.</summary>
+        internal int NameCount => _names != null ? _names.Count : 0;
+
+        /// <summary>The engine's missing-art table; see <see cref="CritterArtResolver.MissingArt"/>.</summary>
+        public MissingArtTable MissingArt { get; set; }
+
+        public string Resolve(uint artId, bool forceStand = true) => ResolveCore(artId, forceStand, MissingArt);
+
+        internal string ResolveCore(uint artId, bool forceStand, MissingArtTable missing)
         {
             if (ArtId.Type(artId) != ArtId.TypeUniqueNpc) return null;
             // Unique-NPC num has its OWN layout (tig art.c: UNIQUE_NPC_ID_NUM_SHIFT=20, MAX_NUM=256), NOT the
             // generic ArtId.Num (shift 19) — using that resolved e.g. Victoria/Clarisse to the 'PH1uw' placeholder.
-            string name = _names?.Get((int)((artId >> 20) & 0xFF));
+            int num = (int)((artId >> 20) & 0xFF);
+            string name = _names?.Get(num);
             if (string.IsNullOrEmpty(name)) return null;
             int shield = (int)((artId >> 19) & 1);
             int weapon = (int)(artId & 0xF);
             if (weapon >= CritterArtResolver.WeaponCodes.Length) return null;
-            char animChar = forceStand ? 'a' : (char)('a' + ((artId >> 6) & 0x1F));
+            int anim = forceStand ? MissingArtTable.AnimStand : (int)((artId >> 6) & 0x1F);
+
+            // name_normalize_aid UNIQUE_NPC branch (name.c:783).
+            missing?.FixUniqueNpc(num, ref anim, ref weapon);
+            MissingArtTable.NormalizeWield(anim, ref weapon, ref shield);
+
+            char animChar = (char)('a' + anim);
             return $"art/unique_npc/{name}/{name}{CritterArtResolver.ShieldCodes[shield]}{CritterArtResolver.WeaponCode(weapon, shield)}{animChar}.art"
                 .ToLowerInvariant();
         }

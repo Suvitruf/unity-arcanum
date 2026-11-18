@@ -19,6 +19,15 @@ namespace Arcanum.Formats.Art
         /// <summary>Generic art "number" for types that index a name table (scenery, etc.).</summary>
         public static int Num(uint artId) => (int)((artId >> NumShift) & (MaxNum - 1));
 
+        // Monster art-id: the species is 5 bits (32 species) at bit 23 (tig art.c
+        // tig_art_monster_id_specie_get, MONSTER_ID_SPECIE_SHIFT = 23).
+        private const int MonsterSpecieShift = 23, MonsterSpecieMask = 0x1F;
+
+        /// <summary>The monster species of a MONSTER art id (the <c>SCT_OBJ_IS_MONSTER_OF_TYPE</c> value); -1
+        /// if the art isn't a monster.</summary>
+        public static int MonsterSpecie(uint artId) =>
+            Type(artId) == TypeMonster ? (int)((artId >> MonsterSpecieShift) & MonsterSpecieMask) : -1;
+
         // Item art-id disposition (ITEM_ID_DISPOSITION_SHIFT=12, 2 bits): which representation of the item.
         public const int ItemDispositionGround = 0, ItemDispositionInventory = 1, ItemDispositionPaperdoll = 2;
         private const int ItemDispositionShift = 12;
@@ -27,6 +36,46 @@ namespace Arcanum.Formats.Art
         /// the inventory icon from the ground art this way — same item, the compact cell-shaped frame).</summary>
         public static uint WithItemDisposition(uint artId, int disposition)
             => (artId & ~(0x3u << ItemDispositionShift)) | (((uint)disposition & 0x3u) << ItemDispositionShift);
+
+        /// <summary>Ports <c>tig_art_num_set</c> (tig art.c 0x502780): replaces the art "number" using the
+        /// type-specific shift/width (ITEM 17/11-bit, UNIQUE_NPC 20/8-bit, INTERFACE 16/12-bit, generic
+        /// 19/9-bit). TILE/WALL/CRITTER/MONSTER ids carry no number — returns 0 like the engine; a value
+        /// past the type's range returns the id unchanged.</summary>
+        public static uint NumSet(uint artId, uint value)
+        {
+            uint max, mask;
+            int shift;
+            switch (Type(artId))
+            {
+                case TypeTile:
+                case TypeWall:
+                case TypeCritter:
+                case TypeMonster:
+                    return 0;
+                case TypeUniqueNpc:
+                    max = 256; mask = 0xFFu << 20; shift = 20;    // UNIQUE_NPC_ID_NUM_SHIFT / MAX_NUM
+                    break;
+                case TypeItem:
+                    max = ItemMaxNum(artId); mask = 0x7FFu << 17; shift = 17;
+                    break;
+                case TypeInterface:
+                    max = 4096; mask = 0xFFFu << 16; shift = 16;  // INTERFACE_ID_NUM_SHIFT / MAX_NUM
+                    break;
+                default:
+                    max = MaxNum; mask = (uint)(MaxNum - 1) << NumShift; shift = NumShift;
+                    break;
+            }
+            return value < max ? (artId & ~mask) | (value << shift) : artId;
+        }
+
+        // sub_502830: weapons, ammo and torso armor keep a 20-entry number space; other items 1000.
+        private static uint ItemMaxNum(uint artId)
+        {
+            int itemType = (int)(artId & 0xF);                              // ITEM_ID_TYPE_SHIFT 0
+            if (itemType == 0 || itemType == 1) return 20;                  // WEAPON / AMMO
+            if (itemType == 2 && ((artId >> 14) & 0x7) == 0) return 20;     // ARMOR at COVERAGE_TORSO
+            return 1000;
+        }
     }
 
     /// <summary>
@@ -59,6 +108,14 @@ namespace Arcanum.Formats.Art
             if (string.IsNullOrEmpty(name)) return null;
             return ("art/scenery/" + name).ToLowerInvariant();
         }
+
+        /// <summary>Builds a scenery art id (mirrors <c>tig_art_scenery_id_create</c>, tig art.c:2068) for objects
+        /// whose art is assigned in code rather than proto data — the <c>BP_*</c> basic prototypes (proto.c), e.g.
+        /// Wall of Fire = num 0x65, type 15. Frame/rotation/palette are 0 for these static objects.</summary>
+        public static uint MakeArtId(int num, int subType)
+            => ((uint)ArtId.TypeScenery << 28)
+             | (((uint)num & 0x1FFu) << 19)                    // ART_ID_NUM_SHIFT (generic num)
+             | (((uint)subType & 0x1Fu) << SceneryTypeShift);  // SCENERY_ID_TYPE_SHIFT
     }
 
     /// <summary>

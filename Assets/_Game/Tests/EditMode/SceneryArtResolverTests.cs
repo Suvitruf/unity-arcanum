@@ -21,6 +21,25 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void NumSet_UsesTypeSpecificShiftAndRange()
+        {
+            // tig_art_num_set port: generic (scenery) num sits at >>19 (9 bits)…
+            uint scenery = (4u << 28) | (2u << 19) | (4u << 6);
+            Assert.That(ArtId.Num(ArtId.NumSet(scenery, 7)), Is.EqualTo(7));
+            Assert.That(ArtId.NumSet(scenery, 7) & ~(0x1FFu << 19), Is.EqualTo(scenery & ~(0x1FFu << 19))); // other bits kept
+            Assert.That(ArtId.NumSet(scenery, 512), Is.EqualTo(scenery));  // out of range → unchanged
+            // …ITEM at >>17 (11 bits; weapons/ammo/torso-armor cap at 20, other items 1000)…
+            uint scroll = (6u << 28) | (30u << 17) | (5u << 0);            // item type 5 = SCROLL, num 30
+            Assert.That((ArtId.NumSet(scroll, 80) >> 17) & 0x7FF, Is.EqualTo(80));
+            uint weapon = (6u << 28) | (3u << 17);                         // item type 0 = WEAPON
+            Assert.That(ArtId.NumSet(weapon, 21), Is.EqualTo(weapon));     // weapon range is 20
+            // …UNIQUE_NPC at >>20 (8 bits); CRITTER ids carry no num (engine returns 0).
+            uint npc = (13u << 28) | (9u << 20);
+            Assert.That((ArtId.NumSet(npc, 42) >> 20) & 0xFF, Is.EqualTo(42));
+            Assert.That(ArtId.NumSet(2u << 28, 1), Is.EqualTo(0u));
+        }
+
+        [Test]
         public void ContainerKeyIsThousandTimesTypePlusNum()
         {
             // type 7 = CONTAINER; container type at bits 6–10; num at >>19. key = 1000*type + num.

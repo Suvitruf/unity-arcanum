@@ -4,8 +4,9 @@ namespace Arcanum.Formats.Art
 {
     /// <summary>
     /// A single 24-bit palette colour. ART palettes store four bytes per entry
-    /// in <c>R, G, B, X</c> order (the fourth byte is unused). Palette index 0
-    /// is the engine's colour key and is treated as fully transparent.
+    /// as a little-endian tig_color, i.e. <c>B, G, R, X</c> on disk (the fourth
+    /// byte is unused); <see cref="ArtReader"/> swizzles to R/G/B here. Palette
+    /// index 0 is the engine's colour key and is treated as fully transparent.
     /// </summary>
     public readonly struct ArtColor
     {
