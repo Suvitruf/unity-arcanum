@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 
 namespace Arcanum.Formats.Objects
 {
@@ -44,6 +43,8 @@ namespace Arcanum.Formats.Objects
 
         /// <summary>The prototype's dialog number (<c>OBJ_F_SCRIPTS</c>); 0 = none. NPC dialog usually lives here.</summary>
         public int DialogNum { get; }
+
+        public List<ObjectScriptAttachment> ScriptAttachments { get; internal set; }
 
         /// <summary>The prototype's <c>SAP_USE</c> script number (<c>OBJ_F_SCRIPTS</c>); 0 = none. Door
         /// teleporters often carry their script on the prototype.</summary>
@@ -94,6 +95,14 @@ namespace Arcanum.Formats.Objects
 
         public int WillKosScriptNum { get; internal set; }
 
+        /// <summary><c>SAP_DYING</c> / <c>SAP_ENTER_COMBAT</c> / <c>SAP_NEW_SECTOR</c> scripts (0 = none).</summary>
+        public int DyingScriptNum { get; internal set; }
+        public int ResurrectScriptNum { get; internal set; }
+
+        public int EnterCombatScriptNum { get; internal set; }
+
+        public int NewSectorScriptNum { get; internal set; }
+
         /// <summary><c>OBJ_F_NPC_FLAGS</c> (<c>ONF_*</c>: KOS, KOS_OVERRIDE, FENCE, …); null if unset.</summary>
         public int? NpcFlags { get; internal set; }
 
@@ -107,9 +116,19 @@ namespace Arcanum.Formats.Objects
         /// <summary><c>OBJ_F_NPC_ORIGIN</c> — the home town/area id; null if unset.</summary>
         public int? Origin { get; internal set; }
 
+        /// <summary><c>OBJ_F_NPC_STANDPOINT_DAY</c> — packed home tile 6:00–20:59; null if unset.</summary>
+        public long? StandpointDay { get; internal set; }
+
+        /// <summary><c>OBJ_F_NPC_STANDPOINT_NIGHT</c> — packed home tile 21:00–5:59; null if unset.</summary>
+        public long? StandpointNight { get; internal set; }
+
+        /// <summary><c>OBJ_F_CRITTER_TELEPORT_MAP</c> — the map the standpoints live on; null if unset.</summary>
+        public int? TeleportMap { get; internal set; }
+
         /// <summary><c>OBJ_F_NPC_EXPERIENCE_WORTH</c> — the prototype's authored kill-XP worth (engine awards
         /// <c>20 × worth / 100</c>); null if unset.</summary>
         public int? ExperienceWorth { get; internal set; }
+        public int? ExperiencePool { get; internal set; }
 
         /// <summary><c>OBJ_F_NAME</c> — the prototype's name index (engine <c>SCT_OBJ_IS_NAMED</c>); null if unset.</summary>
         public int? NameIndex { get; internal set; }
@@ -144,6 +163,13 @@ namespace Arcanum.Formats.Objects
 
         public int? SpellMana { get; internal set; }
 
+        public int? ManaStore { get; internal set; }
+
+        public uint? SpellFlags { get; internal set; }
+
+        /// <summary>Merchant/container stock generator (<c>rules/InvenSource.mes</c> set id); null/0 = none.</summary>
+        public int? InventorySource { get; internal set; }
+
         /// <summary><c>OBJ_F_ARMOR_AC_ADJ</c> — the AC bonus an armour prototype grants; null otherwise.</summary>
         public int? ArmorAc { get; internal set; }
 
@@ -160,6 +186,13 @@ namespace Arcanum.Formats.Objects
         /// <summary>Base max HP (<c>OBJ_F_HP_PTS</c>) — combined with an instance's <c>HpDamage</c> to tell if a
         /// critter is dead; null if unset on the prototype.</summary>
         public int? HpPoints { get; internal set; }
+        public int? HpAdjustment { get; internal set; }
+        public int? GenericFlags { get; internal set; }
+        public int? GenericUsageBonus { get; internal set; }
+        public int? GenericUsageCountRemaining { get; internal set; }
+        public int? NpcWait { get; internal set; }
+        public byte[] NpcLeader { get; internal set; }
+        public List<string> FollowerOids { get; internal set; }
 
         /// <summary><c>OBJ_F_ITEM_FLAGS</c> (<c>OIF_*</c>) / <c>OBJ_F_GOLD_QUANTITY</c>; null if not an item / gold.</summary>
         public int? ItemFlags { get; internal set; }
@@ -173,6 +206,9 @@ namespace Arcanum.Formats.Objects
         public int? CritterFlags2 { get; internal set; }
         public int? Portrait { get; internal set; }
 
+        /// <summary><c>OBJ_F_CRITTER_DESCRIPTION_UNKNOWN</c> — the unmet display name (see the instance reader).</summary>
+        public int? DescriptionUnknown { get; internal set; }
+
         /// <summary><c>OBJ_F_NPC_FACTION</c> — the prototype's faction; null for non-NPCs.</summary>
         public int? Faction { get; internal set; }
 
@@ -180,6 +216,9 @@ namespace Arcanum.Formats.Objects
         public int? PortalFlags { get; internal set; }
 
         public int? ContainerFlags { get; internal set; }
+
+        /// <summary><c>OBJ_F_TRAP_FLAGS</c>; null when inherited/unavailable.</summary>
+        public int? TrapFlags { get; internal set; }
         public int? LockDifficulty { get; internal set; }
         public int? KeyId { get; internal set; }
 
@@ -248,16 +287,22 @@ namespace Arcanum.Formats.Objects
                     new ObjectProtoInfo(protoNumber, p.Type, p.CurrentArtId ?? 0u, p.Description, p.Flags, p.DialogNum, p.InvAid, p.Weight ?? 0, p.Worth ?? 0, p.Weapon, p.LightAid, p.LightColor,
                         p.SceneryFlags, p.UseScriptNum, p.ExamineScriptNum, p.HeartbeatScriptNum, p.FirstHeartbeatScriptNum)
                     {
+                        ScriptAttachments = p.ScriptAttachments,
                         ReactionBase = p.ReactionBase,
                         RetailPriceMultiplier = p.RetailPriceMultiplier,
                         BuyObjectScriptNum = p.BuyObjectScriptNum,
                         DialogOverrideNum = p.DialogOverrideNum,
                         WillKosScriptNum = p.WillKosScriptNum,
+                        DyingScriptNum = p.DyingScriptNum,
+                        ResurrectScriptNum = p.ResurrectScriptNum,
+                        EnterCombatScriptNum = p.EnterCombatScriptNum,
+                        NewSectorScriptNum = p.NewSectorScriptNum,
                         NpcFlags = p.NpcFlags,
                         AiData = p.AiData,
                         SocialClass = p.SocialClass,
                         Origin = p.Origin,
                         ExperienceWorth = p.ExperienceWorth,
+                        ExperiencePool = p.ExperiencePool,
                         NameIndex = p.NameIndex,
                         StatBase = p.StatBase,
                         SpellTech = p.SpellTech,
@@ -269,25 +314,40 @@ namespace Arcanum.Formats.Objects
                         ItemDiscipline = p.ItemDiscipline,
                         ItemSpell = p.ItemSpell,
                         SpellMana = p.SpellMana,
+                        ManaStore = p.ManaStore,
+                        SpellFlags = p.SpellFlags,
+                        InventorySource = p.InventorySource,
                         ArmorAc = p.ArmorAc,
                         BasicSkills = p.BasicSkills,
                         TechSkills = p.TechSkills,
                         Resistances = p.Resistances,
                         ArmorResist = p.ArmorResist,
                         HpPoints = p.HpPoints,
+                        HpAdjustment = p.HpAdjustment,
+                        GenericFlags = p.GenericFlags,
+                        GenericUsageBonus = p.GenericUsageBonus,
+                        GenericUsageCountRemaining = p.GenericUsageCountRemaining,
+                        NpcWait = p.NpcWait,
+                        NpcLeader = p.NpcLeader,
+                        FollowerOids = p.FollowerOids,
                         ItemFlags = p.ItemFlags,
                         GoldQuantity = p.GoldQuantity,
                         CritterFlags = p.CritterFlags,
                         CritterFlags2 = p.CritterFlags2,
                         Portrait = p.Portrait,
+                        DescriptionUnknown = p.DescriptionUnknown,
                         Faction = p.Faction,
                         PortalFlags = p.PortalFlags,
                         ContainerFlags = p.ContainerFlags,
+                        TrapFlags = p.TrapFlags,
                         LockDifficulty = p.LockDifficulty,
                         KeyId = p.KeyId,
                         WrittenSubtype = p.WrittenSubtype,
                         TextStartLine = p.TextStartLine,
                         TextEndLine = p.TextEndLine,
+                        StandpointDay = p.StandpointDay,
+                        StandpointNight = p.StandpointNight,
+                        TeleportMap = p.TeleportMap,
                     };
                 return true;
             }

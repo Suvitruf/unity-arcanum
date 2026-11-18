@@ -18,7 +18,7 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void SurfacedFieldsAreInt32()
         {
-            int[] fields = { 27, 46, 47, 48, 56, 57, 58, 87, 165, 186, 202, 203, 204, 218, 219, 231, 292 };
+            int[] fields = { 20, 27, 46, 47, 48, 56, 57, 58, 87, 92, 165, 186, 202, 203, 204, 218, 219, 231, 285, 286, 292 };
             foreach (int f in fields)
                 Assert.That(ObjectFieldData.OdType[f], Is.EqualTo(OdTypeInt32), $"field ordinal {f} must be INT32");
         }
@@ -37,6 +37,26 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void ReadsGenericSkillToolOverridesAndDurabilityWithoutLosingZeroCharges()
+        {
+            byte[] rec = BuildInstance(ObjectType.Generic, (27, 50), (28, -7), (211, 10), (212, 25), (213, 0));
+            int offset = 0;
+            ObjectInstance item = ObjectInstanceReader.Read(rec, ref offset);
+            Assert.AreEqual(50, item.HpPoints); Assert.AreEqual(-7, item.HpAdjustment);
+            Assert.AreEqual(10, item.GenericFlags); Assert.AreEqual(25, item.GenericUsageBonus);
+            Assert.AreEqual(0, item.GenericUsageCountRemaining); Assert.AreEqual(rec.Length, offset);
+        }
+
+        [Test]
+        public void ReadsNpcWaitPatienceSeparatelyFromNpcFlags()
+        {
+            byte[] rec = BuildInstance(ObjectType.Npc, (280, 0x400), (300, 5));
+            int offset = 0;
+            ObjectInstance npc = ObjectInstanceReader.Read(rec, ref offset);
+            Assert.AreEqual(5, npc.NpcWait); Assert.AreEqual(rec.Length, offset);
+        }
+
+        [Test]
         public void ReadsNpcCritterAndFactionFields()
         {
             byte[] rec = BuildInstance(ObjectType.Npc, (27, 30), (218, 0x01), (231, 17), (292, 5)); // HP_PTS, CRITTER_FLAGS, PORTRAIT, FACTION
@@ -46,6 +66,44 @@ namespace Arcanum.Formats.Tests
             Assert.That(inst.CritterFlags, Is.EqualTo(0x01));
             Assert.That(inst.Portrait, Is.EqualTo(17));
             Assert.That(inst.Faction, Is.EqualTo(5));
+            Assert.That(off, Is.EqualTo(rec.Length));
+        }
+
+        [TestCase(157, 157)]
+        [TestCase(157, 0)]
+        [TestCase(0, 0)]
+        public void ReadsNpcExperienceWorthAndPool_WithoutLosingExplicitZero(int worth, int pool)
+        {
+            // Include a later field so a bad field ordinal/width cannot silently desynchronize the record.
+            byte[] rec = BuildInstance(ObjectType.Npc, (285, worth), (286, pool), (292, 5));
+            int off = 0;
+            ObjectInstance inst = ObjectInstanceReader.Read(rec, ref off);
+            Assert.That(inst.ExperienceWorth, Is.EqualTo(worth));
+            Assert.That(inst.ExperiencePool, Is.EqualTo(pool));
+            Assert.That(inst.Faction, Is.EqualTo(5));
+            Assert.That(off, Is.EqualTo(rec.Length));
+        }
+
+        [TestCase(285)]
+        [TestCase(286)]
+        public void NpcExperienceOverrides_AreIndependentlyNullable(int field)
+        {
+            byte[] rec = BuildInstance(ObjectType.Npc, (field, 0));
+            int off = 0;
+            ObjectInstance inst = ObjectInstanceReader.Read(rec, ref off);
+            Assert.That(inst.ExperienceWorth, Is.EqualTo(field == 285 ? (int?)0 : null));
+            Assert.That(inst.ExperiencePool, Is.EqualTo(field == 286 ? (int?)0 : null));
+            Assert.That(off, Is.EqualTo(rec.Length));
+        }
+
+        [Test]
+        public void AbsentNpcExperienceFields_RemainNullForPrototypeInheritance()
+        {
+            byte[] rec = BuildInstance(ObjectType.Npc);
+            int off = 0;
+            ObjectInstance inst = ObjectInstanceReader.Read(rec, ref off);
+            Assert.That(inst.ExperienceWorth, Is.Null);
+            Assert.That(inst.ExperiencePool, Is.Null);
             Assert.That(off, Is.EqualTo(rec.Length));
         }
 
@@ -62,6 +120,17 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void ReadsSpellFlagsAndManaStore_WithoutLosingHighBitsOrExplicitZero()
+        {
+            byte[] rec = BuildInstance(ObjectType.Weapon, (20, unchecked((int)0x80000400u)), (92, 0));
+            int off = 0;
+            ObjectInstance inst = ObjectInstanceReader.Read(rec, ref off);
+            Assert.That(inst.SpellFlags, Is.EqualTo(0x80000400u));
+            Assert.That(inst.ManaStore, Is.EqualTo(0));
+            Assert.That(off, Is.EqualTo(rec.Length));
+        }
+
+        [Test]
         public void AbsentFieldsAreNull()
         {
             byte[] rec = BuildInstance(ObjectType.Gold); // no overridden fields
@@ -70,6 +139,8 @@ namespace Arcanum.Formats.Tests
             Assert.That(inst.HpPoints, Is.Null);
             Assert.That(inst.GoldQuantity, Is.Null);
             Assert.That(inst.ItemFlags, Is.Null);
+            Assert.That(inst.SpellFlags, Is.Null);
+            Assert.That(inst.ManaStore, Is.Null);
             Assert.That(off, Is.EqualTo(rec.Length));
         }
 

@@ -25,8 +25,8 @@ namespace Arcanum.Formats.Script
         AnyPortalInVicinity, Player, EveryItemInVicinity, AnyItemInVicinity,
     }
 
-    /// <summary>Condition opcodes (engine <c>ScriptConditionType</c>). Only <see cref="True"/> is evaluated by
-    /// the current VM; the rest are listed so the unimplemented set is explicit (see Docs/Scripting.md).</summary>
+    /// <summary>Condition opcodes (engine <c>ScriptConditionType</c>). Runtime support and remaining
+    /// explicit stubs are tracked in Docs/TriggerCoverage.md.</summary>
     public enum Sct
     {
         True, Daytime, HasGold, LocalFlag, Eq, Le, PcQuestState, GlobalQuestState,
@@ -41,9 +41,8 @@ namespace Arcanum.Formats.Script
         MasteredSpellCollege, ItemsAreBeingRewielded, Prowling, WaitingForLeader,
     }
 
-    /// <summary>Action opcodes (engine <c>ScriptActionType</c>). The VM implements control flow
-    /// (<see cref="DoNothing"/>, the two returns, <see cref="Goto"/>) plus <see cref="Teleport"/> /
-    /// <see cref="FadeAndTeleport"/>; every other action is a logged no-op. See Docs/Scripting.md.</summary>
+    /// <summary>Action opcodes (engine <c>ScriptActionType</c>). A VM handler can still depend on an
+    /// incomplete runtime system; see Docs/TriggerCoverage.md for the remaining gaps.</summary>
     public enum Sat
     {
         DoNothing, ReturnAndSkipDefault, ReturnAndRunDefault, Goto, Dialog, RemoveThisScript,
