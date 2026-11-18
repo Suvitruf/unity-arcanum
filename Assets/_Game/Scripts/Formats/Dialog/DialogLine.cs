@@ -16,8 +16,13 @@ namespace Arcanum.Formats.Dialog
         public readonly string Test;   // script condition (empty = always available)
         public readonly int Target;    // line to go to when chosen (0 = end of conversation)
         public readonly string Effect; // script action run when chosen (empty = none)
+        /// <summary>The response token this line's display text was generated from (<c>b:</c> barter, …), or
+        /// '\0' — set by <see cref="WithText"/> so the UI can still special-case the option after the raw
+        /// token text has been replaced by a generated line.</summary>
+        public readonly char SourceToken;
 
-        public DialogLine(int num, string text, string text2, int iq, string test, int target, string effect)
+        public DialogLine(int num, string text, string text2, int iq, string test, int target, string effect,
+            char sourceToken = '\0')
         {
             Num = num;
             Text = text;
@@ -26,6 +31,7 @@ namespace Arcanum.Formats.Dialog
             Test = test;
             Target = target;
             Effect = effect;
+            SourceToken = sourceToken;
         }
 
         /// <summary>An NPC speech line (vs a player option) — engine rule: the IQ field is blank/zero.</summary>
@@ -37,10 +43,11 @@ namespace Arcanum.Formats.Dialog
             => pcMale || string.IsNullOrWhiteSpace(Text2) ? Text : Text2;
 
         /// <summary>A player option's gender gate — the raw <c>STAT_GENDER</c> value (stat.h:
-        /// <c>GENDER_FEMALE = 0, GENDER_MALE = 1</c>), so 0 = female-only, 1 = male-only, -1 = any (blank).
-        /// Only meaningful for option lines.</summary>
+        /// <c>GENDER_FEMALE = 0, GENDER_MALE = 1</c>), so 0 = female-only, 1 = male-only, -1 = any. Only an
+        /// empty field means "any": the engine <c>atoi</c>s anything else (dialog.c:2703), so non-numeric
+        /// text reads as 0 = female-only. Only meaningful for option lines.</summary>
         public int OptionGender
-            => Iq != 0 && !string.IsNullOrWhiteSpace(Text2) && int.TryParse(Text2.Trim(), out int g) ? g : -1;
+            => Iq != 0 && !string.IsNullOrEmpty(Text2) ? DlgReader.Atoi(Text2) : -1;
 
         /// <summary>Whether the option text is an engine token (<c>b:</c> barter, <c>e:</c> goodbye, …) rather
         /// than spoken text — a single letter + ':' prefix (dialog.c <c>sub_416C10</c>).</summary>
@@ -49,7 +56,8 @@ namespace Arcanum.Formats.Dialog
         /// <summary>The token letter (lower-cased), or '\0' for a plain line.</summary>
         public char TokenCode => IsToken ? char.ToLowerInvariant(Text[0]) : '\0';
 
-        /// <summary>A copy of this line with substituted display text (a resolved generated-response token).</summary>
-        public DialogLine WithText(string text) => new DialogLine(Num, text, Text2, Iq, Test, Target, Effect);
+        /// <summary>A copy of this line with substituted display text (a resolved generated-response token) —
+        /// the token letter is remembered in <see cref="SourceToken"/>.</summary>
+        public DialogLine WithText(string text) => new DialogLine(Num, text, Text2, Iq, Test, Target, Effect, TokenCode);
     }
 }

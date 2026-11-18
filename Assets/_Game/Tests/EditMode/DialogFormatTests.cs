@@ -112,11 +112,61 @@ namespace Arcanum.Formats.Tests
             return outp;
         }
 
-        private static byte[] Latin1(string s)
+        internal static byte[] Latin1(string s)
         {
             var b = new byte[s.Length];
             for (int i = 0; i < s.Length; i++) b[i] = (byte)s[i];
             return b;
+        }
+
+        [Test]
+        public void Reader_IsAStreamOfBraceFields_NotLines()
+        {
+            // A field spanning lines (CRLF folds to LF), two records on one line, stray text and a // comment.
+            string dlg = "{1}{Hello\r\nthere.}{}{}{}{0}{}  stray text {2}{Option.}{}\n{1}{}{3}{}\n" +
+                         "// {9}{commented out}{}{}{}{0}{}\n" +
+                         "{3}{Reply.}{}{}{}{0}{}";
+            DialogScript s = DlgReader.Read(Latin1(dlg));
+            Assert.That(s.TryGet(1, out DialogLine npc), Is.True);
+            Assert.AreEqual("Hello\nthere.", npc.Text);
+            Assert.That(s.TryGet(2, out DialogLine opt) && opt.Iq == 1 && opt.Target == 3, Is.True);
+            Assert.That(s.TryGet(3, out _), Is.True);
+            Assert.That(s.TryGet(9, out _), Is.False, "a // comment runs to the end of its line");
+        }
+
+        [Test]
+        public void Reader_StopsAtTheFirstMalformedRecord()
+        {
+            // A non-blank IQ that is not a non-zero number, and a response starting with '#', each end the
+            // load (dialog_parse_entry returns false), keeping what was read before.
+            DialogScript badIq = DlgReader.Read(Latin1("{1}{A.}{}{}{}{0}{}\n{2}{B.}{}{x}{}{0}{}\n{3}{C.}{}{}{}{0}{}\n"));
+            Assert.That(badIq.TryGet(1, out _), Is.True);
+            Assert.That(badIq.TryGet(2, out _) || badIq.TryGet(3, out _), Is.False);
+
+            DialogScript hash = DlgReader.Read(Latin1("{1}{A.}{}{}{}{0}{}\n{2}{B.}{}{1}{}{#3}{}\n{3}{C.}{}{}{}{0}{}\n"));
+            Assert.That(hash.TryGet(1, out _), Is.True);
+            Assert.That(hash.TryGet(2, out _) || hash.TryGet(3, out _), Is.False);
+
+            DialogScript truncated = DlgReader.Read(Latin1("{1}{A.}{}{}{}{0}{}\n{2}{B.}{}{1}"));
+            Assert.That(truncated.TryGet(1, out _) && !truncated.TryGet(2, out _), Is.True);
+        }
+
+        [Test]
+        public void Reader_NumbersAreAtoi()
+        {
+            DialogScript s = DlgReader.Read(Latin1("{ 7 }{Opt.}{}{ 5x}{}{-12 }{}\n"));
+            Assert.That(s.TryGet(7, out DialogLine l), Is.True);
+            Assert.AreEqual(5, l.Iq);
+            Assert.AreEqual(-12, l.Target);
+        }
+
+        [Test]
+        public void NonNumericOptionGenderIsFemaleOnly()
+        {
+            // The engine atoi's any non-empty gender field (dialog.c:2703): text reads as 0 = female.
+            DialogScript s = DlgReader.Read(Latin1("{1}{Hi.}{}{}{}{0}{}\n{2}{Opt.}{lf1 1}{1}{}{0}{}\n"));
+            Assert.That(s.TryGet(2, out DialogLine l), Is.True);
+            Assert.AreEqual(0, l.OptionGender);
         }
 
         [Test]
@@ -149,22 +199,24 @@ namespace Arcanum.Formats.Tests
             List<DialogLine> options = convo.Options();
             Assert.That(options.Count, Is.EqualTo(1));
             Assert.That(options[0].Num, Is.EqualTo(-1));       // synthetic
-            Assert.That(options[0].Text, Is.EqualTo("Bye now.")); // Ctx.GeneratedText('e')
+            Assert.That(options[0].Text, Is.EqualTo("Bye now.")); // the generated goodbye (PC generic 400–499)
             Assert.That(convo.Pick(options[0]), Is.False);
             Assert.That(convo.EndScriptLine, Is.EqualTo(0));
         }
 
         [Test]
-        public void TokenOption_ResolvesGeneratedText_AndUnrenderableTokensAreSkipped()
+        public void TokenOption_ResolvesGeneratedText_AndUnsupportedServicesAreSkipped()
         {
             string dlg = "{1}{Hello.}{}{}{}{0}{}\n" +
                          "{2}{e:}{}{1}{}{0}{}\n" +   // goodbye token → generated text
-                         "{3}{b:}{}{1}{}{5}{}\n" +   // barter token → no handler → skipped
+                         "{3}{b:}{}{1}{}{5}{}\n" +   // barter token → the merchant line (300–399)
                          "{4}{Ask away.}{}{1}{}{5}{}\n" +
-                         "{5}{Sure.}{}{}{}{0}{}\n";
+                         "{5}{t:3,10}{}{1}{}{1}{}\n" + // training: no runtime service behind it → dropped
+                         "{6}{Sure.}{}{}{}{0}{}\n";
             var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, new Ctx { Male = true });
-            List<string> texts = Texts(convo.Options());
-            CollectionAssert.AreEquivalent(new[] { "Bye now.", "Ask away." }, texts);
+            List<DialogLine> options = convo.Options();
+            CollectionAssert.AreEquivalent(new[] { "Bye now.", "pc 300-399", "Ask away." }, Texts(options));
+            Assert.AreEqual('b', options[1].SourceToken, "the UI recognises the barter option by its token");
         }
 
         [Test]
@@ -262,8 +314,220 @@ namespace Arcanum.Formats.Tests
             Assert.That(ctx.Disbanded, Is.True);
         }
 
+        [Test]
+        public void EvaluatesCurrentAreaCondition()
+        {
+            var ctx = new Ctx { CurrentArea = 7 };
+            Assert.That(DialogScriptEvaluator.TestPasses("ia7", ctx), Is.True);   // in area 7
+            Assert.That(DialogScriptEvaluator.TestPasses("ia9", ctx), Is.False);  // not in area 9
+            Assert.That(DialogScriptEvaluator.TestPasses("ia-7", ctx), Is.False); // must NOT be in 7, but is
+            Assert.That(DialogScriptEvaluator.TestPasses("ia-9", ctx), Is.True);  // must not be in 9 ✓
+            ctx.CurrentArea = 0; // AREA_UNKNOWN (wilderness / unlisted map)
+            Assert.That(DialogScriptEvaluator.TestPasses("ia7", ctx), Is.False);
+            Assert.That(DialogScriptEvaluator.TestPasses("ia-7", ctx), Is.True);
+        }
+
+        [Test]
+        public void RunsFollowerOrderAndStateEffects()
+        {
+            var ctx = new Ctx();
+            DialogScriptEvaluator.RunEffect("wa", ctx, out _);
+            Assert.That(ctx.WaitOrdered, Is.True);
+
+            var uw = DialogScriptEvaluator.RunEffect("uw 1 42", ctx);
+            Assert.That(ctx.UnwaitForce, Is.True);        // first number = force
+            Assert.That(uw.ContinueAtLine, Is.EqualTo(42)); // second = the redirect line
+
+            DialogScriptEvaluator.RunEffect("so", ctx, out _);
+            Assert.That(ctx.SpreadOut, Is.True);
+            DialogScriptEvaluator.RunEffect("sc", ctx, out _);
+            Assert.That(ctx.SpreadOut, Is.False);
+        }
+
+        [Test]
+        public void RunsQuellOriginAndNewspaperEffects()
+        {
+            var ctx = new Ctx();
+            DialogScriptEvaluator.RunEffect("rq1005", ctx, out _);
+            Assert.That(ctx.QuelledSet, Does.Contain(1005));
+
+            DialogScriptEvaluator.RunEffect("or3", ctx, out _);
+            Assert.That(ctx.Origin, Is.EqualTo(3));
+
+            DialogScriptEvaluator.RunEffect("np 120 1", ctx, out _);
+            Assert.That(ctx.Papers, Does.Contain((120, true)));   // priority = tomorrow's issue
+            DialogScriptEvaluator.RunEffect("np 130", ctx, out _);
+            Assert.That(ctx.Papers, Does.Contain((130, false)));
+        }
+
+        [Test]
+        public void ExpertTrainingGateRedirectsOrRefuses()
+        {
+            var ctx = new Ctx();
+            ctx.Basic[2] = 12;
+            ctx.Training = 1; // Apprentice held
+
+            // Qualified: redirect to the success line (the grant happens there via `tr`).
+            var ok = DialogScriptEvaluator.RunEffect("et 2 30", ctx);
+            Assert.That(ok.ContinueAtLine, Is.EqualTo(30));
+            Assert.That(ok.NpcReply, Is.Null);
+
+            // Skill level below 9 → the 6200s refusal, one generated return option.
+            ctx.Basic[2] = 4;
+            var low = DialogScriptEvaluator.RunEffect("et 2 30", ctx);
+            Assert.That(low.ContinueAtLine, Is.EqualTo(-1));
+            Assert.That(low.NpcReply, Is.Not.Null);
+            Assert.That(low.ReturnOptionText, Is.Not.Null);
+
+            // Skilled but never apprenticed → the 6300s refusal.
+            ctx.Basic[2] = 12;
+            ctx.Training = 0;
+            var untrained = DialogScriptEvaluator.RunEffect("et 2 30", ctx);
+            Assert.That(untrained.NpcReply, Is.Not.Null);
+        }
+
+        [Test]
+        public void ServiceOrderEndsDialogWithPostAction()
+        {
+            string dlg = "{1}{What do you need?}{}{}{}{0}{}\n" +
+                         "{2}{Fix my gear.}{}{1}{}{1}{ri}\n" +
+                         "{3}{Show me your schematics.}{}{1}{}{1}{su}\n";
+            var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, new Ctx { Male = true });
+            Assert.That(convo.Pick(convo.Options()[0]), Is.False); // dialog ends...
+            Assert.That(convo.PostAction, Is.EqualTo(DialogPostAction.RepairItems));
+            Assert.That(convo.EndScriptLine, Is.EqualTo(-1));      // ...with no script hand-off
+            Assert.That(convo.ClosingReply, Is.Not.Null);          // "as you wish"
+        }
+
+        [TestCase(1, 1600)]
+        [TestCase(2, 1700)]
+        [TestCase(3, 1800)]
+        [TestCase(4, 2600)]
+        [TestCase(5, 2700)]
+        [TestCase(6, 2800)]
+        [TestCase(7, 2900)]
+        public void FollowerAdmissionRefusalSelectsNativeReasonRangeWithoutRecruiting(int reason, int range)
+        {
+            var ctx = new Ctx { FollowReason = reason };
+            foreach (string code in new[] { "jo", "uw" })
+            {
+                DialogEffectResult result = DialogScriptEvaluator.RunEffect($"{code} 1 30", ctx);
+                Assert.AreEqual($"npc {range}-{range + 99}", result.NpcReply);
+                Assert.AreEqual("pc 600-699", result.ReturnOptionText);
+                Assert.AreEqual(-1, result.ContinueAtLine);
+            }
+            Assert.AreEqual(0, ctx.RecruitCalls); Assert.AreEqual(0, ctx.UnwaitCalls);
+            Assert.IsTrue(ctx.FollowCheckForce);
+        }
+
+        [TestCase("jo", 0)]
+        [TestCase("jo", 1)]
+        [TestCase("uw", 0)]
+        [TestCase("uw", 1)]
+        public void FollowerAdmissionSuccessPassesForceAndRedirects(string code, int force)
+        {
+            var ctx = new Ctx();
+            DialogEffectResult result = DialogScriptEvaluator.RunEffect($"{code} {force} 30", ctx);
+            Assert.AreEqual(30, result.ContinueAtLine);
+            Assert.IsNull(result.NpcReply);
+            Assert.AreEqual(force != 0, ctx.FollowCheckForce);
+            Assert.AreEqual(code == "jo" ? 1 : 0, ctx.RecruitCalls);
+            Assert.AreEqual(code == "uw" ? 1 : 0, ctx.UnwaitCalls);
+            Assert.AreEqual(force != 0, code == "jo" ? ctx.RecruitForce : ctx.UnwaitForce);
+        }
+
+        [TestCase("jo")]
+        [TestCase("uw")]
+        public void FollowerRefusalReturnsToAuthoredTargetInsteadOfSuccessBranch(string code)
+        {
+            string dlg = "{1}{Join me?}{}{}{}{0}{}\n" +
+                $"{{2}}{{Come along.}}{{}}{{1}}{{}}{{5}}{{{code} 0 30}}\n" +
+                "{5}{Anything else?}{}{}{}{0}{}\n{6}{Goodbye.}{}{1}{}{0}{}\n" +
+                "{30}{Welcome aboard.}{}{}{}{0}{}\n{31}{Let's go.}{}{1}{}{0}{}\n";
+            var ctx = new Ctx { FollowReason = 5 };
+            var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, ctx);
+            Assert.IsTrue(convo.Pick(convo.Options()[0]));
+            Assert.AreEqual("npc 2700-2799", convo.NpcText);
+            Assert.AreEqual(1, convo.Options().Count);
+            Assert.IsTrue(convo.Pick(convo.Options()[0]));
+            Assert.AreEqual("Anything else?", convo.NpcText);
+            Assert.AreEqual(0, ctx.RecruitCalls); Assert.AreEqual(0, ctx.UnwaitCalls);
+        }
+
+        [Test]
+        public void ExpertTrainingRefusalFlowsBackToAuthoredTarget()
+        {
+            string dlg = "{1}{Want expert training?}{}{}{}{0}{}\n" +
+                         "{2}{Train me.}{}{1}{}{5}{et 2 30}\n" +
+                         "{5}{Anything else?}{}{}{}{0}{}\n" +
+                         "{6}{No.}{}{1}{}{0}{}\n";
+            var ctx = new Ctx(); // skill 0 → refused
+            var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, ctx);
+            Assert.That(convo.Pick(convo.Options()[0]), Is.True);  // refusal keeps the dialog alive
+            Assert.That(convo.NpcText, Is.Not.Empty);              // the generated refusal line
+            List<DialogLine> options = convo.Options();
+            Assert.That(options.Count, Is.EqualTo(1));             // single generated return option
+            Assert.That(convo.Pick(options[0]), Is.True);          // → the refused option's authored target
+            Assert.That(convo.NpcText, Is.EqualTo("Anything else?"));
+        }
+
+        [Test]
+        public void UnknownCodesFollowEngineDefaults()
+        {
+            var ctx = new Ctx();
+
+            // Unknown TEST code → the whole test fails (dialog.c sub_4150D0 default) — the shipped author
+            // typos (`mm`/`st`/`be`) hide their options in retail, even when sibling conditions pass.
+            Assert.That(DialogScriptEvaluator.TestPasses("mm10", ctx), Is.False);         // 01823citizen.dlg 635
+            Assert.That(DialogScriptEvaluator.TestPasses("st -14", ctx), Is.False);       // 01066thorvalddialogue.dlg 676
+            Assert.That(DialogScriptEvaluator.TestPasses("be 14, ch 10", ctx), Is.False); // 01076myrthdialogue.dlg 270
+            Assert.That(DialogScriptEvaluator.TestPasses("zz1", ctx), Is.False);          // any unknown code
+
+            // Unknown EFFECT code → the effect string stops there (dialog.c sub_415BA0 default): tokens
+            // before it apply, tokens after it don't. `ma`/`ta` (01511trainer.dlg 151–160) no-op in retail.
+            DialogScriptEvaluator.RunEffect("$$ 100, ma + 200, $$ 50", ctx);
+            Assert.That(ctx.Gold, Is.EqualTo(100)); // the second $$ sits behind the typo and never runs
+        }
+
         // Minimal IDialogContext for the pure tests — only gender/names matter here; the rest is permissive.
-        private sealed class Ctx : IDialogContext
+        [Test]
+        public void GoldTest_CountsTheFollowersGold_BothWays()
+        {
+            var ctx = new Ctx { Gold = 30, FollowerGold = 100 };
+            Assert.IsTrue(DialogScriptEvaluator.TestPasses("$$ 100", ctx));   // the party has at least 100
+            Assert.IsFalse(DialogScriptEvaluator.TestPasses("$$ 200", ctx));
+            Assert.IsFalse(DialogScriptEvaluator.TestPasses("$$ -100", ctx)); // "at most 100" — retail negates the operand
+            Assert.IsTrue(DialogScriptEvaluator.TestPasses("$$ -130", ctx));
+        }
+
+        [Test]
+        public void GoldEffect_NegativePaysTheNpcFromTheParty_PositiveCreatesGold()
+        {
+            var ctx = new Ctx { Gold = 30, FollowerGold = 100 };
+            DialogScriptEvaluator.RunEffect("$$ -50", ctx);
+            Assert.AreEqual(0, ctx.Gold);
+            Assert.AreEqual(80, ctx.FollowerGold);
+            Assert.AreEqual(50, ctx.PaidToNpc);
+
+            DialogScriptEvaluator.RunEffect("$$ 25", ctx);
+            Assert.AreEqual(25, ctx.Gold);
+            Assert.AreEqual(50, ctx.PaidToNpc);
+        }
+
+        [Test]
+        public void Pick_EndsSilentlyWhenTheNpcCanNoLongerSpeak()
+        {
+            var script = DlgReader.Read(Latin1(
+                "{1}{Hello.}{Hello.}{}{}{}{}\n{2}{Take this.}{}{1}{}{3}{$$ 10}\n{3}{More.}{More.}{}{}{}{}\n"));
+            var ctx = new Ctx { Gold = 0 };
+            var convo = new DialogConversation(script, 1, 10, ctx);
+            ctx.NpcSilenced = true;
+            Assert.IsFalse(convo.Pick(convo.Options()[0]));
+            Assert.AreEqual(0, ctx.Gold);              // the option's effect never ran
+            Assert.AreEqual(-1, convo.EndScriptLine);  // and no script hand-off
+        }
+
+        internal class Ctx : IDialogContext
         {
             public bool Male;
             public string Pc = "Hero";
@@ -272,7 +536,6 @@ namespace Arcanum.Formats.Tests
             public bool PcIsMale => Male;
             public string PcName => Pc;
             public string NpcName => Npc;
-            public string GeneratedText(char token) => token == 'e' ? "Bye now." : null;
             public int PcRace => 0;
 
             // Drivers for the ma/ta/sc/pa/wt/wa/rq gates.
@@ -292,6 +555,19 @@ namespace Arcanum.Formats.Tests
             public int Perception => 10;
             public int Level => 1;
             public int Gold { get; set; }
+            public int FollowerGold;                 // gold on the PC's followers
+            public int PaidToNpc;
+            public bool NpcSilenced;
+            public int PartyGold => Gold + FollowerGold;
+            public bool NpcCanSpeak => !NpcSilenced;
+
+            public void TakePartyGold(int amount)
+            {
+                int fromPc = System.Math.Min(Gold, amount);
+                Gold -= fromPc;
+                FollowerGold -= amount - fromPc;
+                PaidToNpc += amount;
+            }
             public int PersuasionSkill => 0;
             public int HaggleSkill => 0;
 
@@ -335,7 +611,11 @@ namespace Arcanum.Formats.Tests
             public void GiveXp(int questId) { }
             public void GiveFatePoint() { }
             public void StartCombat() { }
-            public void RecruitNpc() { }
+            public int FollowReason, RecruitCalls, UnwaitCalls;
+            public bool RecruitForce, FollowCheckForce;
+            public void RecruitNpc() => RecruitCalls++;
+            public void RecruitNpc(bool force) { RecruitForce = force; RecruitCalls++; }
+            public int CheckNpcFollow(bool force) { FollowCheckForce = force; return FollowReason; }
 
             // --- newly-implemented gates (testable) ---
             public int[] Basic = new int[12];
@@ -349,6 +629,26 @@ namespace Arcanum.Formats.Tests
             public bool IsNpcFollowingPc => Following;
             public bool AreaKnown(int id) => Areas.Contains(id);
             public void DisbandNpc() => Disbanded = true;
+
+            // --- ia / follower orders / rq / or / np / et drivers ---
+            public int CurrentArea;
+            public bool WaitOrdered, UnwaitForce, SpreadOut;
+            public int Origin;
+            public int Training;
+            public readonly System.Collections.Generic.HashSet<int> QuelledSet = new System.Collections.Generic.HashSet<int>();
+            public readonly System.Collections.Generic.List<(int num, bool priority)> Papers = new System.Collections.Generic.List<(int, bool)>();
+
+            public int PcArea => CurrentArea;
+            public void NpcWaitHere() => WaitOrdered = true;
+            public void NpcUnwait(bool force) { UnwaitForce = force; UnwaitCalls++; }
+            public void NpcStayClose() => SpreadOut = false;
+            public void NpcSpreadOut() => SpreadOut = true;
+            public void SetRumorQuelled(int id) => QuelledSet.Add(id);
+            public void SetNpcOrigin(int origin) => Origin = origin;
+            public void EnqueueNewspaper(int num, bool priority) => Papers.Add((num, priority));
+            public int SkillTraining(int skill) => Training;
+            public string GeneratedNpcLine(int lo, int hi) => $"npc {lo}-{hi}";
+            public string GeneratedPcLine(int lo, int hi) => lo == 400 ? "Bye now." : $"pc {lo}-{hi}";
         }
     }
 }

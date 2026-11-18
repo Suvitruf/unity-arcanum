@@ -8,9 +8,10 @@ namespace Arcanum.Formats.Dialog
     /// of 2-letter codes each followed by 1–2 integers; for a test ALL conditions must pass (AND). Comparative
     /// codes use the sign convention: positive arg = "actual ≥ arg", negative = "actual ≤ |arg|".
     ///
-    /// Codes whose game state we don't model yet degrade gracefully: an unknown TEST passes (so options are
-    /// never wrongly hidden and dialog can't dead-end) and an unknown EFFECT is a no-op. Both are reported
-    /// through <see cref="OnUnsupported"/> for visibility.
+    /// Unknown codes reproduce the engine's default branches (dialog.c sub_4150D0 / sub_415BA0): an unknown
+    /// TEST fails — the option is hidden; an unknown EFFECT stops the effect string at that token. The shipped
+    /// data hits this with five author typos (tests `mm`/`st`/`be`, effects `ma`/`ta` — see those cases).
+    /// Both are reported through <see cref="OnUnsupported"/> for visibility.
     /// </summary>
     public static class DialogScriptEvaluator
     {
@@ -31,11 +32,18 @@ namespace Arcanum.Formats.Dialog
         /// <summary>Runs the effect. If it contains an <c>fl</c> (goto), returns that line via
         /// <paramref name="gotoOverride"/> (else -1) so the conversation can jump there.</summary>
         public static void RunEffect(string effect, IDialogContext ctx, out int gotoOverride)
+            => gotoOverride = RunEffect(effect, ctx).FinalSayLine;
+
+        /// <summary>Runs the effect and reports everything it directed beyond state mutation (final say,
+        /// mid-dialog redirect, generated refusal/acknowledgement reply, post-dialog service UI).</summary>
+        public static DialogEffectResult RunEffect(string effect, IDialogContext ctx)
         {
-            gotoOverride = -1;
-            if (string.IsNullOrEmpty(effect) || ctx == null) return;
+            var result = new DialogEffectResult();
+            if (string.IsNullOrEmpty(effect) || ctx == null) return result;
             foreach (Token t in Tokenize(effect))
-                RunEffect(t, ctx, ref gotoOverride);
+                if (!RunEffect(t, ctx, result))
+                    break; // engine: an unknown action aborts the rest of the effect string
+            return result;
         }
 
         private static bool EvalTest(Token t, IDialogContext ctx)
@@ -48,7 +56,7 @@ namespace Arcanum.Formats.Dialog
                 case "pe": return Cmp(ctx.Perception, t.A);
                 case "le": return Cmp(ctx.Level, t.A);
                 case "re": return Cmp(ctx.NpcReaction, t.A);
-                case "$$": return Cmp(ctx.Gold, t.A);
+                case "$$": return Cmp(ctx.PartyGold, t.A); // the PC's gold plus the followers'
 
                 // Race gate (engine DIALOG_COND_RA, STAT_RACE): +N → must be race N−1, −N → must not be.
                 case "ra": return t.A > 0 ? ctx.PcRace + 1 == t.A : ctx.PcRace + 1 != -t.A;
@@ -77,6 +85,9 @@ namespace Arcanum.Formats.Dialog
                     return t.A < BasicSkillCount
                         ? Cmp(ctx.BasicSkillLevel(t.A), t.B)
                         : Cmp(ctx.TechSkillLevel(t.A - BasicSkillCount), t.B);
+                // Skill TRAINING tier (engine DIALOG_COND_TR): A = combined skill index, B = required tier
+                // (0–3; negative = at most, the Cmp sign convention) — gates trainer options.
+                case "tr": return Cmp(ctx.SkillTraining(t.A), t.B);
                 case "fo": return t.A == 0 ? ctx.IsNpcFollowingPc : !ctx.IsNpcFollowingPc; // 0 = follows PC, 1 = doesn't
                 case "na": return t.A < 0 ? ctx.Alignment <= t.A : ctx.Alignment >= -t.A;  // alignment, sign-reversed vs `al`
                 case "ar": return t.A > 0 ? ctx.AreaKnown(t.A) : !ctx.AreaKnown(-t.A);     // area is / isn't known
@@ -93,37 +104,66 @@ namespace Arcanum.Formats.Dialog
                 case "wt": return ctx.IsNpcJilted == (t.A == 1);
                 case "wa": return ctx.IsNpcWaiting == (t.A == 1);
                 case "rq": return t.A > 0 ? ctx.RumorQuelled(t.A) : !ctx.RumorQuelled(-t.A);
+                // PC's current worldmap area (DIALOG_COND_IA / area_of_object): +N must be in N, −N must not.
+                case "ia": return t.A > 0 ? ctx.PcArea == t.A : ctx.PcArea != -t.A;
+
+                // Author typos in the shipped data — NOT in the engine's condition table (off_5A06BC):
+                // `mm` (01823citizen.dlg 635–638), `st` (01066thorvalddialogue.dlg 676/677), `be`
+                // (01076myrthdialogue.dlg 270). The engine's unknown-condition default fails the test
+                // (sub_4150D0 `default: return false`), so these options never show in retail.
+                case "mm":
+                case "st":
+                case "be": return false;
 
                 default:
-                    // Still documented-permissive: `tr` (skill TRAINING level — we model ranks, not training
-                    // tiers) and `ia` (PC's current worldmap area — no location→area table yet). See Docs/Dialog.md.
                     OnUnsupported?.Invoke(t.Code, t.A);
-                    return true; // permissive: don't hide an option we can't evaluate
+                    return false; // engine: an unknown condition fails the whole test (the option is hidden)
             }
         }
 
-        private static void RunEffect(Token t, IDialogContext ctx, ref int gotoOverride)
+        /// <summary>Applies one effect token. Returns false when the engine would stop processing the
+        /// effect string here (its unknown-action default, sub_415BA0 `default: return`).</summary>
+        private static bool RunEffect(Token t, IDialogContext ctx, DialogEffectResult result)
         {
             switch (t.Code)
             {
-                case "$$": ctx.Gold += t.A; break;                                                    // +give / −take
+                case "$$": // +N: gold from nowhere to the PC; −N: the party pays the NPC
+                    if (t.A > 0) ctx.Gold += t.A;
+                    else if (t.A < 0) ctx.TakePartyGold(-t.A);
+                    break;
                 case "re": ApplyMode(t, ctx.NpcReaction, ctx.AdjustReaction, ctx.SetReaction); break; // reaction
                 case "al": ApplyMode(t, ctx.Alignment, ctx.AdjustAlignment, ctx.SetAlignment); break; // alignment
-                case "fl": gotoOverride = t.A; break;                                                 // jump to a line
+                case "fl": result.FinalSayLine = t.A; break;                                          // final say + end
                 case "co": ctx.StartCombat(); break;
                 case "fp": ctx.GiveFatePoint(); break;
                 case "xp": ctx.GiveXp(t.A); break;        // quest XP (host: quest_get_xp → critter_give_xp)
-                case "jo": ctx.RecruitNpc(); break;       // NPC joins the party
+                case "jo": FollowGate(t, ctx, result, false); break;
                 case "nk": ctx.KillNpc(); break;          // kill the speaking NPC
                 case "ss": ctx.SetStoryState(t.A); break; // global story milestone
                 case "ru": ctx.SetRumorKnown(t.A); break; // learn a rumor
+                case "tr": ctx.SetSkillTraining(t.A, t.B); break; // trainer grants a training tier
                 case "mm": ctx.MarkAreaKnown(t.A); break; // reveal a world-map area
+                case "rq": ctx.SetRumorQuelled(t.A); break;        // rumor_qstate_set (no un-quell exists)
+                case "or": ctx.SetNpcOrigin(t.A); break;           // critter_origin_set
+                case "np": ctx.EnqueueNewspaper(t.A, t.B != 0); break; // newspaper_enqueue(num, priority)
+                case "wa": ctx.NpcWaitHere(); break;               // ai_npc_wait — wait-here order
+                case "sc": ctx.NpcStayClose(); break;              // critter_stay_close
+                case "so": ctx.NpcSpreadOut(); break;              // critter_spread_out
                 case "rp":
                     if (t.A > 0) ctx.AddReputation(t.A);
                     else ctx.RemoveReputation(-t.A);
                     break;
 
+                case "uw": FollowGate(t, ctx, result, true); break;
 
+                // Service orders — the NPC acknowledges (generic 2100–2199), the dialog ends, and the
+                // host opens the matching UI (engine field_17E8 5/7/8/9 → dialog_ui_process_option).
+                case "ce": ServiceOrder(ctx, result, DialogPostAction.CharacterSheet); break;
+                case "su": ServiceOrder(ctx, result, DialogPostAction.Schematics); break;
+                case "ii": ServiceOrder(ctx, result, DialogPostAction.IdentifyItems); break;
+                case "ri": ServiceOrder(ctx, result, DialogPostAction.RepairItems); break;
+
+                case "et": ExpertTrainingGate(t, ctx, result); break;
 
                 case "gf": ctx.SetGlobalFlag(t.A, t.B); break;
                 case "gv": ctx.SetGlobalVar(t.A, t.B); break;
@@ -136,8 +176,79 @@ namespace Arcanum.Formats.Dialog
                 case "in": ctx.TransferItem(t.A >= 0 ? t.A : -t.A, t.A >= 0); break; // +PC→NPC / −NPC→PC
                 case "lv": ctx.DisbandNpc(); break;                                  // NPC leaves the party (critter_disband)
 
-                default: OnUnsupported?.Invoke(t.Code, t.A); break; // no-op
+                // Author typos in the shipped data — NOT in the engine's action table (off_5A0750): the
+                // debug trainer dialog (01511trainer.dlg 151–160) "sets" aptitude with nonexistent
+                // `ma`/`ta` effects. The engine's unknown-action default stops the effect string
+                // (sub_415BA0 `default: return`), so they do nothing in retail.
+                case "ma":
+                case "ta": return false;
+
+                default:
+                    OnUnsupported?.Invoke(t.Code, t.A);
+                    return false; // engine: an unknown action aborts the rest of the effect string
             }
+            return true;
+        }
+
+        // A ce/su/ii/ri service order: the dialog ends (the option's response target is NOT followed) and
+        // the UI opens. The engine also prepares the NPC's "as you wish" line (generic 2100–2199) but
+        // never says it — the reply is kept for hosts that want it.
+        private static void ServiceOrder(IDialogContext ctx, DialogEffectResult result, DialogPostAction action)
+        {
+            result.PostAction = action;
+            result.NpcReply = ctx.GeneratedNpcLine(2100, 2199) ?? "As you wish.";
+        }
+
+        // `jo/uw <force> <line>`: admission first, then follow/unwait and redirect, or a generated refusal.
+        private static void FollowGate(Token t, IDialogContext ctx, DialogEffectResult result, bool unwait)
+        {
+            bool force = t.A != 0;
+            int reason = ctx.CheckNpcFollow(force);
+            if (reason == 0)
+            {
+                if (unwait) ctx.NpcUnwait(force);
+                else ctx.RecruitNpc(force);
+                result.ContinueAtLine = t.B;
+                return;
+            }
+            // dialog_copy_npc_wont_follow_msg (dialog.c:751), followed by the selected option's
+            // original target and a generic PC acknowledgement (600..699).
+            int range = reason switch
+            {
+                1 => 1600,
+                2 => 1700,
+                3 => 1800,
+                4 => 2600,
+                5 => 2700,
+                6 => 2800,
+                7 => 2900,
+                _ => 0,
+            };
+            result.NpcReply = range != 0 ? ctx.GeneratedNpcLine(range, range + 99) ?? "" : "";
+            result.ReturnOptionText = ctx.GeneratedPcLine(600, 699) ?? "...";
+        }
+
+        // `et <skill> <line>` is a pure gate: effective level >=9 and Apprentice training.
+        // Its refusal option retains the selected response's authored target, like follower refusals.
+        private static void ExpertTrainingGate(Token t, IDialogContext ctx, DialogEffectResult result)
+        {
+            const int expertMinLevel = 9;   // skill_level_training_tbl[TRAINING_EXPERT]
+            const int apprentice = 1;       // TRAINING_APPRENTICE
+            int level = t.A < BasicSkillCount
+                ? ctx.BasicSkillLevel(t.A)
+                : ctx.TechSkillLevel(t.A - BasicSkillCount);
+
+            if (level < expertMinLevel)
+                result.NpcReply = ctx.GeneratedNpcLine(6200, 6299) ?? "You haven't the skill for expert training yet.";
+            else if (ctx.SkillTraining(t.A) < apprentice)
+                result.NpcReply = ctx.GeneratedNpcLine(6300, 6399) ?? "You need apprentice training first.";
+            else
+            {
+                result.ContinueAtLine = t.B;
+                return;
+            }
+
+            result.ReturnOptionText = ctx.GeneratedPcLine(600, 699) ?? "I see.";
         }
 
         // positive arg → actual ≥ arg; negative arg → actual ≤ |arg| (engine sign convention).
