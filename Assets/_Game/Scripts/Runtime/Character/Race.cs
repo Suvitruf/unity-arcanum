@@ -1,10 +1,7 @@
 namespace Arcanum.Runtime.Character
 {
     /// <summary>
-    /// The eight player-character races. The values match the engine <c>Race</c> enum order (stat.h) AND the
-    /// critter art-id <b>"body" field (bits 24–26)</b>, so the race index doubles as the paper-doll body — a
-    /// dwarf PC literally renders the dwarf body art. The further engine races (Dark Elf, Ogre, Orc) are
-    /// NPC-only and have no paper-doll body, so they aren't selectable here.
+    /// The eight player races in stat.h order. The paper-doll body is a separate, shared value.
     /// </summary>
     public enum Race
     {
@@ -16,6 +13,26 @@ namespace Arcanum.Runtime.Character
         Halfling = 5,
         HalfOrc = 6,
         HalfOgre = 7,
+    }
+
+    public static class CharacterIdentity
+    {
+        private static readonly string[] Codes = { "HU", "DW", "EL", "HE", "GN", "HA", "HO", "HG" };
+
+        public static string Code(Race race, bool female) =>
+            (uint)race < Codes.Length ? Codes[(int)race] + (female ? "F" : "M") : null;
+
+        public static bool Available(Race race, bool female) =>
+            (uint)race < Codes.Length && (!female || race == Race.Human || race == Race.Elf
+                                         || race == Race.HalfElf || race == Race.HalfOrc);
+
+        public static Race Cycle(Race race, bool female, int direction)
+        {
+            int index = (int)race;
+            do index = (index + (direction < 0 ? -1 : 1) + Codes.Length) % Codes.Length;
+            while (!Available((Race)index, female));
+            return (Race)index;
+        }
     }
 
     /// <summary>Maps a race to its critter-art <b>body type</b> — the value that goes in the art-id "body" field
