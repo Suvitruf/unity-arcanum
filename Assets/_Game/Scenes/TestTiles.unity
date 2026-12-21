@@ -168,7 +168,7 @@ MonoBehaviour:
   CellWidth: 1.4
   CellHeight: 1
   PixelsPerUnit: 100
-  Background: {r: 0.3018868, g: 0.3018868, b: 0.3018868, a: 1}
+  Background: {r: 0.1, g: 0.12, b: 0.1, a: 1}
 --- !u!1 &1884186391
 GameObject:
   m_ObjectHideFlags: 0

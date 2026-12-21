@@ -85,6 +85,7 @@ namespace Arcanum.Runtime.Demo
                 }
 
             ConfigureCamera(cols);
+            ShowLabels();
         }
 
         // Critter art-id bit layout (engine tig_art_critter_id_create): type 28–31, gender 27 (1 = male),
@@ -173,18 +174,11 @@ namespace Arcanum.Runtime.Demo
             _cam.orthographicSize = Mathf.Max(halfH, halfW / aspect);
         }
 
-        // Labels via IMGUI so the scene needs no font asset; projected from each cell's world position.
-        private void OnGUI()
+        // Each cell's name, under it (UGUI text that follows the cell on the screen).
+        private void ShowLabels()
         {
-            if (_cam == null) return;
-            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 12 };
-            style.normal.textColor = Color.white;
-            foreach ((Vector3 pos, string text) in _labels)
-            {
-                Vector3 sp = _cam.WorldToScreenPoint(pos);
-                if (sp.z < 0f) continue;
-                GUI.Label(new Rect(sp.x - 60f, Screen.height - sp.y - 8f, 120f, 18f), text, style);
-            }
+            WorldLabels labels = WorldLabels.Create(_cam);
+            foreach ((Vector3 pos, string text) in _labels) labels.Add(pos, text, 12f);
         }
     }
 

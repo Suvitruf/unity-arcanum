@@ -54,7 +54,11 @@ namespace Arcanum.Runtime.Demo
 
         private DatVirtualFileSystem _vfs;
         private Camera _cam;
+        private const int HeaderGroup = 0, CellGroup = 1;
+        private const float CellLabelZoom = 26f; // cell labels show below this orthographic size
+
         private bool _showLabels = true;
+        private WorldLabels _worldLabels;
         private float _yCursor; // layout cursor — sections stack downward from 0
 
         private readonly List<(Vector3 pos, string text, bool header)> _labels = new List<(Vector3, string, bool)>();
@@ -62,12 +66,7 @@ namespace Arcanum.Runtime.Demo
         private void Start()
         {
             _vfs = new DatVirtualFileSystem();
-            int mounted = 0;
-            foreach (string archive in Archives)
-            {
-                string path = GameDataLocator.Find(archive);
-                if (path != null) { _vfs.MountFile(path); mounted++; }
-            }
+            int mounted = _vfs.MountGameArchives(Archives, GameDataLocator.Find);
             if (mounted == 0)
             {
                 Debug.LogError("ObjectArtGallery: no arcanum*.dat found. Point the data locator at your Arcanum install.");
@@ -84,6 +83,7 @@ namespace Arcanum.Runtime.Demo
                 BuildSection("SCENERY", EntriesOf("art/scenery/scenery.mes", "art/scenery/", ""), animate: false);
 
             ConfigureCamera();
+            ShowLabels();
         }
 
         // ── Sections ────────────────────────────────────────────────────────────────────────────────
@@ -202,7 +202,7 @@ namespace Arcanum.Runtime.Demo
             (Sprite[] frames, int fps) = LoadFrames(path, useMiddleFrame);
             if (frames == null)
             {
-                _labels.Add((pos, "✗ " + label, false));
+                _labels.Add((pos, "[missing] " + label, false));
                 return false;
             }
 
@@ -283,49 +283,40 @@ namespace Arcanum.Runtime.Demo
         private void Update()
         {
             if (_cam == null) return;
-            if (Input.GetKeyDown(KeyCode.L)) _showLabels = !_showLabels;
+            Controls.GameInput input = Controls.GameInput.Instance;
+            if (input.KeyDown(KeyCode.L)) _showLabels = !_showLabels;
+            if (_worldLabels) _worldLabels.ShowGroup(CellGroup, _showLabels && _cam.orthographicSize < CellLabelZoom);
 
             float speed = PanSpeed * (_cam.orthographicSize / 10f);
-            var pan = new Vector3(
-                (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? 1f : 0f),
-                (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1f : 0f) - (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? 1f : 0f), 0f);
+            Vector3 pan = input.Pan; // the arrow keys and W A S D
             _cam.transform.position += pan * (speed * Time.deltaTime);
 
             // Middle/right-mouse drag pans (screen delta → world units at the current zoom).
-            if (Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) _lastMouse = Input.mousePosition;
-            if (Input.GetMouseButton(1) || Input.GetMouseButton(2))
+            Vector3 mouse = input.PointerPosition;
+            if (input.Down(Controls.PointerButton.Secondary) || input.Down(Controls.PointerButton.Tertiary)) _lastMouse = mouse;
+            if (input.Held(Controls.PointerButton.Secondary) || input.Held(Controls.PointerButton.Tertiary))
             {
-                Vector3 d = Input.mousePosition - _lastMouse;
-                _lastMouse = Input.mousePosition;
+                Vector3 d = mouse - _lastMouse;
+                _lastMouse = mouse;
                 float unitsPerPixel = _cam.orthographicSize * 2f / Screen.height;
                 _cam.transform.position -= new Vector3(d.x, d.y, 0f) * unitsPerPixel;
             }
 
-            float scroll = Input.mouseScrollDelta.y;
+            float scroll = input.Scroll;
             if (scroll != 0f)
                 _cam.orthographicSize = Mathf.Clamp(
                     _cam.orthographicSize * Mathf.Pow(ZoomStep, -scroll), MinZoom, MaxZoom);
         }
 
-        // Labels via IMGUI so the scene needs no font asset. Cell labels hide when zoomed far out (they'd
-        // overlap into noise); section headers always draw.
-        private void OnGUI()
+        // Section headers always show; cell labels hide when zoomed far out (they would overlap into
+        // noise) or when L switched them off.
+        private void ShowLabels()
         {
-            if (_cam == null) return;
-            bool cellLabels = _showLabels && _cam.orthographicSize < 26f;
-
-            var cell = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 10 };
-            cell.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-            var header = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, fontSize = 18, fontStyle = FontStyle.Bold };
-            header.normal.textColor = Color.white;
-
+            _worldLabels = WorldLabels.Create(_cam);
             foreach ((Vector3 pos, string text, bool isHeader) in _labels)
             {
-                if (!isHeader && !cellLabels) continue;
-                Vector3 sp = _cam.WorldToScreenPoint(pos);
-                if (sp.z < 0f || sp.x < -200f || sp.x > Screen.width + 200f || sp.y < -50f || sp.y > Screen.height + 50f) continue;
-                if (isHeader) GUI.Label(new Rect(sp.x, Screen.height - sp.y - 12f, 500f, 24f), text, header);
-                else GUI.Label(new Rect(sp.x - 70f, Screen.height - sp.y - 8f, 140f, 16f), text, cell);
+                if (isHeader) _worldLabels.Add(pos, text, 18f, WorldLabels.Anchor.Right, HeaderGroup, bold: true);
+                else _worldLabels.Add(pos, text, 10f, WorldLabels.Anchor.Centre, CellGroup);
             }
         }
     }

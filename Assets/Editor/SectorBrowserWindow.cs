@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using Arcanum.Formats.Database;
 using Arcanum.Runtime;        // GameDataLocator
-using Arcanum.World.Demo;
+using Arcanum.Runtime.Demo;
 using UnityEditor;
 using UnityEngine;
 

@@ -81,6 +81,7 @@ namespace Arcanum.Runtime.Demo
 
             Debug.Log($"TileGallery: {names.Count} terrain types ({missing} without a base tile).");
             ConfigureCamera(cols, rows);
+            ShowLabels();
         }
 
         // The base, non-blended tile of a terrain (engine "<tileName>bse0a"): edge 0, variant a. See TileArtPathResolver.
@@ -137,18 +138,11 @@ namespace Arcanum.Runtime.Demo
             _cam.orthographicSize = Mathf.Max(halfH, halfW / aspect);
         }
 
-        // Labels via IMGUI so the scene needs no font asset; projected from each cell's world position.
-        private void OnGUI()
+        // Each tile's name, under it (UGUI text that follows the cell on the screen).
+        private void ShowLabels()
         {
-            if (_cam == null) return;
-            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 11 };
-            style.normal.textColor = Color.white;
-            foreach ((Vector3 pos, string text) in _labels)
-            {
-                Vector3 sp = _cam.WorldToScreenPoint(pos);
-                if (sp.z < 0f) continue;
-                GUI.Label(new Rect(sp.x - 40f, Screen.height - sp.y - 7f, 80f, 16f), text, style);
-            }
+            WorldLabels labels = WorldLabels.Create(_cam);
+            foreach ((Vector3 pos, string text) in _labels) labels.Add(pos, text, 11f);
         }
     }
 }

@@ -47,15 +47,10 @@ namespace Arcanum.Editor
 
             // Mount the same archives the bench uses (defaults if it isn't in the scene yet).
             string[] archives = _target ? _target.ArchiveNames : new[] { "arcanum1.dat", "arcanum2.dat", "arcanum3.dat", "arcanum4.dat" };
-            int mounted = 0;
             try
             {
                 using var vfs = new DatVirtualFileSystem();
-                foreach (string a in archives)
-                {
-                    string p = GameDataLocator.Find(a);
-                    if (!string.IsNullOrEmpty(p)) { vfs.MountFile(p); mounted++; }
-                }
+                int mounted = vfs.MountGameArchives(archives, GameDataLocator.Find);
                 if (mounted == 0) { _status = "No archives found — configure your game data (GameDataConfig)."; return; }
 
                 var seen = new HashSet<int>();

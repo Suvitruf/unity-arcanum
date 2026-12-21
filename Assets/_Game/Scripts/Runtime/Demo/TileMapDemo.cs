@@ -4,10 +4,14 @@ using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
 using Arcanum.Formats.Tiles;
 using Arcanum.Formats.World;
-using Arcanum.Runtime;        // GameDataLocator
+using Arcanum.Runtime.Controls;
+using Arcanum.Runtime.UI;
+using Arcanum.World;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
-namespace Arcanum.World.Demo
+namespace Arcanum.Runtime.Demo
 {
     /// <summary>
     /// Standalone test scene for the terrain/tile generator. Loads one real Arcanum sector and renders it through
@@ -16,7 +20,8 @@ namespace Arcanum.World.Demo
     /// without booting the rest of the game.
     /// <para>
     /// Drop this on a single GameObject in an otherwise empty scene and press Play. It mounts your own legitimate
-    /// Arcanum install via <see cref="GameDataLocator"/> and bundles nothing. Drag to pan, scroll to zoom.
+    /// Arcanum install via <see cref="GameDataLocator"/> and bundles nothing. Drag to pan, scroll to zoom;
+    /// the "Sectors" button at the top-left lists the module's sectors to load another.
     /// </para>
     /// </summary>
     public sealed class TileMapDemo : MonoBehaviour
@@ -47,9 +52,11 @@ namespace Arcanum.World.Demo
 
         private DatVirtualFileSystem _vfs;
         private TileMapRenderer _tileMap;
+        private System.IDisposable _terrain;
         private Camera _cam;
         private float _zoom = 1f;
         private Vector3 _dragOrigin;
+        private bool _dragging;
 
         // WebGL: the player uploads their own .dat files (no host filesystem in a browser); desktop reads the
         // install directly via GameDataLocator. Both end up mounting into the same VFS.
@@ -59,11 +66,14 @@ namespace Arcanum.World.Demo
         private string _uploadStatus;
 
         // Runtime sector browser (the in-game equivalent of the editor Sector Browser window).
+        private const int MaxListed = 200; // a module has thousands of sectors: the list shows the first matches
+
         private readonly List<string> _sectors = new List<string>();
-        private bool _showSectors;
-        private Vector2 _sectorScroll;
+        private bool _showSectors, _listDirty;
         private string _search = string.Empty;
-        private GUIStyle _rich, _selected;
+        private GameObject _gate, _browser, _sectorPanel;
+        private TMP_Text _gateStatus, _sectorsCaption;
+        private RectTransform _sectorList;
 
         /// <summary>The module archive sectors are read from (for editor tooling like the Sector Browser).</summary>
         public string ModuleArchiveName => ModuleArchive;
@@ -74,8 +84,13 @@ namespace Arcanum.World.Demo
         private void Start()
         {
             _dataReady = EnsureData();
-            if (_dataReady) { RefreshSectorList(); RenderCurrentSector(); }
-            // In a browser with no data yet, OnGUI shows the upload gate instead of a black screen.
+            if (_dataReady)
+            {
+                RefreshSectorList();
+                RenderCurrentSector();
+            }
+            // In a browser with no data yet, the upload gate shows instead of a black screen.
+            BuildUi();
         }
 
         /// <summary>
@@ -86,6 +101,7 @@ namespace Arcanum.World.Demo
         {
             if (!string.IsNullOrEmpty(sectorPath)) SectorPath = sectorPath;
             if (EnsureData()) RenderCurrentSector();
+            _listDirty = true; // the mark of the current sector moved
         }
 
         // Mounts the archives and builds the resolvers once; cached across reloads. False on failure (missing
@@ -173,7 +189,7 @@ namespace Arcanum.World.Demo
             transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
             transform.localScale = Vector3.one;
 
-            _tileMap.RenderSector(terrain, 0, 0, transform, DefaultSpriteMaterial(), sortingOrder: 0, batch: BatchTerrain,
+            _terrain = _tileMap.RenderSector(terrain, 0, 0, transform, DefaultSpriteMaterial(), sortingOrder: 0, batch: BatchTerrain,
                 placeTile: PlaceTile);
 
             Debug.Log($"TileMapDemo: rendered '{SectorPath}' ({SectorTerrain.Size}×{SectorTerrain.Size} tiles, " +
@@ -186,6 +202,8 @@ namespace Arcanum.World.Demo
         {
             for (int i = transform.childCount - 1; i >= 0; i--)
                 DestroyImmediate(transform.GetChild(i).gameObject);
+            _terrain?.Dispose();
+            _terrain = null;
         }
 
         // The material an actual SpriteRenderer uses — under URP's 2D renderer this is the correct default sprite
@@ -247,81 +265,123 @@ namespace Arcanum.World.Demo
 
         private void Update()
         {
+            ShowUi();
             if (!_cam) return;
 
-            float scroll = Input.mouseScrollDelta.y;
+            // The pointer's primary button drags the view, the wheel zooms it — unless the pointer is on
+            // the interface.
+            GameInput input = GameInput.Instance;
+            bool overUi = PointerUi.IsOverUi();
+            float scroll = overUi ? 0f : input.Scroll;
             if (Mathf.Abs(scroll) > 0.01f)
             {
                 _zoom = Mathf.Clamp(_zoom * (1f - scroll * 0.1f), 1f, 200f);
                 _cam.orthographicSize = _zoom;
             }
 
-            if (Input.GetMouseButtonDown(0)) _dragOrigin = _cam.ScreenToWorldPoint(Input.mousePosition);
-            else if (Input.GetMouseButton(0))
+            if (input.Down(PointerButton.Primary))
             {
-                Vector3 now = _cam.ScreenToWorldPoint(Input.mousePosition);
-                _cam.transform.position += _dragOrigin - now;
+                _dragging = !overUi;
+                _dragOrigin = _cam.ScreenToWorldPoint(input.PointerPosition);
             }
-        }
-
-        // ── UI: upload gate (WebGL) + runtime sector browser ──────────────────────────────────────
-
-        private void OnGUI()
-        {
-            _rich ??= new GUIStyle(GUI.skin.label) { richText = true, wordWrap = true };
-
-            if (!_dataReady) { DrawUploadGate(); return; }
-            DrawSectorBrowser();
-        }
-
-        private void DrawUploadGate()
-        {
-            const float w = 480f, h = 220f;
-            GUILayout.BeginArea(new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h), GUI.skin.box);
-            GUILayout.Label("<b>Arcanum terrain viewer</b>", _rich);
-            GUILayout.Space(6f);
-
-            if (WebGLFilePicker.Supported)
+            else if (_dragging && input.Held(PointerButton.Primary))
             {
-                GUILayout.Label("This runs on <b>your own</b> Arcanum install. Choose your data archives — at least " +
-                                "<b>arcanum2.dat</b> (tile art) and <b>Arcanum.dat</b> (from the install's <i>modules</i> " +
-                                "folder — the maps). Nothing is uploaded to a server; the files stay in your browser.", _rich);
-                GUILayout.Space(10f);
-                if (!string.IsNullOrEmpty(_uploadStatus)) { GUILayout.Label(_uploadStatus, _rich); GUILayout.Space(6f); }
-                if (GUILayout.Button("Choose .dat files…", GUILayout.Height(34f))) BeginUpload();
+                Vector3 now = _cam.ScreenToWorldPoint(input.PointerPosition);
+                _cam.transform.position += _dragOrigin - now;
             }
             else
             {
-                GUILayout.Label("Could not find your Arcanum install. Configure the <b>GameDataConfig</b> asset (its data " +
-                                "roots), or drop the .dat files into <i>&lt;project&gt;/GameData/</i>, then press Play.", _rich);
+                _dragging = false;
             }
-            GUILayout.EndArea();
         }
 
-        private void DrawSectorBrowser()
-        {
-            GUILayout.BeginArea(new Rect(8f, 8f, 280f, Screen.height - 16f));
-            if (GUILayout.Button(_showSectors ? "Sectors ▲" : $"Sectors ▾   ({_sectors.Count})"))
-                _showSectors = !_showSectors;
+        // ── interface (UGUI, built in code: PlainUi): the upload gate (WebGL) + the sector browser ────────
 
-            if (_showSectors)
+        // Not under this object: a reload destroys every child of it (ClearRendered).
+        private void BuildUi()
+        {
+            Canvas canvas = PlainUi.Canvas("TerrainViewer");
+
+            RectTransform gate = PlainUi.Column("Gate", canvas.transform, spacing: 8f, padding: 12);
+            gate.anchorMin = gate.anchorMax = gate.pivot = new Vector2(0.5f, 0.5f);
+            gate.sizeDelta = new Vector2(520f, 0f);
+            gate.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            _gate = gate.gameObject;
+            PlainUi.Label(gate, "<b>Arcanum terrain viewer</b>", 18f);
+            if (WebGLFilePicker.Supported)
             {
-                _search = GUILayout.TextField(_search);
-                _sectorScroll = GUILayout.BeginScrollView(_sectorScroll, GUI.skin.box);
-                int shown = 0;
-                foreach (string s in _sectors)
-                {
-                    if (!string.IsNullOrEmpty(_search) && s.IndexOf(_search, System.StringComparison.OrdinalIgnoreCase) < 0)
-                        continue;
-                    shown++;
-                    bool current = string.Equals(s, SectorPath, System.StringComparison.OrdinalIgnoreCase);
-                    if (GUILayout.Button((current ? "◀ " : "") + ShortName(s), current ? Selected() : GUI.skin.button))
-                    { _showSectors = false; LoadSector(s); }
-                }
-                if (shown == 0) GUILayout.Label("<i>no matches</i>", _rich);
-                GUILayout.EndScrollView();
+                PlainUi.Label(gate, "This runs on <b>your own</b> Arcanum install. Choose your data archives — at least "
+                    + "<b>arcanum2.dat</b> (tile art) and <b>Arcanum.dat</b> (from the install's <i>modules</i> "
+                    + "folder — the maps). Nothing is uploaded to a server; the files stay in your browser.");
+                _gateStatus = PlainUi.Label(gate, "");
+                PlainUi.Button(gate, "Choose .dat files…", BeginUpload, height: 34f);
             }
-            GUILayout.EndArea();
+            else
+            {
+                PlainUi.Label(gate, "Could not find your Arcanum install. Configure the <b>GameDataConfig</b> asset (its data "
+                    + "roots), or drop the .dat files into <i>&lt;project&gt;/GameData/</i>, then press Play.");
+            }
+
+            RectTransform browser = PlainUi.Column("Browser", canvas.transform, filled: false, padding: 0);
+            browser.anchorMin = new Vector2(0f, 0f);
+            browser.anchorMax = new Vector2(0f, 1f);
+            browser.pivot = new Vector2(0f, 1f);
+            browser.offsetMin = new Vector2(8f, 8f);
+            browser.offsetMax = new Vector2(308f, -8f);
+            _browser = browser.gameObject;
+            Button toggle = PlainUi.Button(browser, "", () =>
+            {
+                _showSectors = !_showSectors;
+                _listDirty = true;
+            });
+            _sectorsCaption = PlainUi.Caption(toggle);
+
+            RectTransform panel = PlainUi.Column("Sectors", browser, padding: 4);
+            PlainUi.Size(panel, flexibleHeight: 1f);
+            _sectorPanel = panel.gameObject;
+            TMP_InputField search = PlainUi.Field(panel, _search, text =>
+            {
+                _search = text;
+                _listDirty = true;
+            });
+            PlainUi.Size(search, flexibleWidth: 1f);
+            ScrollRect scroll = PlainUi.Scroll("List", panel, out _sectorList);
+            PlainUi.Size(scroll, flexibleHeight: 1f);
+            _listDirty = true;
+        }
+
+        // The gate while there is no data, the browser once there is; the list is filled again only when
+        // the search, the sector or the data changed.
+        private void ShowUi()
+        {
+            if (!_gate) return;
+            if (_gate.activeSelf == _dataReady) _gate.SetActive(!_dataReady);
+            if (_browser.activeSelf != _dataReady) _browser.SetActive(_dataReady);
+            if (_gateStatus && _gateStatus.text != (_uploadStatus ?? "")) _gateStatus.text = _uploadStatus ?? "";
+            if (!_dataReady || !_listDirty) return;
+            _listDirty = false;
+
+            _sectorsCaption.text = _showSectors ? "Sectors  (hide)" : $"Sectors  ({_sectors.Count})";
+            _sectorPanel.SetActive(_showSectors);
+            PlainUi.Clear(_sectorList);
+            if (!_showSectors) return;
+            int matches = 0;
+            foreach (string sector in _sectors)
+            {
+                if (!string.IsNullOrEmpty(_search) && sector.IndexOf(_search, System.StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                if (++matches > MaxListed) continue;
+                bool current = string.Equals(sector, SectorPath, System.StringComparison.OrdinalIgnoreCase);
+                string path = sector;
+                Button button = PlainUi.Button(_sectorList, (current ? "> " : "") + ShortName(sector), () =>
+                {
+                    _showSectors = false;
+                    LoadSector(path);
+                });
+                if (current) PlainUi.Caption(button).color = PlainUi.AccentColor;
+            }
+            if (matches == 0) PlainUi.Label(_sectorList, "<i>no matches</i>");
+            else if (matches > MaxListed) PlainUi.Label(_sectorList, $"<i>… and {matches - MaxListed} more — narrow the search</i>");
         }
 
         // Open the browser file picker (creating the bridge on first use), then mount + render on success.
@@ -343,6 +403,8 @@ namespace Arcanum.World.Demo
                     foreach (string n in names) if (!all.Contains(n)) all.Add(n);
                     _uploadedNames = all.ToArray();
 
+                    ClearRendered();
+                    _tileMap?.Dispose();
                     _tileMap = null; _vfs?.Dispose(); _vfs = null; // force EnsureData to re-mount the full set
                     if (!EnsureData())
                     {
@@ -356,6 +418,7 @@ namespace Arcanum.World.Demo
                         return; // keep the gate open until we have something to render
                     }
                     _dataReady = true;
+                    _listDirty = true;
                     if (!_vfs.Exists(SectorPath)) SectorPath = _sectors[0]; // default sector may not be in this module
                     RenderCurrentSector();
                 },
@@ -373,9 +436,11 @@ namespace Arcanum.World.Demo
             return $"{map} / {file}";
         }
 
-        private GUIStyle Selected() =>
-            _selected ??= new GUIStyle(GUI.skin.button) { normal = { textColor = new Color(0.6f, 1f, 0.6f) } };
-
-        private void OnDestroy() => _vfs?.Dispose();
+        private void OnDestroy()
+        {
+            _terrain?.Dispose();
+            _tileMap?.Dispose();
+            _vfs?.Dispose();
+        }
     }
 }

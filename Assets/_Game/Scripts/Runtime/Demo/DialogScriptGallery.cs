@@ -4,8 +4,11 @@ using Arcanum.Formats.Database;
 using Arcanum.Formats.Dialog;
 using Arcanum.Formats.Script;
 using Arcanum.Formats.Text;
+using Arcanum.Runtime.UI;
 using Arcanum.Script;
+using TMPro;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Arcanum.Runtime.Demo
 {
@@ -20,7 +23,7 @@ namespace Arcanum.Runtime.Demo
     /// <c>SAT_DIALOG</c> action — exactly the engine flow — then opens the conversation. Left panel: the live
     /// PC/NPC state every <c>.dlg</c> test reads and effect mutates, all editable (IQ, gender, race, gold,
     /// alignment, reaction, met-before, following, quest/flag toggles). Change a value and the option list
-    /// re-filters instantly — that's the point: you SEE the gates. Right panel: the conversation + a running
+    /// re-filters at once — that's the point: you SEE the gates. Right panel: the conversation + a running
     /// log of which conditions the SAP_DIALOG script evaluated and which effects each pick fired. <b>Decode</b>
     /// dumps the SAP_DIALOG script's entries in readable form so you can trace the chain by eye.
     /// </summary>
@@ -40,20 +43,32 @@ namespace Arcanum.Runtime.Demo
         private string _npcName = "";
         private int _resumeScriptLine = -1, _scriptNum;
         private readonly List<string> _log = new List<string>();
-        private Vector2 _stateScroll, _convoScroll, _logScroll;
         private string _decode;
-        private Vector2 _decodeScroll;
+        private string _questField = "0", _questState = "1";
+
+        // The interface and what of the state it shows at the moment.
+        private readonly List<IntBinding> _ints = new List<IntBinding>();
+        private readonly List<BoolBinding> _bools = new List<BoolBinding>();
+        private TMP_InputField _dialogInput;
+        private TMP_Text _npcTitle, _npcText, _logText, _questList, _decodeText;
+        private RectTransform _optionList;
+        private GameObject _convoView, _decodeView;
+        private ScrollRect _logScroll;
+        private DialogConversation _shownConvo;
+        private string _shownName;
+        private int _shownSignature = int.MinValue, _shownRevision = -1, _shownStory;
+        private bool _logDirty, _scrollLogDown;
 
         private void Start()
         {
             _vfs = new DatVirtualFileSystem();
-            int mounted = 0;
-            foreach (string a in Archives)
+            int mounted = _vfs.MountGameArchives(Archives, GameDataLocator.Find);
+            if (mounted == 0)
             {
-                string p = GameDataLocator.Find(a);
-                if (!string.IsNullOrEmpty(p)) { _vfs.MountFile(p); mounted++; }
+                Debug.LogError("DialogScriptGallery: no archives found — point the data locator at your Arcanum install.");
+                BuildUi();
+                return;
             }
-            if (mounted == 0) { Debug.LogError("DialogScriptGallery: no archives found — point the data locator at your Arcanum install."); return; }
 
             _scripts = ScriptDatabase.Load(_vfs);
             _gdMale = ReadMes("mes/gd_pc2m.mes");
@@ -63,8 +78,9 @@ namespace Arcanum.Runtime.Demo
 
             _harness = new Harness(Log);
             _dialogField = StartDialogNum.ToString();
-            Talk(StartDialogNum);
             ConfigureCamera();
+            BuildUi();
+            Talk(StartDialogNum);
         }
 
         private MesFile ReadMes(string path) => _vfs.Exists(path) ? MesReader.Read(_vfs.ReadAllBytes(path)) : null;
@@ -90,6 +106,7 @@ namespace Arcanum.Runtime.Demo
         private void Talk(int dialogNum)
         {
             _log.Clear();
+            _logDirty = true;
             _convo = null;
             _scriptNum = dialogNum;
             _harness.ResetTranscript();
@@ -191,7 +208,12 @@ namespace Arcanum.Runtime.Demo
             }
         }
 
-        private void Log(string s) { _log.Add(s); if (_log.Count > 200) _log.RemoveAt(0); }
+        private void Log(string s)
+        {
+            _log.Add(s);
+            if (_log.Count > 200) _log.RemoveAt(0);
+            _logDirty = true;
+        }
 
         private static string Trunc(string s, int n = 80)
             => string.IsNullOrEmpty(s) ? "" : (s.Length <= n ? s : s.Substring(0, n) + "…");
@@ -204,118 +226,218 @@ namespace Arcanum.Runtime.Demo
             return i < f.Length ? f.Substring(i) : f;
         }
 
-        // ── IMGUI ────────────────────────────────────────────────────────────────────────────────
+        // ── interface (UGUI, built in code: PlainUi) ─────────────────────────────────────────────────────
 
-        private void OnGUI()
+        private void BuildUi()
         {
-            if (_harness == null) { GUILayout.Label("  (no data mounted — see console)"); return; }
-            GUILayout.BeginHorizontal();
-            DrawStatePanel();
-            DrawConversationPanel();
-            GUILayout.EndHorizontal();
-        }
-
-        private void DrawStatePanel()
-        {
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(340), GUILayout.Height(Screen.height - 10));
-            GUILayout.Label("<b>Dialog / Script test bench</b>", Rich());
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Dialog #", GUILayout.Width(60));
-            _dialogField = GUILayout.TextField(_dialogField, GUILayout.Width(80));
-            if (GUILayout.Button("Talk", GUILayout.Width(60)) && int.TryParse(_dialogField, out int dn)) Talk(dn);
-            if (GUILayout.Button("Decode", GUILayout.Width(70)) && int.TryParse(_dialogField, out int dn2)) _decode = DecodeScript(dn2);
-            GUILayout.EndHorizontal();
-
-            _stateScroll = GUILayout.BeginScrollView(_stateScroll);
-            Harness h = _harness;
-
-            GUILayout.Label("<b>Player</b>", Rich());
-            h.IntelligenceValue = IntField("Intelligence (IQ gate)", h.IntelligenceValue);
-            h.PcMale = GUILayout.Toggle(h.PcMale, " PC is male (gender gate / speech variant)");
-            h.PcRaceValue = IntField("Race (ra gate: 0=human…)", h.PcRaceValue);
-            h.GoldValue = IntField("Gold ($$)", h.GoldValue);
-            h.AlignmentValue = IntField("Alignment (al/na)", h.AlignmentValue);
-            h.PersuasionValue = IntField("Persuasion (ps)", h.PersuasionValue);
-
-            GUILayout.Space(6);
-            GUILayout.Label("<b>NPC</b>", Rich());
-            h.ReactionValue = IntField("Reaction (re)", h.ReactionValue);
-            GUILayout.BeginHorizontal();
-            h.Met = GUILayout.Toggle(h.Met, " met before (me)", GUILayout.Width(150));
-            h.Following = GUILayout.Toggle(h.Following, " following (fo)", GUILayout.Width(150));
-            GUILayout.EndHorizontal();
-            GUILayout.Label("NPC gender selects gd_pc2m/f + speech variant:", Rich());
-            h.NpcMale = GUILayout.Toggle(h.NpcMale, " NPC is male");
-
-            GUILayout.Space(6);
-            GUILayout.Label("<b>Quests / flags</b>  <i>(set by dialog qu/gf/pf)</i>", Rich());
-            GUILayout.BeginHorizontal();
-            _questField = GUILayout.TextField(_questField, GUILayout.Width(50));
-            _questState = GUILayout.TextField(_questState, GUILayout.Width(40));
-            if (GUILayout.Button("set quest", GUILayout.Width(90)) &&
-                int.TryParse(_questField, out int q) && int.TryParse(_questState, out int st))
-                h.SetQuest(q, st);
-            GUILayout.EndHorizontal();
-            foreach (KeyValuePair<int, int> kv in h.QuestSnapshot()) GUILayout.Label($"   quest {kv.Key} = {kv.Value}");
-            foreach (string f in h.FlagsSnapshot()) GUILayout.Label($"   {f} set");
-            if (h.StoryState != 0) GUILayout.Label($"   story state = {h.StoryState}");
-
-            GUILayout.EndScrollView();
-            GUILayout.EndVertical();
-        }
-
-        private string _questField = "0", _questState = "1";
-
-        private void DrawConversationPanel()
-        {
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.Width(Screen.width - 360), GUILayout.Height(Screen.height - 10));
-
-            if (_decode != null)
+            Canvas canvas = PlainUi.Canvas("DialogBench");
+            RectTransform root = PlainUi.Row("Root", canvas.transform, 6f, 6);
+            PlainUi.Stretch(root);
+            var layout = root.GetComponent<HorizontalLayoutGroup>();
+            layout.childAlignment = TextAnchor.UpperLeft;
+            layout.childForceExpandHeight = true;
+            if (_harness == null)
             {
-                GUILayout.BeginHorizontal();
-                GUILayout.Label("<b>Decoded SAP_DIALOG script</b>", Rich());
-                if (GUILayout.Button("close", GUILayout.Width(60))) _decode = null;
-                GUILayout.EndHorizontal();
-                _decodeScroll = GUILayout.BeginScrollView(_decodeScroll);
-                GUILayout.Label(_decode, Mono());
-                GUILayout.EndScrollView();
-                GUILayout.EndVertical();
+                PlainUi.Label(root, "(no data mounted — see the console)");
                 return;
             }
-
-            GUILayout.Label($"<b>{_npcName}</b>", Rich());
-            _convoScroll = GUILayout.BeginScrollView(_convoScroll, GUILayout.Height(Screen.height * 0.5f));
-            if (_convo != null)
-            {
-                GUILayout.Label($"<i>{_convo.NpcText}</i>", Rich());
-                GUILayout.Space(6);
-                List<DialogLine> options = CurrentOptions();
-                for (int i = 0; i < options.Count; i++)
-                {
-                    DialogLine opt = options[i];
-                    string tag = opt.Iq < 0 ? " <color=#888>[dumb]</color>" : opt.Iq > 1 ? $" <color=#888>[IQ≥{opt.Iq}]</color>" : "";
-                    if (GUILayout.Button($"{i + 1}. {_convo.OptionText(opt)}{tag}", Rich(GUI.skin.button)))
-                        { Pick(opt); break; }
-                }
-            }
-            else GUILayout.Label("<i>(conversation ended — Talk to reopen)</i>", Rich());
-            GUILayout.EndScrollView();
-
-            GUILayout.Label("<b>Trace</b>  <i>(script conditions + dialog effects)</i>", Rich());
-            _logScroll = GUILayout.BeginScrollView(_logScroll);
-            for (int i = 0; i < _log.Count; i++) GUILayout.Label(_log[i], Mono());
-            GUILayout.EndScrollView();
-            GUILayout.EndVertical();
+            BuildStatePanel(root);
+            BuildConversationPanel(root);
         }
 
-        private int IntField(string label, int value)
+        private void BuildStatePanel(Transform root)
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.Width(200));
-            string s = GUILayout.TextField(value.ToString(), GUILayout.Width(70));
-            GUILayout.EndHorizontal();
-            return int.TryParse(s, out int v) ? v : value;
+            RectTransform panel = PlainUi.Column("State", root);
+            PlainUi.Size(panel, width: 400f, flexibleWidth: 0f);
+            PlainUi.Label(panel, "<b>Dialog / Script test bench</b>", 16f);
+
+            RectTransform open = PlainUi.Row("Open", panel);
+            PlainUi.Size(PlainUi.Label(open, "Dialog #"), width: 64f);
+            _dialogInput = PlainUi.Field(open, _dialogField, text => _dialogField = text);
+            PlainUi.Button(open, "Talk", () => { if (int.TryParse(_dialogField, out int num)) Talk(num); }, 60f);
+            PlainUi.Button(open, "Decode", () => { if (int.TryParse(_dialogField, out int num)) _decode = DecodeScript(num); }, 76f);
+
+            ScrollRect scroll = PlainUi.Scroll("Values", panel, out RectTransform list);
+            PlainUi.Size(scroll, flexibleHeight: 1f);
+            Harness h = _harness;
+
+            PlainUi.Label(list, "<b>Player</b>");
+            IntRow(list, "Intelligence (IQ gate)", () => h.IntelligenceValue, v => h.IntelligenceValue = v);
+            BoolRow(list, "PC is male (gender gate / speech variant)", () => h.PcMale, v => h.PcMale = v);
+            IntRow(list, "Race (ra gate: 0 = human…)", () => h.PcRaceValue, v => h.PcRaceValue = v);
+            IntRow(list, "Gold ($$)", () => h.GoldValue, v => h.GoldValue = v);
+            IntRow(list, "Alignment (al/na)", () => h.AlignmentValue, v => h.AlignmentValue = v);
+            IntRow(list, "Persuasion (ps)", () => h.PersuasionValue, v => h.PersuasionValue = v);
+
+            PlainUi.Label(list, "<b>NPC</b>");
+            IntRow(list, "Reaction (re)", () => h.ReactionValue, v => h.ReactionValue = v);
+            BoolRow(list, "met before (me)", () => h.Met, v => h.Met = v);
+            BoolRow(list, "following (fo)", () => h.Following, v => h.Following = v);
+            PlainUi.Label(list, "NPC gender selects gd_pc2m/f + the speech variant:");
+            BoolRow(list, "NPC is male", () => h.NpcMale, v => h.NpcMale = v);
+
+            PlainUi.Label(list, "<b>Quests / flags</b>  <i>(set by dialog qu/gf/pf)</i>");
+            RectTransform quest = PlainUi.Row("Quest", list);
+            PlainUi.Field(quest, _questField, text => _questField = text, 50f);
+            PlainUi.Field(quest, _questState, text => _questState = text, 40f);
+            PlainUi.Button(quest, "set quest", () =>
+            {
+                if (int.TryParse(_questField, out int q) && int.TryParse(_questState, out int state)) h.SetQuest(q, state);
+            }, 90f);
+            _questList = PlainUi.Label(list, "");
+        }
+
+        private void BuildConversationPanel(Transform root)
+        {
+            RectTransform panel = PlainUi.Column("Conversation", root);
+            PlainUi.Size(panel, flexibleWidth: 1f);
+
+            RectTransform convo = PlainUi.Column("Talk", panel, filled: false, padding: 0);
+            PlainUi.Size(convo, flexibleHeight: 1f);
+            _convoView = convo.gameObject;
+            _npcTitle = PlainUi.Label(convo, "", 16f);
+            ScrollRect lines = PlainUi.Scroll("Lines", convo, out RectTransform lineList);
+            PlainUi.Size(lines, flexibleHeight: 1f);
+            _npcText = PlainUi.Label(lineList, "");
+            _optionList = PlainUi.Column("Options", lineList, filled: false, spacing: 3f, padding: 0);
+            PlainUi.Label(convo, "<b>Trace</b>  <i>(script conditions + dialog effects)</i>");
+            _logScroll = PlainUi.Scroll("Trace", convo, out RectTransform logList);
+            PlainUi.Size(_logScroll, flexibleHeight: 1f);
+            _logText = PlainUi.Label(logList, "", 12f);
+
+            RectTransform decode = PlainUi.Column("Decode", panel, filled: false, padding: 0);
+            PlainUi.Size(decode, flexibleHeight: 1f);
+            _decodeView = decode.gameObject;
+            RectTransform head = PlainUi.Row("Head", decode);
+            PlainUi.Size(PlainUi.Label(head, "<b>Decoded SAP_DIALOG script</b>"), flexibleWidth: 1f);
+            PlainUi.Button(head, "close", () => _decode = null, 60f);
+            ScrollRect decoded = PlainUi.Scroll("Script", decode, out RectTransform decodedList);
+            PlainUi.Size(decoded, flexibleHeight: 1f);
+            _decodeText = PlainUi.Label(decodedList, "", 12f);
+        }
+
+        private void IntRow(Transform parent, string label, System.Func<int> get, System.Action<int> set)
+        {
+            RectTransform row = PlainUi.Row("Value", parent);
+            PlainUi.Size(PlainUi.Label(row, label), flexibleWidth: 1f);
+            var binding = new IntBinding { Get = get, Shown = get() };
+            binding.Field = PlainUi.Field(row, binding.Shown.ToString(), text =>
+            {
+                if (!int.TryParse(text, out int value)) return;
+                binding.Shown = value;
+                set(value);
+            }, 70f);
+            _ints.Add(binding);
+        }
+
+        private void BoolRow(Transform parent, string label, System.Func<bool> get, System.Action<bool> set)
+        {
+            var binding = new BoolBinding { Get = get, Shown = get() };
+            binding.Toggle = PlainUi.Toggle(parent, label, binding.Shown, on =>
+            {
+                binding.Shown = on;
+                set(on);
+            });
+            _bools.Add(binding);
+        }
+
+        // The interface is retained, the state is not: each frame what changed underneath is shown again
+        // — a value an effect altered, the option list of a new line, new trace lines.
+        private void Update()
+        {
+            if (_harness == null || !_logText) return;
+
+            foreach (IntBinding binding in _ints)
+            {
+                int now = binding.Get();
+                if (now == binding.Shown || binding.Field.isFocused) continue;
+                binding.Shown = now;
+                binding.Field.SetTextWithoutNotify(now.ToString());
+            }
+            foreach (BoolBinding binding in _bools)
+            {
+                bool now = binding.Get();
+                if (now == binding.Shown) continue;
+                binding.Shown = now;
+                binding.Toggle.SetIsOnWithoutNotify(now);
+            }
+            if (!_dialogInput.isFocused && _dialogInput.text != _dialogField) _dialogInput.SetTextWithoutNotify(_dialogField);
+
+            bool decoding = _decode != null;
+            if (_decodeView.activeSelf != decoding)
+            {
+                _decodeView.SetActive(decoding);
+                _convoView.SetActive(!decoding);
+                _decodeText.text = decoding ? _decode : "";
+            }
+
+            int signature = _convo != null ? OptionSignature() : 0;
+            if (_convo != _shownConvo || signature != _shownSignature || _npcName != _shownName)
+            {
+                _shownConvo = _convo;
+                _shownSignature = signature;
+                _shownName = _npcName;
+                ShowConversation();
+            }
+
+            if (_harness.Revision != _shownRevision || _harness.StoryState != _shownStory)
+            {
+                _shownRevision = _harness.Revision;
+                _shownStory = _harness.StoryState;
+                var sb = new StringBuilder();
+                foreach (KeyValuePair<int, int> kv in _harness.QuestSnapshot()) sb.AppendLine($"   quest {kv.Key} = {kv.Value}");
+                foreach (string flag in _harness.FlagsSnapshot()) sb.AppendLine($"   {flag} set");
+                if (_harness.StoryState != 0) sb.AppendLine($"   story state = {_harness.StoryState}");
+                _questList.text = sb.ToString();
+            }
+
+            if (_logDirty)
+            {
+                _logDirty = false;
+                _logText.text = string.Join("\n", _log);
+                _scrollLogDown = true;
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (!_scrollLogDown || !_logScroll) return;
+            _scrollLogDown = false;
+            Canvas.ForceUpdateCanvases();
+            _logScroll.verticalNormalizedPosition = 0f; // the newest trace line
+        }
+
+        private void ShowConversation()
+        {
+            _npcTitle.text = $"<b>{_npcName}</b>";
+            PlainUi.Clear(_optionList);
+            if (_convo == null)
+            {
+                _npcText.text = "<i>(conversation ended — Talk to reopen)</i>";
+                return;
+            }
+            _npcText.text = $"<i>{_convo.NpcText}</i>";
+            List<DialogLine> options = CurrentOptions();
+            for (int i = 0; i < options.Count; i++)
+            {
+                DialogLine option = options[i];
+                string tag = option.Iq < 0 ? " <color=#888>[dumb]</color>" : option.Iq > 1 ? $" <color=#888>[IQ {option.Iq}+]</color>" : "";
+                PlainUi.TextButton(_optionList, $"{i + 1}. {_convo.OptionText(option)}{tag}", () => Pick(option));
+            }
+        }
+
+        private sealed class IntBinding
+        {
+            public TMP_InputField Field;
+            public System.Func<int> Get;
+            public int Shown;
+        }
+
+        private sealed class BoolBinding
+        {
+            public Toggle Toggle;
+            public System.Func<bool> Get;
+            public bool Shown;
         }
 
         // Decode a SAP_DIALOG script into readable condition→action/else lines (the Python decoder, in C#).
@@ -365,15 +487,10 @@ namespace Arcanum.Runtime.Demo
             cam.backgroundColor = new Color(0.09f, 0.09f, 0.11f);
         }
 
-        private static GUIStyle _rich, _richBtn, _mono;
-        private static GUIStyle Rich() => _rich ??= new GUIStyle(GUI.skin.label) { richText = true, wordWrap = true };
-        private static GUIStyle Rich(GUIStyle b) => _richBtn ??= new GUIStyle(b) { richText = true, alignment = TextAnchor.MiddleLeft, wordWrap = true };
-        private static GUIStyle Mono() => _mono ??= new GUIStyle(GUI.skin.label) { richText = true, fontSize = 10, wordWrap = false };
-
         /// <summary>
         /// One editable game-state, implementing BOTH the dialog context and the script host over the same
         /// backing values — so a dialog effect and a script condition see one store. Everything a
-        /// <c>.dlg</c>/<c>.scr</c> can read or write is a public field the IMGUI panel edits; every gate/effect
+        /// <c>.dlg</c>/<c>.scr</c> can read or write is a public field the state panel edits; every gate/effect
         /// is echoed to the log so you can watch the flow. Unmodelled world side-effects (teleport, spawn,
         /// combat) are logged, not performed — this is a pure logic bench.
         /// </summary>
@@ -416,9 +533,7 @@ namespace Arcanum.Runtime.Demo
             public int Perception => 10;
             public int Level => 5;
             public int Gold { get => GoldValue; set => GoldValue = value; }
-            public int PersuasionSkill => PersuasionValue;
-            public int HaggleSkill => 5;
-            public int BasicSkillLevel(int skill) => 5;
+            public int BasicSkillLevel(int skill) => skill == 11 ? PersuasionValue : 5; // 11 = Persuasion
             public int TechSkillLevel(int skill) => 5;
             public bool PcIsMale => PcMale;
             public string PcName => "Player";
@@ -447,8 +562,8 @@ namespace Arcanum.Runtime.Demo
             public void MarkAreaKnown(int id) { Revision++; _log?.Invoke($"  mm {id}"); }
             public bool HasMetNpc => Met;
             public int NpcReaction => ReactionValue;
-            public void AdjustReaction(int d) { ReactionValue = Mathf.Clamp(ReactionValue + d, 0, 100); _log?.Invoke($"  re {d:+0;-0}"); }
-            public void SetReaction(int v) { ReactionValue = Mathf.Clamp(v, 0, 100); _log?.Invoke($"  re = {v}"); }
+            public void AdjustReaction(int d) { ReactionValue += d; _log?.Invoke($"  re {d:+0;-0}"); }
+            public void SetReaction(int v) { ReactionValue = v; _log?.Invoke($"  re = {v}"); }
             public int LocalFlag(int i) => 0;
             public void SetLocalFlag(int i, int v) => _log?.Invoke($"  lf {i} = {v}");
             public int LocalCounter(int i) => 0;
@@ -463,7 +578,7 @@ namespace Arcanum.Runtime.Demo
             public bool AreaKnown(int id) => false;
             public void DisbandNpc() => _log?.Invoke("  lv (NPC leaves)");
             public void KillNpc() => _log?.Invoke("  nk (NPC killed)");
-            public string GeneratedText(char token) => Generated?.For(token);
+            public string GeneratedPcLine(int lo, int hi) => Generated?.ForRange(lo, hi);
 
             // ── IScriptHost (the SAP_DIALOG script side) ──
             public void StartDialog(object obj, int dialogLine, int scriptNum, int scriptLine)
@@ -504,18 +619,18 @@ namespace Arcanum.Runtime.Demo
             public bool IsWithinRange(object obj, int x, int y, int range) => false;
             public int GetStat(object obj, int stat) => stat == 4 ? IntelligenceValue : 8;
             public int GetSkill(object obj, int skill) => 5;
-            public void Teleport(int mapId, int x, int y) => _log?.Invoke($"  SAT_TELEPORT map {mapId} ({x},{y})");
+            public void Teleport(object obj, int mapId, int x, int y) => _log?.Invoke($"  SAT_TELEPORT {obj} map {mapId} ({x},{y})");
             public void TogglePortal(object obj) { }
             public void SetLocked(object obj, bool locked) { }
             public void FloatLine(object obj, int scriptNum, int lineNum) => _log?.Invoke($"  float line {lineNum}");
-            public void PrintLine(object obj, int scriptNum, int lineNum) => _log?.Invoke($"  print line {lineNum}");
+            public void PrintLine(object obj, int scriptNum, int lineNum, int messageKind) => _log?.Invoke($"  print line {lineNum}");
             public void ToggleOff(object obj) { }
             public void Kill(object obj) => _log?.Invoke("  SAT_KILL");
             public void AdjustGold(object obj, int amount) { GoldValue += amount; _log?.Invoke($"  gold {amount:+0;-0}"); }
             public void CritterFollow(object obj) => _log?.Invoke("  SAT_CRITTER_FOLLOW");
             public void CritterDisband(object obj) => _log?.Invoke("  SAT_CRITTER_DISBAND");
             public void Attack(object attacker, object target) => _log?.Invoke("  SAT_ATTACK");
-            public void Damage(object obj, int amount, int type) => _log?.Invoke($"  SAT_DAMAGE {amount}");
+            public void Damage(object obj, int amount, int type, object attacker = null) => _log?.Invoke($"  SAT_DAMAGE {amount}");
             public void HealHp(object obj, int amount) => _log?.Invoke($"  SAT_HEAL {amount}");
             public void HealFatigue(object obj, int amount) { }
             public void CastSpell(object source, int spell, object target) => _log?.Invoke($"  SAT_CAST_SPELL {spell}");
