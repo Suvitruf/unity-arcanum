@@ -3,8 +3,11 @@
     "rootNamespace": "Arcanum.Editor",
     "references": [
         "Arcanum.Formats",
+        "Arcanum.Magick",
         "Arcanum.World",
-        "Arcanum.Runtime"
+        "Arcanum.Runtime",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro"
     ],
     "includePlatforms": [
         "Editor"
