@@ -29,3 +29,8 @@ Thumbs.db
 sysinfo.txt
 crashlytics-build.properties
 /[Aa]ssets/[Aa]ssetStoreTools*
+
+# Game data installed locally by the player
+/GameData/
+*.dat
+*.DAT
