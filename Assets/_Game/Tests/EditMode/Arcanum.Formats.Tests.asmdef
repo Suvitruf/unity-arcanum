@@ -2,10 +2,15 @@
     "name": "Arcanum.Formats.Tests",
     "rootNamespace": "Arcanum.Formats.Tests",
     "references": [
+        "Arcanum.Editor",
         "Arcanum.Formats",
+        "Arcanum.Magick",
+        "Arcanum.Script",
+        "Arcanum.Runtime",
+        "Arcanum.World",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "Arcanum.Script"
+        "ApanasikDI"
     ],
     "includePlatforms": [
         "Editor"
@@ -14,7 +19,8 @@
     "allowUnsafeCode": false,
     "overrideReferences": true,
     "precompiledReferences": [
-        "nunit.framework.dll"
+        "nunit.framework.dll",
+        "Newtonsoft.Json.dll"
     ],
     "autoReferenced": false,
     "defineConstraints": [
