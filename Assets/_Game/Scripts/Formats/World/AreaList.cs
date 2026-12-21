@@ -25,7 +25,8 @@ namespace Arcanum.Formats.World
         public readonly string Description;
 
         /// <summary>Detection radius in <b>tiles</b> — the engine stores <c>radius × 64</c> (default 5 sectors → 320,
-        /// area 0 → 0); −1 marks a place not auto-discovered while travelling.</summary>
+        /// area 0 → 0). A <c>Radius:-1</c> place, which travel never reveals, is −1 here and −64 in the
+        /// engine; every test of it is "distance &lt; radius", so the two behave alike.</summary>
         public readonly int RadiusTiles;
 
         public Area(int id, long tileX, long tileY, int labelXOff, int labelYOff, string name, string description, int radiusTiles)
@@ -92,7 +93,7 @@ namespace Arcanum.Formats.World
             string name = parts.Length > 1 ? parts[1].Trim() : string.Empty;
             string desc = parts.Length > 2 ? parts[2].Trim() : string.Empty;
 
-            // Optional trailing "Radius:n" (locale-translated label, e.g. Russian "Радиус:") — the number
+            // Optional trailing "Radius:n" (locale-translated label, for example a localized radius label) — the number
             // after the colon is the detection radius in sectors; −1 = not auto-discovered while travelling.
             int radius = DefaultRadiusSectors;
             for (int i = 3; i < parts.Length; i++)
@@ -102,8 +103,9 @@ namespace Arcanum.Formats.World
                     radius = r;
             }
 
-            // Engine area_mod_load stores the radius in TILES: radius × 64 (default 5 → 320); area 0 = 0;
-            // a −1 radius stays the "not auto-discovered" sentinel.
+            // Engine area_mod_load stores the radius in TILES: radius × 64 (default 5 → 320); area 0 = 0.
+            // Radius:-1 ("travel never reveals it") is −64 there and kept as −1 here — never above a
+            // distance either way.
             int radiusTiles = id == 0 ? 0 : radius == -1 ? -1 : radius * 64;
             area = new Area(id, x, y, labelX, labelY, name, desc, radiusTiles);
             return true;

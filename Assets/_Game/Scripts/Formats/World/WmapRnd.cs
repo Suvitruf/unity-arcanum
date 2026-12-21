@@ -8,7 +8,8 @@ namespace Arcanum.Formats.World
     /// World-map random encounters — parses <c>rules/wmap_rnd.mes</c> and ports the engine's roll
     /// (<c>wmap_rnd.c</c>). Three spatial charts (frequency %, power tier, table override) are runs of
     /// consecutive keys at 10000/20000/30000, each entry <c>{x, y, radiusTiles, value}</c>, sorted by
-    /// radius so a lookup returns the smallest circle containing the point (Chebyshev tile distance).
+    /// radius so a lookup returns the smallest circle containing the point (Chebyshev tile distance);
+    /// circles of equal radius stand in the order of the engine's own sort (<see cref="Vc6Sort"/>).
     /// Encounter tables sit at <c>50000 + 100·t</c>; the 54 fixed tables are 9 terrain types × 3 power
     /// tiers × 2 times-of-day, plus <c>{49999}</c> extra chart-override-only tables. A malformed file
     /// disables encounters (the engine's behaviour) — <see cref="FromMes"/> throws
@@ -36,14 +37,14 @@ namespace Arcanum.Formats.World
         {
             List<WmapRndChartEntry> freq = ParseChart(mes, 10000, ParsePercent);
             List<WmapRndChartEntry> power = ParseChart(mes, 20000, ParsePowerName);
-            List<WmapRndChartEntry> table = ParseChart(mes, 30000, Atoi);
+            List<WmapRndChartEntry> table = ParseChart(mes, 30000, MesFile.Atoi);
 
-            int extra = mes.Get(49999) is string s ? Atoi(s) : 0;
+            int extra = mes.Get(49999) is string s ? MesFile.Atoi(s) : 0;
             var tables = new List<IReadOnlyList<WmapRndEntry>>();
             for (int t = 0; t < FixedTableCount + extra; t++)
             {
                 var entries = new List<WmapRndEntry>();
-                for (int k = 50000 + 100 * t; k < 50000 + 100 * t + 99; k++)
+                for (int k = 50000 + 100 * t; k < 50000 + 100 * t + 100; k++) // a table holds 100 entries
                 {
                     string raw = mes.Get(k);
                     if (raw == null) break; // run-scan: the first gap ends the table
@@ -78,13 +79,20 @@ namespace Arcanum.Formats.World
                 if (raw == null) break;
                 string[] f = raw.Split(',');
                 if (f.Length < 4) throw new DatFormatException($"wmap_rnd.mes {{{k}}}: chart entry needs 4 fields.");
-                entries.Add(new WmapRndChartEntry(Atoi(f[0]), Atoi(f[1]), Atoi(f[2]), parseValue(f[3])));
+                entries.Add(new WmapRndChartEntry(MesFile.Atoi(f[0]), MesFile.Atoi(f[1]), MesFile.Atoi(f[2]), parseValue(f[3])));
             }
-            entries.Sort((a, b) => a.RadiusTiles.CompareTo(b.RadiusTiles)); // most-specific circle first
-            return entries;
+            // wmap_rnd_mod_load: a chart with no entries leaves the whole system switched off.
+            if (entries.Count == 0) throw new DatFormatException($"wmap_rnd.mes: the chart at {{{baseKey}}} is empty.");
+            // Smallest circle first. Circles of EQUAL radius keep the order the game's own C runtime sort
+            // leaves them in (wmap_rnd_encounter_chart_sort, retail 0x558D00 → qsort 0x58A548): the
+            // lookup takes the first circle that holds the point, so where two of them overlap that
+            // order decides the value.
+            WmapRndChartEntry[] sorted = entries.ToArray();
+            Vc6Sort.Sort(sorted, (a, b) => a.RadiusTiles.CompareTo(b.RadiusTiles));
+            return new List<WmapRndChartEntry>(sorted);
         }
 
-        private static int ParsePercent(string s) => Atoi(s);
+        private static int ParsePercent(string s) => MesFile.Atoi(s);
 
         private static readonly string[] PowerNames = { "none", "easy", "average", "powerful" };
 
@@ -95,17 +103,6 @@ namespace Arcanum.Formats.World
                 if (string.Equals(name, PowerNames[i], StringComparison.OrdinalIgnoreCase))
                     return i;
             throw new DatFormatException($"wmap_rnd.mes: unknown power name '{name}'.");
-        }
-
-        /// <summary>C <c>atoi</c>: optional sign + leading digits, 0 on no digits ("20%" → 20).</summary>
-        internal static int Atoi(string s)
-        {
-            int i = 0, n = s.Length;
-            while (i < n && char.IsWhiteSpace(s[i])) i++;
-            bool neg = i < n && (s[i] == '-' || s[i] == '+') && s[i++] == '-';
-            long v = 0;
-            for (; i < n && s[i] >= '0' && s[i] <= '9'; i++) v = v * 10 + (s[i] - '0');
-            return (int)(neg ? -v : v);
         }
     }
 
@@ -126,6 +123,12 @@ namespace Arcanum.Formats.World
     /// One encounter-table entry:
     /// <c>{weight%, First: proto, min[-max], … Fifth:, MinLevel: v, MaxLevel: v, GlobalFlag: v, TriggerCount: v}</c>.
     /// Retail parses <b>MaxLevel:</b> (the arcanum-ce copy reads MinLevel twice — a decomp typo).
+    /// <para>The engine reads an entry strictly left to right and stops the list of creatures at the
+    /// first word that is not the next slot's name. Four shipped entries misspell <c>Third:</c> as
+    /// <c>Thrid:</c> (50606, 50607, 50805, 50806), so retail gives them two creatures and never reads
+    /// the level and flag limits written after the misspelt word. This reader finds the keywords
+    /// wherever they stand: the same two creatures, WITH the limits their authors wrote — a fix of an
+    /// original data bug, recorded in documentation_unity/gameplay-options.md.</para>
     /// </summary>
     public sealed class WmapRndEntry
     {
@@ -142,7 +145,7 @@ namespace Arcanum.Formats.World
         public static WmapRndEntry Parse(int messageNum, string raw)
         {
             string[] tokens = raw.Split(',');
-            var e = new WmapRndEntry { MessageNum = messageNum, Weight = WmapRndData.Atoi(tokens[0]) };
+            var e = new WmapRndEntry { MessageNum = messageNum, Weight = MesFile.Atoi(tokens[0]) };
 
             for (int i = 1; i < tokens.Length; i++)
             {
@@ -155,14 +158,14 @@ namespace Arcanum.Formats.World
                 if (Array.IndexOf(SlotNames, key) >= 0)
                 {
                     // The count range is the NEXT comma field: "First: 28427, 1-4".
-                    int proto = WmapRndData.Atoi(val);
+                    int proto = MesFile.Atoi(val);
                     (int min, int max) = i + 1 < tokens.Length ? ParseRange(tokens[++i]) : (1, 1);
                     e.Slots.Add((proto, min, max));
                 }
-                else if (key == "minlevel:") e.MinLevel = WmapRndData.Atoi(val);
-                else if (key == "maxlevel:") e.MaxLevel = WmapRndData.Atoi(val);
-                else if (key == "globalflag:") e.GlobalFlag = WmapRndData.Atoi(val);
-                else if (key == "triggercount:") e.TriggerCount = WmapRndData.Atoi(val);
+                else if (key == "minlevel:") e.MinLevel = MesFile.Atoi(val);
+                else if (key == "maxlevel:") e.MaxLevel = MesFile.Atoi(val);
+                else if (key == "globalflag:") e.GlobalFlag = MesFile.Atoi(val);
+                else if (key == "triggercount:") e.TriggerCount = MesFile.Atoi(val);
             }
 
             if (e.Slots.Count == 0)
@@ -178,8 +181,8 @@ namespace Arcanum.Formats.World
         private static (int, int) ParseRange(string s)
         {
             int dash = s.IndexOf('-');
-            if (dash < 0) { int v = WmapRndData.Atoi(s); return (v, v); }
-            return (WmapRndData.Atoi(s.Substring(0, dash)), WmapRndData.Atoi(s.Substring(dash + 1)));
+            if (dash < 0) { int v = MesFile.Atoi(s); return (v, v); }
+            return (MesFile.Atoi(s.Substring(0, dash)), MesFile.Atoi(s.Substring(dash + 1)));
         }
     }
 
