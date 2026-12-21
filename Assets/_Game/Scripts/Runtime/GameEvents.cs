@@ -1,4 +1,5 @@
 using System;
+using Arcanum.Magick;
 using Arcanum.Runtime.World;
 
 namespace Arcanum.Runtime
@@ -12,6 +13,7 @@ namespace Arcanum.Runtime
     {
         ButtonClick, WindowOpen, WindowClose, BookOpen, BookClose, BookPageTurn, BookSwitch,
         LevelUp, QuestComplete, Exclamation,
+        ButtonRelease, Bless, Cursed, Poisoned,
     }
 
     /// <summary>One resolved attack, for whoever cares (audio, combat log, …).</summary>
@@ -39,8 +41,8 @@ namespace Arcanum.Runtime
         public readonly CombatEvents Combat = new CombatEvents();
         public readonly WorldEvents World = new WorldEvents();
         public readonly ItemEvents Items = new ItemEvents();
+        public readonly MagickEvents Magick = new MagickEvents();
         public readonly UiEvents Ui = new UiEvents();
-        // (The full project adds a Magick section — spell-cast audio — which follows the spell system.)
     }
 
     public sealed class CombatEvents
@@ -60,11 +62,13 @@ namespace Arcanum.Runtime
         public event Action<WorldObject, bool> PortalToggled;    // portal, opened
         public event Action<WorldObject, bool> ContainerToggled; // container, opened
         public event Action<int, int> SchemeChanged;             // music idx, ambient idx (map/sector/script)
+        public event Action<bool> TravelChanged;                 // a journey over the world map began / ended
 
         public void RaiseFootstep(WorldObject walker, int tileSound) => Footstep?.Invoke(walker, tileSound);
         public void RaisePortalToggled(WorldObject portal, bool open) => PortalToggled?.Invoke(portal, open);
         public void RaiseContainerToggled(WorldObject container, bool open) => ContainerToggled?.Invoke(container, open);
         public void RaiseSchemeChanged(int music, int ambient) => SchemeChanged?.Invoke(music, ambient);
+        public void RaiseTravelChanged(bool travelling) => TravelChanged?.Invoke(travelling);
     }
 
     public sealed class ItemEvents
@@ -72,6 +76,13 @@ namespace Arcanum.Runtime
         public event Action<WorldObject, WorldObject, ItemMove> Moved; // item, holder, kind
 
         public void RaiseMoved(WorldObject item, WorldObject holder, ItemMove kind) => Moved?.Invoke(item, holder, kind);
+    }
+
+    public sealed class MagickEvents
+    {
+        public event Action<Spell, WorldObject, WorldObject> SpellCast; // spell, caster, target
+
+        public void RaiseSpellCast(Spell spell, WorldObject caster, WorldObject target) => SpellCast?.Invoke(spell, caster, target);
     }
 
     public sealed class UiEvents

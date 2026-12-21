@@ -14,7 +14,8 @@ namespace Arcanum.Runtime.Audio
     /// start/stop as the game hour crosses their <c>/time</c> window; ambient one-shots fire on
     /// d1000 &lt; <c>/freq</c> with randomized volume/pan. Combat music (gsound.c:1718-1786) saves the
     /// schemes, plays a random <c>music/combat N.mp3</c> stinger then loops <c>combatmusic.mp3</c>, and
-    /// restores on combat end. MP3s stream from the module's loose <c>sound/</c> folder; WAV ambients come
+    /// restores on combat end. A journey over the world map does the same with <c>music/arcanum.mp3</c>
+    /// (wmap_ui.c:1697 — every sound is stopped and the theme loops until the journey ends). MP3s stream from the module's loose <c>sound/</c> folder; WAV ambients come
     /// from the preloaded bank.
     /// </summary>
     public sealed class MusicService : MonoBehaviour
@@ -55,7 +56,11 @@ namespace Arcanum.Runtime.Audio
         private float _nextTick;
         private int _musicIdx, _ambientIdx; // active scheme indices (to restore after combat)
         private bool _combatMusic;
+        private bool _travelMusic;
         private AudioSource _combatSource;
+
+        // Either override is on: the schemes are silent and a change of scheme waits.
+        private bool Overridden => _combatMusic || _travelMusic;
 
         public void Init(SoundBank bank, DatVirtualFileSystem vfs, AudioService sfx, System.Func<float> gameHour)
         {
@@ -80,7 +85,7 @@ namespace Arcanum.Runtime.Audio
         {
             _musicIdx = musicIdx;
             _ambientIdx = ambientIdx;
-            if (_combatMusic) return; // deferred — restored when combat music ends (gsound.c:1319)
+            if (Overridden) return; // deferred — restored when combat music ends (gsound.c:1319)
             Apply(0, musicIdx);
             Apply(1, ambientIdx);
         }
@@ -100,9 +105,48 @@ namespace Arcanum.Runtime.Audio
             {
                 StopAllCoroutines();
                 _combatSource.Stop();
+                if (_travelMusic)
+                {
+                    StartCoroutine(PlayTravel());
+                    return;
+                }
                 Apply(0, _musicIdx); // restore the pre-combat schemes
                 Apply(1, _ambientIdx);
             }
+        }
+
+        /// <summary>The world map's travel music on/off (<c>wmap_ui_state_set</c>, wmap_ui.c:1696-1697 and
+        /// :1715): the schemes stop and <c>sound\music\arcanum.mp3</c> loops; the journey over, it is
+        /// cut and the schemes come back.</summary>
+        public void SetTravel(bool active)
+        {
+            if (active == _travelMusic) return;
+            _travelMusic = active;
+            if (_combatMusic) return; // a fight's music stays; the schemes are off already
+            if (active)
+            {
+                StopSlot(_slots[0]);
+                StopSlot(_slots[1]);
+                StartCoroutine(PlayTravel());
+            }
+            else
+            {
+                StopAllCoroutines();
+                _combatSource.Stop();
+                Apply(0, _musicIdx);
+                Apply(1, _ambientIdx);
+            }
+        }
+
+        private IEnumerator PlayTravel()
+        {
+            AudioClip theme = null;
+            yield return StreamMp3(SoundTable.BasePath + "music/arcanum.mp3", c => theme = c);
+            if (!_travelMusic || _combatMusic || theme == null) yield break;
+            _combatSource.clip = theme;
+            _combatSource.loop = true;
+            _combatSource.volume = _musicVolume;
+            _combatSource.Play();
         }
 
         private void Apply(int slotIdx, int schemeIdx)
@@ -122,7 +166,7 @@ namespace Arcanum.Runtime.Audio
         {
             if (Time.time < _nextTick) return;
             _nextTick = Time.time + TickInterval;
-            if (_combatMusic || _bank == null) return;
+            if (Overridden || _bank == null) return;
 
             int hour = _hour != null ? Mathf.FloorToInt(_hour()) : 12;
             foreach (Slot slot in _slots)

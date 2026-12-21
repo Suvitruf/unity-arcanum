@@ -1,5 +1,7 @@
+using System;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Sound;
+using Arcanum.Magick;
 using Arcanum.Runtime.World;
 using UnityEngine;
 using Material = Arcanum.Formats.Sound.Material;
@@ -10,8 +12,12 @@ namespace Arcanum.Runtime.Audio
     /// The ONLY audio subscriber: wires <see cref="GameEvents"/> to the <see cref="SfxSelect"/> selection
     /// key math and the services. Holds no filenames and no tuning — sound ids come from the engine's
     /// id-space layout + the mes data; positions come from the event payloads.
+    ///
+    /// Disposable: <see cref="GameEvents"/> can outlive the DI container that built this director, and a
+    /// live handler on a long-lived event pins the director — and through it the audio services — forever.
+    /// The container disposes its singletons, which detaches every subscription here.
     /// </summary>
-    public sealed class AudioDirector
+    public sealed class AudioDirector : IDisposable
     {
         // UiSound → the engine's SND_INTERFACE_* id block (snd.h:4-32) — the id VALUES are the engine's
         // interface id space; the files they map to live in snd_interface.mes.
@@ -27,26 +33,52 @@ namespace Arcanum.Runtime.Audio
             /* LevelUp      */ 3005,
             /* QuestComplete*/ 3028,
             /* Exclamation  */ 3004,
+            /* ButtonRelease*/ 3001,
+            /* Bless        */ 3002,
+            /* Cursed       */ 3003,
+            /* Poisoned     */ 3006,
         };
 
         private readonly AudioService _sfx;
         private readonly MusicService _music;
-        private static int Rand(int lo, int hi) => Random.Range(lo, hi + 1);
+        private readonly GameEvents _events; // kept so Dispose can detach exactly what the ctor attached
+        // Qualified: `using System` (for IDisposable) makes a bare `Random` ambiguous.
+        private static int Rand(int lo, int hi) => UnityEngine.Random.Range(lo, hi + 1);
 
         public AudioDirector(GameEvents events, AudioService sfx, MusicService music)
         {
             _sfx = sfx;
             _music = music;
+            _events = events;
 
             events.Ui.Played += OnUi;
             events.World.PortalToggled += OnPortalToggled;
             events.World.ContainerToggled += OnContainerToggled;
             events.World.Footstep += OnFootstep;
             events.World.SchemeChanged += OnSchemeChanged;
+            events.World.TravelChanged += OnTravelChanged;
             events.Items.Moved += OnItemMoved;
             events.Combat.AttackResolved += OnAttackResolved;
             events.Combat.CritterDied += OnCritterDied;
             events.Combat.CombatChanged += OnCombatChanged;
+            events.Magick.SpellCast += OnSpellCast;
+        }
+
+        public void Dispose()
+        {
+            if (_events == null) return;
+
+            _events.Ui.Played -= OnUi;
+            _events.World.PortalToggled -= OnPortalToggled;
+            _events.World.ContainerToggled -= OnContainerToggled;
+            _events.World.Footstep -= OnFootstep;
+            _events.World.SchemeChanged -= OnSchemeChanged;
+            _events.World.TravelChanged -= OnTravelChanged;
+            _events.Items.Moved -= OnItemMoved;
+            _events.Combat.AttackResolved -= OnAttackResolved;
+            _events.Combat.CritterDied -= OnCritterDied;
+            _events.Combat.CombatChanged -= OnCombatChanged;
+            _events.Magick.SpellCast -= OnSpellCast;
         }
 
         private void OnUi(UiSound sound)
@@ -63,6 +95,14 @@ namespace Arcanum.Runtime.Audio
 
         private void OnContainerToggled(WorldObject container, bool open)
         {
+            // A body has no lid: looking into it plays the item sound of the interface, once
+            // (SND_INTERFACE_ITEM_DROP 3007, inven_ui.c:705), and leaving it nothing.
+            if (container.Type == ObjectType.Npc || container.Type == ObjectType.Pc)
+            {
+                if (open) _sfx.PlayAt(3007, container.transform.position);
+                return;
+            }
+
             int id = SfxSelect.ObjectSound(container.SoundEffect, (int)(open ? PortalSound.Open : PortalSound.Close));
             if (id > 0) _sfx.PlayAt(id, container.transform.position);
         }
@@ -118,6 +158,14 @@ namespace Arcanum.Runtime.Audio
 
         private void OnSchemeChanged(int music, int ambient) => _music.PlayScheme(music, ambient);
 
+        private void OnTravelChanged(bool travelling) => _music.SetTravel(travelling);
+
+        private void OnSpellCast(Spell spell, WorldObject caster, WorldObject target)
+        {
+            // The casting fx's authored sound number (SpellEyeCandy.mes "Sound:"), positional at the caster.
+            int id = spell.CastingFx?.Sound ?? -1;
+            if (id > 0 && caster != null) _sfx.PlayAt(id, caster.transform.position);
+        }
 
         // The engine keys the hit sound off the victim's ARMOR material when it wears one (sfx.c:252-256).
         private static int TargetMaterial(WorldObject target)
