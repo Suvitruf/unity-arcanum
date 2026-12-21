@@ -3,17 +3,24 @@
 A fan-made reimplementation of the engine behind **Arcanum: Of Steamworks and Magick Obscura** (Troika Games,
 2001), built from scratch in **Unity 6** (C#, URP/2D).
 
-It is a *clean-room* reimplementation in the spirit of projects like **OpenMW** and **OpenRA**: rather than
-modifying or redistributing the original game, it **reads the original game's own data files at runtime** —
-sprites, maps, dialog, prototypes, scripts — and runs them on a new, modern engine. Every file format was
-reverse-engineered and checked against the shipped data and the community decompilation.
+The engine reads maps, sprites, dialog, scripts and sound from your installation of Arcanum. You need a copy of the game from [Steam](https://store.steampowered.com/app/500810/Arcanum_Of_Steamworks_and_Magick_Obscura/) or [GOG](https://www.gog.com/en/game/arcanum_of_steamworks_and_magick_obscura). Game data is not included.
 
-To play this project you have to buy original game. You can do it on different platforms:
-- [Steam](https://store.steampowered.com/app/500810/Arcanum_Of_Steamworks_and_Magick_Obscura/)
-- [GOG](https://www.gog.com/en/game/arcanum_of_steamworks_and_magick_obscura)
+**Work in progress.** You can create a character, explore, recruit companions and save a game. Campaign paths and script interactions still need testing. Keep separate manual saves when comparing versions.
 
-> ⚠️ **Work in progress.** This is an engine and systems project under active development — not a finished,
-> playable game. Expect rough edges, placeholders, and missing features.
+## Run in the Unity Editor
+
+1. Open the repository root with **Unity 6000.3.11f1**. Let Unity resolve the packages and finish importing.
+2. Open [DataBoot.unity](Assets/_Game/Scenes/DataBoot.unity) and press **Play**.
+3. When prompted, enter your install directory and choose **Apply folder**. The loader looks for `arcanum1.dat`, `arcanum2.dat` and `modules/Arcanum.dat`. Keep `arcanum3.dat` and `arcanum4.dat` available when present.
+4. Choose **Single Player** on the title screen. For an existing character, use Load Game or Last Save. [Unity saves](documentation_unity/saves.md) have their own format.
+
+For a player build, open **File → Build Profiles** and keep `DataBoot` first and `ArcanumSector` second. Install the build support module for your target in Unity Hub. The player reads the same external game data. For Android, see the [device setup guide](documentation_unity/android.md).
+
+## Testing
+
+Choose **Window → General → Test Runner → EditMode → Run All**. The EditMode suite uses generated test data and temporary profiles. No game installation is required to run it. The [gallery scenes](documentation_unity/test-scenes.md) let you inspect art, dialog, terrain and spell effects with installed game data.
+
+Keep archives, local configuration edits and player saves out of commits. The project also searches an ignored `GameData/` folder next to `Assets/` when **Search Common Locations** is enabled.
 
 ---
 
@@ -32,39 +39,18 @@ To play this project you have to buy original game. You can do it on different p
 
 ---
 
-## ✅ What works so far (partially)
+## Systems and guides
 
-A high level snapshot be subsystems:
+| Area | Implementation guides |
+|---|---|
+| World | [Terrain and streaming](documentation_unity/terrain-rendering.md), [town maps and travel](documentation_unity/world-travel.md), [clocks and events](documentation_unity/timed-systems.md) |
+| Characters | [Creation and advancement](documentation_unity/character-editor.md), [skills](documentation_unity/skill-bar.md), [companions](documentation_unity/followers.md) |
+| Encounters | [Combat and AI](documentation_unity/combat.md), [magic](documentation_unity/magick-spells.md), [fate points](documentation_unity/fate-points.md) |
+| Conversations | [Scripts and dialog](documentation_unity/scripting.md), [quests and journal](documentation_unity/quests.md) |
+| Items | [Inventory](documentation_unity/inventory.md), [barter](documentation_unity/barter.md), [crafting](documentation_unity/crafting-and-messages.md), [locks](documentation_unity/locks.md) |
+| Interface | [Controls](documentation_unity/controls.md), [windows and skins](documentation_unity/ui-skins.md), [gameplay options](documentation_unity/gameplay-options.md) |
 
-- **World** — streaming isometric maps, terrain/walls/doors/roofs, day–night lighting and shadows.
-- **Characters** — composite paper-doll sprites (race, gender, armour, shield, weapon), NPCs/monsters, animations.
-- **Movement & interaction** — click-to-move A\* pathfinding, doors, containers/loot, ground items, inventory
-  and equipment.
-- **Combat** — real-time *and* turn-based, action points, criticals/status, ranged + line-of-sight, death, XP,
-  level-up — driven by the original's real stats.
-- **Dialog, quests, party** — conversation system, journal, recruitable followers that fight alongside you.
-
----
-
-## 📚 Documentation
-
-Will be in 2 folders:
-
-- [`documentation/`](documentation/) — **about the original Arcanum**: its data formats, engine systems, and
-  behaviours, reverse-engineered and written up for contributors (no engine-specific code).
-- [`documentation_unity/`](documentation_unity/) — **about this Unity reimplementation**: architecture, systems, and
-  how it's built.
-
----
-
-## 🗺️ Status & how this repo is updated
-
-I work on this in my spare time, so updates come **from time to time** rather than on a schedule. The plan:
-
-1. **Documentation first** — the reverse-engineering notes and system write-ups are being published and polished
-   first, so the knowledge is useful on its own.
-2. **Then code, module by module** — individual systems will be opened up as they reach a presentable state,
-   rather than all at once. I'll try cover it (when I can) with tests.
+Use the [original engine reference](documentation/README.md) to look up game rules and file formats. The [Unity guide](documentation_unity/README.md) maps those systems to assemblies, scenes and tests.
 
 ---
 
@@ -74,14 +60,6 @@ I work on this in my spare time, so updates come **from time to time** rather th
 - If it ever reaches a state worth releasing — and if it's possible to do so properly — I'd love to put it on
   **Steam**. In that case the aim would be to support the **Workshop** (mods/custom content) and **local
   co-op**. These are aspirations, not promises — nothing here is guaranteed.
-
----
-
-## 🛠️ Requirements
-
-- **Unity 6000.0.0f1** (or newer) with URP.
-- A legitimate installation of the original **Arcanum** (the engine reads its data files; nothing copyrighted is
-  bundled here).
 
 ---
 

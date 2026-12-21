@@ -6,21 +6,18 @@ exercise one subsystem at a time.
 
 ## Pointing at your Arcanum data
 
-The engine reads the game's `.dat` archives at runtime (`arcanum1.dat … arcanum4.dat`, plus the module data).
-`GameDataLocator` resolves a file by name (e.g. `arcanum2.dat`) so nothing in the code hard-codes a path. You tell
-it where to look in one of two ways:
+For gameplay, open `Assets/_Game/Scenes/DataBoot.unity`. Select the install folder when prompted. The data gate validates the archives and starts `ArcanumSector.unity`. Keep both scenes enabled in that order in the build profile.
 
-1. **A `GameDataConfig` asset (recommended).** `Assets → Create → Arcanum → Game Data Config`, place the asset in
-   a **`Resources/`** folder (any one — that's how it's loaded, by name), and set **Data Roots** to your install:
-   the folder that contains `arcanum1.dat … arcanum4.dat`. Add more than one root if your data is split.
-2. **A project-local drop folder.** Put the `.dat` files in a `GameData/` folder at the project root. This is the
-   relative fallback, searched unless the config turns it off.
+For the individual galleries, set **Data Roots** on the existing `Assets/_Game/Configs/Resources/GameDataConfig.asset`. Use the directory containing the archives or its parent if that directory is named `Arcanum`. Keep local path changes out of commits. With **Search Common Locations** enabled you can also use the ignored `GameData/` directory in the project root.
 
-`GameDataConfig` also has a **Search project GameData folder** toggle (on by default). With neither a config nor a
-`GameData/` folder, the locator finds nothing and logs *"No root config found"* — that's expected; just point it at
-your data. **No install paths are baked into the source**, which is what keeps the repo machine-independent.
+The minimum set for the game is `arcanum1.dat`, `arcanum2.dat` and `modules/Arcanum.dat`. Include `arcanum3.dat` and `arcanum4.dat` from your installation when available. Preserve the module folder when setting up the galleries.
+## Inspecting a gameplay session
 
-> You must own a legitimate copy of *Arcanum* (GOG or Steam). The project only reads the data you already have.
+For a complete startup listing of spells, visual effects, races and backgrounds,
+enable **Log Data Catalogs** on `ArcanumSectorDemo` before loading the world.
+Leave it off during performance measurements. Each entry can add its stack
+to the Editor log and the Unity Search index. Data loading and missing-file
+diagnostics work with either value.
 
 ## Test scenes
 
@@ -28,6 +25,19 @@ Test scenes exercise **one subsystem in isolation** — handy for eyeballing a f
 shipping a small self-contained slice. Each is a single **driver `MonoBehaviour`** on an otherwise empty scene:
 press Play and it mounts the data (via `GameDataLocator`), builds its content, and frames the camera itself. No
 manual scene wiring.
+
+**Their interface.** A test scene builds whatever it shows on screen in code, with two small helpers:
+
+- `PlainUi` (`Assets/_Game/Scripts/Runtime/UI/`) — a UGUI kit with no art: a canvas, panels that stack their
+  children in a column or a row, labels, buttons, toggles, text fields, scrolled lists. It also makes the event
+  system an empty scene lacks. So a scene needs no prefab, sprite or font set up by hand, and its buttons work
+  with a mouse, a touch screen and (later) a controller like the game's own. The developer panels, the name
+  label at the pointer and the data screen shown before the game use the same kit.
+- `WorldLabels` (`Assets/_Game/Scripts/Runtime/Demo/`) — text that follows a point of the world: the name under every cell of a gallery. A label keeps
+  one size on screen whatever the zoom.
+
+Input goes through `GameInput` like everywhere else (see [controls.md](controls.md)): the pointer's primary button
+drags a view, the wheel zooms it.
 
 ### Character art gallery — `Scenes/TestCharactersArt`
 
@@ -40,7 +50,7 @@ bits, resolved to a `.art` file, and decoded to sprites — so the grid doubles 
 composition** and its documented fallbacks: female critter art exists only for the **human** body (a non-human
 female falls back to the race's male body), and the small races share the **halfling** body.
 
-Inspector knobs (all `[SerializeField] private`, so they're editor-only): the archive to read, starting facing and
+Inspector knobs (serialized fields): the archive to read, starting facing and
 turntable speed, the **armour**/**weapon** codes (e.g. armour `0` = the base "UW" body, which shows race/gender
 most clearly), pixels-per-unit, and the grid spacing.
 
@@ -95,10 +105,7 @@ the Console logs the tile count and any blend misses.
 
 ![Switching sectors live with the Sector Browser](https://cdn.arcanum.aapanasik.com/github/test-scene-terrain.gif)
 
-This is the test scene's real purpose: it proves the extracted generator works in isolation, and it's the
-self-contained slice you can ship to the public repo (it needs only `Arcanum.Formats` + `Arcanum.World`, no
-gameplay code — see [Terrain rendering](terrain-rendering.md)). Inspector knobs (all `[SerializeField] private`):
-the two source archives, the sector path, the **Batch Terrain** toggle (off = one `SpriteRenderer` per tile, the
+See [terrain rendering](terrain-rendering.md) for the renderer shared by the gallery and the game. The Inspector controls the two source archives, the sector path, the **Batch Terrain** toggle (off = one `SpriteRenderer` per tile, the
 heavy fallback), pixels-per-unit, and the background colour.
 
 Configure your data and press Play.
@@ -117,8 +124,9 @@ a **Sector Browser** window (as shown above):
 
 Under the hood the archives are mounted once and the resolvers/sprite caches are reused, so switching sectors is
 fast. The browser is editor-only (`TileMapDemoEditor` + `SectorBrowserWindow` in the `Arcanum.Editor` assembly); the
-runtime `LoadSector(path)` method it calls is public, and `TileMapDemo` also draws its **own** in-scene sector list
-(the "Sectors ▾" overlay, top-left in Play/builds) so you can switch sectors without the editor window.
+runtime `LoadSector(path)` method it calls is public, and `TileMapDemo` also has its **own** in-scene sector list
+(the "Sectors" button, top-left in Play/builds: a search field and the first 200 matches) so you can switch sectors
+without the editor window.
 
 #### Running in a browser (WebGL) — bring your own data
 
@@ -169,3 +177,13 @@ install by number and name. Type part of a name (`virgil`, `merchant`) or a numb
 **Talk** button opens that dialog in the running bench immediately (the currently-open one is marked `◀ open`). The
 list works in edit mode too — only Talk needs Play. Dialogs are enumerated straight from the archives, so no extra
 configuration beyond your game-data path.
+
+### Spell gallery
+
+Open `Assets/_Game/Scenes/TestSpells.unity` to inspect spell visuals against the installed data. Check flight, impact and sustained effects in the game as well.
+
+## Running tests
+
+Open **Window → General → Test Runner**, select **EditMode** and choose **Run All**. Tests use synthetic inputs and temporary profiles. They do not require a local game installation.
+
+For a gameplay check, start from `DataBoot`, create a character, talk to a companion and open the inventory. Save in a separate manual slot, change maps and reload. Check the party, items and journal before entering combat.

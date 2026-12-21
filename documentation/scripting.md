@@ -44,25 +44,25 @@ attachment point is the *event* — when that event happens to the object, the e
 script sits in that slot (and slots left empty simply do nothing). The same object can have a
 different script on `SAP_USE`, `SAP_EXAMINE`, and `SAP_HEARTBEAT` at once.
 
-The full set (order is the engine's enum, `script.h:7`):
+The full set, grouped by role (enum definitions in `script.h:7`):
 
 | Attachment point         | Fires when…                                                            |
 | ------------------------ | ---------------------------------------------------------------------- |
 | `SAP_EXAMINE`            | The object is looked at / right-clicked (fires at range; floats sign and scenery text). |
 | `SAP_USE`               | The object is used — clicking a door, lever, container, switch.         |
 | `SAP_DESTROY`           | The object is destroyed.                                                |
-| `SAP_UNLOCK`            | A lock on the object is picked or opened.                               |
+| `SAP_UNLOCK`            | AI admission check before attempting to open a portal/container.                               |
 | `SAP_GET` / `SAP_DROP`  | An item is picked up / dropped.                                         |
 | `SAP_THROW`             | The object is thrown.                                                   |
 | `SAP_HIT` / `SAP_MISS`  | An attack involving the object lands / misses.                          |
 | `SAP_DIALOG`            | A conversation with the object begins.                                  |
-| `SAP_DIALOG_OVERRIDE`   | Replaces the normal dialog entry point (used to redirect conversations).|
+| `SAP_DIALOG_OVERRIDE`   | Supplies generated dialog text; it is not an executable replacement for SAP_DIALOG. |
 | `SAP_FIRST_HEARTBEAT`   | The object's **first** heartbeat tick only (one-time setup).            |
 | `SAP_HEARTBEAT`         | Every subsequent heartbeat tick (see the clock, below).                |
 | `SAP_DYING`             | The critter is dying.                                                   |
 | `SAP_RESURRECT`         | The critter is resurrected.                                             |
 | `SAP_ENTER_COMBAT` / `SAP_EXIT_COMBAT` | This critter enters / leaves combat mode.               |
-| `SAP_START_COMBAT` / `SAP_END_COMBAT`  | A combat encounter begins / ends.                       |
+| `SAP_START_COMBAT` / `SAP_END_COMBAT`  | An AI combat cycle/subturn starts / ends.                       |
 | `SAP_CRITTER_HITS`      | The critter scores a hit.                                               |
 | `SAP_CRITICAL_HIT` / `SAP_CRITICAL_MISS` | A critical hit / fumble occurs.                        |
 | `SAP_TAKING_DAMAGE`     | The critter is taking damage.                                           |
@@ -74,10 +74,103 @@ The full set (order is the engine's enum, `script.h:7`):
 | `SAP_NEW_SECTOR`        | The object (typically a follower) crosses into a new sector.            |
 | `SAP_LEADER_KILLING` / `SAP_LEADER_SLEEPING` | The follower's leader is killing / sleeping.       |
 | `SAP_CATCHING_THIEF_PC` / `SAP_CAUGHT_THIEF` | Theft is detected.                                  |
-| `SAP_BUST`              | The critter is busted (caught committing a crime).                      |
+| `SAP_BUST`              | An object physically breaks.                      |
 
 The two most common in everyday play are `SAP_USE` (interacting) and the heartbeat pair, which the
 clock below drives.
+
+## Attachment inheritance and event order
+
+The object's script array has 36 logical slots. Each populated entry contains a script number, 32 local
+flag bits and four packed byte counters. An object without its own array inherits the prototype's
+array. An explicit instance array replaces that array as a whole; missing slots do not inherit
+individual prototype entries. A populated slot with number zero still carries local state.
+
+Inventory callbacks describe specific stages of a transfer (`item.c`, `object.c`):
+
+| Operation | Callback order and roles |
+|---|---|
+| Pick up a loose item | GET on the item, with the recipient as triggerer, before insertion |
+| Transfer between holders | TRANSFER on the recipient, old holder as triggerer and item as extra, before removal |
+| Drop an item | DROP on the item, holder as triggerer, before removal |
+| Remove an item | Remove list membership, then WIELD_OFF if worn, then REMOVE_ITEM; holder is triggerer |
+| Insert an item | Insert list membership, then WIELD_ON if worn, then INSERT_ITEM |
+| Re-wield equipment | WIELD_OFF then WIELD_ON without changing ownership; the re-wield query is true during callbacks |
+
+GET, DROP and TRANSFER can prevent their default operation. Wield and insertion/removal callbacks
+are notifications; their return values do not undo an operation. Destruction has its own DESTROY
+preflight and then performs inventory removal when applicable. Creating an item for a schematic or
+script does not bypass pickup rules: the engine creates it at a location and calls `item_transfer`.
+
+The original re-wield indicator is one global boolean (`item.c:2974`). A recursively invoked re-wield
+clears it on return even while outer callbacks are still running, so nested calls can observe false
+inside an active outer refresh.
+
+Before applying damage, the engine calls TAKING_DAMAGE on the victim with the attacker as triggerer
+and no extra object. Returning skip-default cancels the damage. A global recursion guard prevents a
+nested damage operation from running another TAKING_DAMAGE callback; the nested damage may still
+proceed. On a critical hit, worn armor receives TAKING_DAMAGE notifications with the wearer as extra.
+Weapon HIT or MISS precedes the corresponding CRITICAL_HIT or CRITICAL_MISS notification. HIT scripts
+run before damage rolls. CRITTER_HITS runs on the attacker with the victim as triggerer.
+
+ENTER_COMBAT and EXIT_COMBAT track an NPC's fighting state. START_COMBAT and END_COMBAT belong to AI
+cycles and turn processing: real-time AI runs END then START; turn-based decisions gate START through
+HEARTBEAT, and non-local-PC subturn completion runs END. They are not global battle-start and
+battle-end notifications. LEADER_KILLING notifies followers after the credited leader's kill reward,
+with the victim as triggerer and leader as extra (`combat.c`, `ai.c`, `critter.c`).
+
+UNLOCK is the scripted admission step of an AI attempt to open a portal or container, before jam,
+magical-hold and key checks (`ai.c:3761,3846`). Merely changing a lock field or completing a Pick Locks
+roll is not equivalent to that event. BUST belongs to physical object breakage, which also involves
+material damage reduction, traps and guard notification (`combat.c:1896–1943`, `object_bust`).
+
+## Waiting, skill actions and schematic books
+
+`ACTION_WAIT_FOR_LEADER` resolves one object and calls the NPC wait operation (`script.c:2121`,
+`ai.c:1456`). Waiting removes the NPC from the active party while retaining its leader. Patience uses
+the NPC's wait setting, extended one step by Persuasion training. Extraordinary leader charisma or
+mind control suppresses expiry. Otherwise the game-clock event eventually jilts the NPC and changes
+its reaction; rejoining cancels the pending wait.
+
+`SAT_CRITTER_FOLLOW` resolves one follower and one immediate leader, then calls the forced follow
+operation. The leader can be an NPC; it is not implicitly replaced by the local PC. Ordinary follow
+admission uses reaction, alignment and level tolerances from the NPC's AI parameters, then follower
+capacity. Mind-control ownership and master Persuasion bypass checks first; a competing leader's
+charisma is checked before an existing forced-follower flag bypasses the remaining gates.
+
+`SCT_OBJ_FOLLOWING_PC` compares the immediate leader of its first singular operand with its second
+singular operand (`script.c:869`). ANY/EVERY selectors supply their first member here; they do not
+change the condition into a quantified test. A retained waiting or dead leader pointer can therefore
+satisfy it even when the NPC is no longer in the leader's direct follower array.
+
+Death removes direct membership and forced-follower status but retains the old leader pointer
+(`critter.c:723`). Resurrection attempts an ordinary, unforced rejoin with the current admission and
+capacity checks; if that fails, the leader pointer is cleared (`combat.c:2176`).
+
+`ACTION_USE_ITEM` takes source, item, target, skill and modifier operands (`script.c:2228`). The
+animation goal approaches the target and invokes the skill; a missing target falls back to the item.
+Skill effectiveness and difficulty include the skill's own stat/contest rules, training, injuries,
+awareness and lighting where applicable. The modifier participates in both the difficulty and
+invocation calculations. This is not the same operation as reading an item or casting its stored spell.
+
+`ACTION_TRY_TO_STEAL_100_COINS` takes thief and victim operands (`script.c:2580`). The victim must be a
+critter with a gold object holding at least 100 coins. The action queues Pick Pocket against that gold
+object. Success transfers the applicable quantity; failure may be detected and invoke CAUGHT_THIEF on
+the thief, followed by CATCHING_THIEF_PC on the victim. The latter controls the default response.
+
+`START_SCHEMATIC_UI` takes the crafter as its only operand (`script.c:2706`): a PC for itself, anybody
+else for its PC leader. **The action does nothing in the shipped game.** It reaches the interface
+through a callback slot that is never filled (`sub_460B50` calls slot +0x110; `tb_ui_init`, retail
+0x57C6E0, writes the slots on either side of it), and none of the 2399 shipped scripts uses it. A
+follower's schematic book is opened by the dialog action `su` instead, which calls
+`schematic_ui_toggle(npc, pc)` directly (`dialog_ui.c:334-339`) — see [crafting](crafting.md).
+
+A discipline title is shown only when no known recipe is available. Component alternatives are checked
+in authored order. Worn items, destroyed item art and items whose description differs from their
+prototype are ineligible; ordinary inventory positions take precedence over hotkey positions. The
+matched alternative supplies its expertise requirement and selects the product variant. Components
+are consumed, then products are created at the crafter's location and transferred to its inventory
+(`schematic_ui.c:1243,1414`, `item.c:1104`).
 
 ## `.scr` file structure
 
@@ -153,10 +246,31 @@ Two important distinctions:
   `SFO_PLAYER`, `SFO_EXTRA_OBJECT`, `SFO_CURRENT_LOOPED_OBJECT`, and a family of *set* selectors
   (followers, party, team, and "in vicinity" sets of scenery / containers / portals / items).
 
-The set selectors come in "any" and "every" forms — `SFO_ANYONE_IN_PARTY` vs
-`SFO_EVERYONE_IN_PARTY`. For a *condition* over a set, "every" means all matched members must
-satisfy it, "any" means one match is enough. For the loop family, the selector chooses which objects
-the loop iterates over.
+There are 24 focus selectors: six single-object forms and nine ANY/EVERY pairs. Each pair selects
+the same members. An ANY condition succeeds when one member matches; EVERY requires every member
+to match and the set to be nonempty. Both fail on an empty set. A single-object operand takes the
+first member, while a loop visits the selected members in order.
+
+| Set | Original membership and order |
+|---|---|
+| Followers | Triggerer's direct follower array |
+| Party | Triggerer alone in single-player; network party enumeration in multiplayer |
+| Team | For a PC, its party roots followed by recursive follower lists; for an NPC, that NPC alone |
+| Group | Direct followers first, then the triggerer |
+| Vicinity | Critters, scenery, containers, portals or items around the attachee |
+
+Recursive follower lists place all immediate followers first, then visit each immediate follower's
+subtree. A waiting NPC may retain its leader pointer while no longer belonging to the leader's direct
+array. Set resolution copies at most 100 objects; GROUP then appends its triggerer, which can overrun
+the original caller's 100-entry buffer.
+
+Vicinity is a viewport-derived tile rectangle, recentered on the attachee; it is not a fixed-radius
+circle and does not fall back to the triggerer when the attachee is absent. The item mask covers all
+ten types from Weapon through Generic. Objects in inventory, OFF objects and destroyed objects are
+excluded; corpses and DONTDRAW objects remain eligible. Carried, equipped and contained items are not
+included, and the enum has no inventory-content selector. Static lists follow tile/sector traversal;
+dynamic lists follow sector and object-find order. These distinctions matter when a script takes only
+the first object or iterates a loop (`script.c:2992`, `object.c:3401–3736`, `location.c:437`).
 
 ## How a script executes
 
@@ -174,7 +288,8 @@ When an event fires, the engine runs the matching script with four pieces of con
 
 For conditions evaluated over a *set* of focus objects, the engine counts matches and treats the
 condition as true when at least one matched and either every member matched or the selector was an
-"any" selector.
+"any" selector. `SCT_OBJ_FOLLOWING_PC` is a singular leader comparison, described above,
+and does not use this set-counting rule.
 
 ## Control flow and return codes
 
@@ -241,16 +356,39 @@ interval_ms = 250 + 4750 · clamp(dist_to_player, 0, 30) / 30
 ```
 
 where `dist_to_player` is the tile distance to the nearest player, clamped to 0–30
-(`ai_distance_to_nearest_player`, `ai.c:3004`). That gives:
+(`ai_distance_to_nearest_player`, `ai.c:3004`).
 
-| Distance to player | Heartbeat interval |
-| ------------------ | ------------------ |
-| 0 tiles (adjacent) | 250 ms             |
-| 15 tiles           | ~2.6 s             |
-| ≥ 30 tiles         | 5000 ms (5 s)      |
+**These are milliseconds of game time, not of real time.** The AI event is queued on the game clock
+(`TIMEEVENT_TYPE_AI` is a `TIME_TYPE_GAME_TIME` event, `timeevent.c:103`), and the game clock runs
+eight times as fast as real time — see [the game clock](#the-game-clock) below. So:
+
+| Distance to player | Interval, game time | Interval, real time |
+| ------------------ | ------------------- | ------------------- |
+| 0 tiles (adjacent) | 250 ms              | 31 ms               |
+| 15 tiles           | ~2.6 s              | ~330 ms             |
+| ≥ 30 tiles         | 5000 ms             | 625 ms              |
 
 On top of that, when an object is **first** scheduled the engine adds a one-time random jitter of
 0–5000 ms (`ai.c:2932`), so a freshly loaded crowd does not all tick on the same frame.
+
+### The game clock
+
+Game time advances by **eight milliseconds for every real millisecond** (`timeevent_ping`,
+`timeevent.c:837`): a game hour lasts seven and a half real minutes, a day three real hours. It
+stands still during turn-based combat and while the main menu is up — and under no other window: it
+runs on through a conversation and the inventory. A new game starts at the hour named by entry 5 of
+the module's `rules/gameinit.mes` — 15:00 in Arcanum, in the year 1885 (entry 4)
+(`gameinit.c:104-114`).
+
+Everything the engine schedules as a *game-time* event runs on this clock: AI ticks, script calls
+made with a delay, poison and healing, locks that lock themselves again, the newspaper's day.
+[The game clock and timed events](game-clock.md) lists them all, with the engine's other two clocks.
+
+One consequence for NPCs with a day and a night place: in the hours 6 and 21 — the hours their place
+changes — an NPC that is away from its place sets out only one AI tick in a thousand
+(`ai_standpoints_process`, `ai.c:2713`), so the town does not move as one man. At a tick every 31 to
+625 real milliseconds that is half a minute to ten minutes; an NPC far from the player may well not
+move until the hour is over.
 
 Each heartbeat tick (`ai_timeevent_process`, `ai.c:2859`) does roughly this:
 

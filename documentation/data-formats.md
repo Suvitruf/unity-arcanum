@@ -320,6 +320,57 @@ streams out each *static* object, counting as it goes, and writes the single 4-b
 Only **static** objects (walls, scenery, fixed containers) are persisted in the sector. Movable and
 dynamic objects are handled separately, as `.mob` files.
 
+### A sector's objects in a saved game — the `.dif` file
+
+A saved game does not copy a sector. For every sector in which something changed it keeps a
+**difference file**, `<sector id>.dif`, in the save's `maps\<map name>` folder
+(`sector_save_game`, `sector.c:1916`; the save folder is then archived into the slot file). The file
+begins with a flags word naming the sections that follow — lights, tiles, roofs, scripts, blocking,
+and, last, the object list (flag `0x8`).
+
+The objects a sector holds itself — walls, scenery, portals, traps — have **no object id**. In the
+difference file such an object is identified by **its place in the sector's object list**: the n-th
+object the game visits is the n-th record of the `.sec`. The list is run-length coded
+(`objlist_save_with_dif`, `sector_object_list.c:361`):
+
+```
+{ int32 run }*        // bit 31 clear: `run` objects are unchanged — nothing follows
+                      // bit 31 set:   `run` changed objects — that many records follow
+```
+
+The runs always add up to the sector's object count. An unchanged object costs nothing; a changed one
+is written as a difference record (`obj_dif_write`, `obj.c:1314`):
+
+| Bytes | Content |
+|---|---|
+| 4 | version, `119` |
+| 4 | start marker `0x12344321` |
+| 24 | the object's id |
+| 4 × N | bitmap of the fields changed since the sector was loaded (N = 3 for walls, scenery, portals and traps) |
+| … | the changed fields only, in field order, each in the usual field encoding |
+| 4 | end marker `0x23455432` |
+
+So a record is **48 bytes plus its changed fields**: 52 for one changed integer (a door's new frame),
+77 for a bed that names its sleeper. A field counts as changed the moment it is written, even with
+the value it already had — the engine does not compare.
+
+An object is never removed from the list: a destroyed one stays, with the *destroyed* flag set, so
+the places of the others do not shift. An object created during play (a dropped item, a summoned
+thing) is not in the sector's file at all; it is dynamic, gets a GUID, and is saved whole with the
+map's other mobile objects.
+
+**When an id-less object must be named** — a timer that will lock a door again, an animation that
+runs on a fire — the game gives it a *positional* id (type 3 above): its location, its place in the
+sector's list, and the map number (`objid_id_perm_by_load_order`, `obj_id.c:24`). After a load the
+object is found through that id: the sector at the location is brought in and the object with that
+place in the list is taken (`obj_pool_perm_lookup`, `obj_pool.c:526`).
+
+**What ends up in a difference file without the player doing anything:** every animated piece of
+scenery (each animation step writes the art field), every lamp that is switched off by day and on by
+night (the *off* flag), and every wall that was faded to show the room behind it. A retail save made
+at the crash site holds three such files — 128, 64 and 64 bytes — whose only content is two burning
+fires at a new animation frame and their positional ids.
+
 ---
 
 ## `.mob` objects — one mobile object per file

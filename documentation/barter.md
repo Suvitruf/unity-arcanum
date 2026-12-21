@@ -26,16 +26,23 @@ Barter is not a separate screen — it is mode 1 of the shared inventory UI (`ui
 
 Everything goes through one entry point, `inven_ui_open(pc, target, mode)` (`ui/inven_ui.c:475`,
 retail address 0x572240). There is **no offer table**: every item dragged across the divide is bought or
-sold the instant it is dropped (`sub_575200` buy / `sub_575360` sell, `ui/inven_ui.c:2319/2345`).
+sold the instant it is dropped (`sub_575200` buy / `sub_575360` sell, `ui/inven_ui.c:2319/2345`). A
+right click on an item does the same without the drag (`ui/inven_ui.c:2063`). Ammunition and gold go by
+quantity: the game asks how many, and the price is the quantity times the price of one.
 
 ## Entering barter from dialog
 
 A `.dlg` player option whose text is the token `b:` becomes a "let's trade" line pulled from the
 generated-dialog tables (`mes/gd_pc2m.mes` / `gd_pc2f.mes`): keys **300–399**, or **1600–1699** when the
-NPC is a party follower (`game/dialog.c:2409`, `sub_416C10`). Picking it clears the message window but
-keeps the conversation alive, then opens the trade screen (`ui/dialog_ui.c:307`,
-`dialog_ui_process_option` case 3). When the player closes the trade window, the conversation resumes at
-the `b:` option's goto line (the engine parked it in `DialogState.field_17EC`; `game/dialog.c:530`).
+NPC is a party follower (`game/dialog.c:2409`, `sub_416C10`). Picking it clears the message window and
+opens the trade screen (`ui/dialog_ui.c:307`, `dialog_ui_process_option` case 3).
+
+**Opening the trade screen ends the conversation.** Every opening of the inventory window first returns
+the interface to its main mode (`sub_572510`, `ui/inven_ui.c:603`, retail 0x572510), and leaving the
+dialog mode ends the dialog (`intgame_mode_set`, `ui/intgame.c:4923`). When the player closes the trade
+window they are back in the world. The dialog files do name a line to go on with — 210 of the 280 `b:`
+options in the shipped dialogs have one, such as "What else can I help you with, sir?" — and the engine
+stores it, but nothing ever shows it.
 
 Bartering with a **party follower** is the same window with pricing disabled — items just move
 (`ui/inven_ui.c:1007`).
@@ -66,10 +73,14 @@ All arithmetic is C integer math (division truncates toward zero). Central funct
 **Haggle effectiveness** (`game/skill.c`, `basic_skill_effectiveness`):
 
 ```
-effectiveness = 4 × haggle_rank + 10          (rank 0–20 → 10–90)
+effectiveness = 4 × haggle_level + 10         (level 0–20 → 10–90)
               + 10 if Intelligence ≥ 20        ("extraordinary" stat bonus)
 then, for the PC only: Easy +50% · Hard −25%   (game difficulty)
+then at most 95
 ```
+
+The level is the skill's 0–20 scale: four to each of the five points a character can put into Haggle,
+plus effects, capped by Willpower.
 
 **Selling to a merchant** (what the NPC pays):
 
@@ -116,6 +127,19 @@ With Apprentice haggle or better, the buy tooltip appends the markup percentage:
   both bypassed once the PC has **Expert** haggle training;
 - **stolen goods** (`OIF_STOLEN`), unless the NPC is a fence (`ONF_FENCE`).
 
+The tests run in that order, and a price that comes out as 0 is a refusal too.
+
+**The buy list is what makes a shopkeeper.** `Rules\InvenSourceBuy.mes` has one entry per inventory
+source (the sets of `Rules\InvenSource.mes` that stock the shops): the word `ALL`, or the basic
+prototype numbers the keeper of that set buys (`item_check_invensource_buy_list`, `game/item.c:2219`).
+The NPC's own source is asked first, then the store container it trades out of. An NPC with no source,
+or with an empty entry, buys **nothing** — so below Expert training only shopkeepers buy, and each only
+the goods of its trade. In the shipped game that is 55 NPCs out of 3,792: 33 sets have a list, two buy
+everything (the junk dealers), 84 buy nothing. No shipped script uses `SAP_BUY_OBJECT`, and no NPC is a
+fence; 20 placed quest items are marked stolen.
+
+A sale to a merchant also **identifies** the item (`ui/inven_ui.c:4319`).
+
 **A merchant refuses to SELL** (`item_check_buy`, `game/item.c:966`): items flagged `OIF_WONT_SELL` and
 anything it currently wears — both overridden by **Master** haggle training.
 
@@ -132,9 +156,9 @@ a new one, destroying stacks that reach zero.
 
 ## Barter chatter lines
 
-The merchant's replies — shown in the status line the moment the player *picks an item up*
-(`ui/inven_ui.c:3794`, `sub_578330`) — are resolved per situation by `dialog_copy_npc_generic_msg`
-(`game/dialog.c:3203`):
+The merchant's replies — shown in the status line when the pointer *rests on an item*, of either side
+(`ui/inven_ui.c:1400`, `sub_578330` at `:3791`), and cleared when it leaves — are resolved per situation
+by `dialog_copy_npc_generic_msg` (`game/dialog.c:3203`). An NPC that cannot speak says nothing.
 
 1. **Per-NPC override**: if the NPC has a `SAP_DIALOG_OVERRIDE` dialog file, its line at key
    `range/100 + 11999` replaces the whole range (so a specific shopkeeper can have custom lines —
@@ -156,6 +180,12 @@ a second `%d` receives the NPC's remaining gold).
 | 1400–1499 | would buy it, but can't pay full price — "%d … %d" |
 | 4600–4699 | won't buy stolen goods |
 
-The drag preview also runs the merchant's **`SAP_BUY_OBJECT` script** — the per-NPC veto hook
+The quote also runs the merchant's **`SAP_BUY_OBJECT` script** — the per-NPC veto hook
 (`item_check_sell`, `game/item.c:947`): the script is attached to the NPC, triggered by the item, with
 the PC as the extra object; returning "skip default" means "I won't buy that".
+
+## Playing for merchandise
+
+A trader needs at least one point in Gambling. The maximum stake depends on the player's effective skill level and doubles at Apprentice. The player must have the money to cover the price, even on a win. Worn items require Expert training and goods marked as unavailable for sale require Master training. These checks use the player's training. Ordinary Haggle restrictions still affect the quoted price, which can be zero.
+
+The next Gambling roll is drawn in advance and stored in the save. Each attempt spends that roll and prepares a new one. The quantity prompt comes afterwards, so cancelling it consumes the roll. On a win the dealer gives up the goods and loses some goodwill. On a loss the dealer keeps them and collects the stake. These results follow the original executable at 0x579C05.

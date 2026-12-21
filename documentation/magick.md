@@ -1,14 +1,13 @@
 # Magick — Arcanum's spell system & eye-candy data
 
-*Arcanum: Of Steamworks and Magick Obscura* organises its magick into **16 colleges of 5 spell
-levels each** — 80 player-castable spells in all — and **casting costs fatigue, not a separate mana
-bar**. The visually interesting, reverse-engineered part is the **eye-candy chain**: a three-file
-lookup (`mes/spell.mes` → `rules/SpellEyeCandy.mes` → `art/eye_candy/eye_candy.mes`) that turns a
-spell number into the actual `.art` sprite files the engine plays while a spell is cast, flies, and
-lands.
+Arcanum groups **80 learnable spells into 16 colleges**. A character pays with fatigue after
+drawing on worn mana reserves. The same interpreter runs 143 other programs including effects from
+equipment, consumables, scripts and technology. Each program combines targeting rules, a sequence
+of instructions and up to six visual slots.
 
-This describes the **original engine**, reconstructed from the `arcanum-ce` decompilation
-(`src/game/magictech.c`, `animfx.c`, `spell.c`, `name.c`) and the shipped data files.
+The mechanics below describe the English 1.0.7.4 release. The function names follow arcanum-ce
+(`magictech.c`, `animfx.c`, `spell.c` and `name.c`). Where the two versions differ, the addresses
+identify the instructions in the original executable.
 
 ## The 16 colleges
 
@@ -38,51 +37,68 @@ so on up to spell 79 (Temporal level 5). The full ordered list of the 80 spell i
 `spell.h:28` — e.g. Conveyance runs Disarm / Unlocking Cantrip / Unseen Force / Spatial Distortion /
 Teleportation; Necromantic White ends at Resurrect; Temporal ends at Tempus Fugit.
 
-> The engine's internal magictech table (`MT_SPELL_COUNT = 223`, `magictech.h:15`) is larger than the
-> 80 player spells — it also covers non-player and special effects. The 80 colleges×levels spells are
-> the ones a character learns and casts.
+The internal table has 223 entries (`MT_SPELL_COUNT`). IDs 0–79 form the learned book, IDs
+80–139 cover additional magick programs, and IDs 140–222 occupy the technological block.
 
-A 17th index (`SPELL_MASTERY_IDX`, `spell.h:26`) sits past the 16 colleges and tracks which college,
-if any, the character has reached **mastery** in.
+The engine stores one rank per college. A character knows all the spells up through that rank.
+A normal purchase costs one character point and raises the rank and the character's magick points
+by one. It requires the next spell in sequence, Intelligence 5, the spell's Willpower requirement
+and the minimum character level. The five tiers normally require WP 6, 9, 12, 15 and 18 and
+character levels 1, 1, 5, 10 and 15.
 
-## Casting cost is fatigue
+A separate slot at index 16 (`SPELL_MASTERY_IDX`) starts at −1. A script can award mastery of one
+college after the character reaches rank five. Learning its fifth spell only makes the character
+eligible. The grant checks both the rank and the empty mastery slot (0x4B1C70).
 
-**Arcanum has no mana bar for a character's own spells.** Casting drains **fatigue**: the spell's cost
-is added to the caster's *fatigue-damage* pool, exactly like taking a hit to stamina
-(`magictech.c:1650`):
+In unmodified 1.0.7.4 the Summoning instructor can offer a trial too early.
+On a return visit, dialog 1984, reply 39 checks for 30 magick aptitude and
+an available trial. It omits the Summoning rank check. Completion script
+2698 grants reputation 1040 before requesting mastery of college 14.
+Reputation alone therefore cannot prove mastery. Learn all five Summoning
+spells before taking the trial and check that no other college was mastered.
 
-```
-fatigue_dam = critter_fatigue_damage_get(obj);
-critter_fatigue_damage_set(obj, fatigue_dam + cost);
-```
+## Casting cost and concentration
 
-A cast is permitted right up to the point of **overexertion**. The gate (`magictech.c:1645`) is:
+The number in a spell description, the amount needed to start casting and the final charge can
+all differ. For an ordinary learned spell with base cost 5 in a mastered college, a human sees
+2, needs resources for 5 and pays 3. A dwarf sees 5, needs resources for 10 and pays 6.
 
-```
-if (critter_fatigue_current(obj) - cost <= -15)  → cast fails
-```
+| Step | Calculation in the original executable |
+|---|---|
+| Display (`spell_cast_cost`, 0x4B1660) | Double for a dwarf, then halve for mastery with integer truncation. |
+| Affordability (0x4508A0 and 0x450940) | Check the base cost with dwarf doubling, before any mastery discount. At this stage the character keeps the reserves and fatigue. |
+| Begin payment (0x4507D0) | For mastery, halve and round up using the original cost's low bit at 0x45082B–450838. Then double for a dwarf. A spell can defer the debit, as Teleportation does until the destination is confirmed. |
+| Upkeep | Double the amount for a dwarf. Mastery doubles the interval between payments. Resistance can cause an additional charge. |
 
-That is: you may cast as long as the cost would leave current fatigue **above −15**. Fatigue can be
-driven *negative* (into the red) by overexerting — a character can keep casting past zero down toward
-the −15 floor, at which point further casts are refused. (For maintained spells, an additional check
-refuses to start one whenever it would leave the caster's fatigue already below zero,
-`magictech.c:1657`.)
+Ordinary payment draws from worn mana stores in equipment order, then applies the balance as
+fatigue damage. The balance must leave current fatigue **above −15**. A further check happens
+after the debit. Negative fatigue can fail a maintained spell or one with a zero duration period,
+even though resources have been spent. A charged item has its own payment path. Some devices use
+cells through explicit program instructions.
 
-Wands, scrolls and other charged items are the exception: they cast from the item's own mana store
-rather than the wielder's fatigue.
+Take a human casting Hellgate at its ordinary price of 30 with no reserves
+or other modifiers. With 15 fatigue left, the game refuses the payment and
+takes nothing. At 16 it deducts 30, leaves −14, knocks out the caster and
+returns failure. At exactly 30 the payment succeeds, but reaching zero still
+causes unconsciousness and a request to interrupt spells. With 31, one point
+remains. Even a master paying 15 must pass the initial check against 30.
 
-The **real cost** a caster pays is modified by who they are (`spell.c spell_cast_cost`, `0x4B1660`):
+When both source and parent are characters, the engine tests current IN and WP again at Begin
+and on upkeep (`sub_452F20`). Losing concentration can end a spell the character still knows.
+In turn-based combat an ordinary spell costs four action points. Checking whether the character
+can aim, spending action points on the casting animation and charging fatigue are separate steps.
 
-```
-cost = base Cost from spelllist.mes
-     × 2   if the caster is a dwarf
-     ÷ 2   if the caster has mastered the spell's college
-```
+## From a cast order to the effect
+
+A spell order occupies its caster until the casting animation finishes. In real time up to four more orders can wait behind it. The oldest waiting order goes first. Turn-based combat refuses a second order while the first is running. An effect triggered by an item event takes a separate path and skips the ordinary checks to stand up and leave concealment.
+
+For an ordinary spell with casting art, the action frame releases the spell once. A direct spell enters BEGIN at release. A missile has its own flight and enters BEGIN on arrival. The end of the casting animation frees the actor even if the missile is still moving or the spell continues under maintenance. Interrupting the attempt before release charges the spell and discards its pending effect.
 
 ## The rules table: `rules/spelllist.mes`
 
 Every spell's mechanics live in `rules/spelllist.mes`. Each magictech `n` owns a **50-key block**
-starting at `1000 + 50·n` (tech abilities use base 3000; `magictech.c sub_450090`). The lines:
+starting at `1000 + 50·n` for IDs 0–139 and `3000 + 50·n` for IDs 140–222
+(`magictech.c sub_450090`). The latter IDs are technological entries. The lines:
 
 | Key | Line | Contents |
 |---|---|---|
@@ -98,6 +114,10 @@ Numeric pairs use the parenthesised `(a @ b)` form; `Resist:` pairs a stat **key
 always negative. If the header omits `IQ:`, the willpower requirement defaults by spell level to
 `{6, 9, 12, 15, 18}` (`magictech.c sub_457580`, `dword_5B0DE0`); the minimum *character* level per
 spell level is `{1, 1, 5, 10, 15}` (`spell.c spell_minimum_levels`).
+
+The loader stops at the first missing component key. For example, entries 115–120 have an
+EyeCandy line after a gap that the loader never reaches. The 223 definitions in this release
+supply 1,009 contiguous instructions. Of these, 431 belong to the 80 learned spells.
 
 ### Components — the effect mini-language
 
@@ -121,7 +141,13 @@ Summon=28, …). The ones that carry most spells, with real examples:
 - `Type: EyeCandy, <t>, Add` attaches eye-candy slot `t` of the spell (see below) to each target;
   `Remove` detaches it. This is how a buff's glow starts and stops.
 
-### ⚠ `Scaled` amounts are not dice rolls
+For a Summon instruction, the stored number is a **basic prototype**. Direct numbers and choices
+from a summon list pass through the same conversion. Add 20 to get the numbered prototype file.
+Call Air Elemental requests 28310 and uses file 28330. A visual flag can also have consequences
+outside the program. For instance, Disintegrate requests an object destruction animation goal,
+and Wall of Fire creates scenery that deals damage through its own animation.
+
+### Scaled amounts
 
 `Dmg_Flags: Scaled` (present on most damage/heal spells) means the amount is **deterministic**,
 walked along the range by the caster's magick aptitude (`MTComponentDamage_ProcFunc`,
@@ -136,15 +162,42 @@ all. Only *unscaled* components roll `random_between(min, max)`.
 
 ## Maintained spells
 
-**53 of the 80 spells never expire on their own** — they are *maintained*: the caster keeps paying
-`Maintain: (cost @ period)` fatigue upkeep (cost fatigue every `period` seconds; ×2 for dwarves) until
-the spell is dismissed, the caster can't pay (the −15 overexert floor again), or the caster dies.
-Strength of Earth is `Maintain: (1 @ 10)` — 1 fatigue every 10 s, forever.
+Summoning mastery halves average upkeep by doubling the time between charges.
+These amounts are for a human without other adjustments. The casting columns
+show actual charges. The original interface rounds down on odd prices, so
+a mastered Guardian Ogre displays 7 and costs 8.
 
-Concurrent maintains are capped at **Intelligence / 4**, max **5** (the maintain-bar slots —
-`magictech.c sub_450B90`, `ui/spell_ui.c spell_ui_maintain_add`). Casting past the cap immediately
-terminates the new spell with "Maintain terminated." College **mastery doubles durations** instead of
-touching upkeep (`magictech.c sub_455250`).
+| Summoning spell | Cast | Mastered cast | Normal upkeep | Mastered upkeep |
+|---|---:|---:|---|---|
+| Plague of Insects | 3 | 2 | 1 every 10 s | 1 every 20 s |
+| Orcish Champion | 10 | 5 | 2 every 10 s | 2 every 20 s |
+| Guardian Ogre | 15 | 8 | 3 every 10 s | 3 every 20 s |
+| Hellgate | 30 | 15 | 6 every 10 s | 6 every 20 s |
+| Familiar | 60 | 30 | None | None |
+
+These are gross charges in unpaused real time. Natural recovery, other
+active spells and worn reserves affect the net change. The elemental summons
+belong to the elemental colleges. Summon Undead belongs to Black Necromancy.
+Neither receives a discount from Summoning mastery.
+
+**53 of the 80 learnable spells have upkeep.** Strength of Earth costs one fatigue every ten
+seconds at ordinary rates. The caster can dismiss it or lose it after a failed payment, loss of
+concentration or knockout. An invocation with no source uses a separate countdown.
+
+Partial resistance adds a separate charge to each upkeep payment. For a base fee of two and a reduction of 50%, the second charge is three, for a total of five. Losing concentration skips the ordinary fee but still attempts the second charge before ending the spell. A failed payment takes precedence over the concentration warning.
+
+The scheduler checks how many non-tech spells the parent maintains against the integer part of
+Intelligence divided by four (`sub_4545E0` and `sub_450B90`). When the count exceeds the limit, the
+invocation attempting to schedule ends. The interface has five slots and saves each slot's
+invocation number and occupancy. Mastery doubles both upkeep and duration intervals.
+
+Consuming a scroll removes the item that would have paid for upkeep. The caster remains the parent of the spell and the scheduler checks the parent's mastery again at each deadline. For example, a master of Summoning who uses an Orcish Champion scroll gets twenty seconds between ticks. The spell has a finite trigger budget and the parent pays no upkeep.
+
+The five squares on the top bar track spells the local player maintains, regardless of whom the spell affects. A spell cast on the player by someone else, a timed effect without upkeep or a technological effect leaves these slots alone. Each four points of current Intelligence open one slot, up to five. A new spell takes the first free slot. Hovering over its icon identifies the spell and highlights the target, summoned creature or caster in that order. Clicking the icon ends that spell and leaves the other icons in place.
+
+An automatic interruption releases the slot immediately, even when the spell still has a dismissal animation to play. Clicking the icon disables it until the spell finishes. These paths use `magictech_interrupt_delayed` and `spell_ui_maintain_click` respectively.
+
+The interface draws an empty slot with art 188–192 and a closed slot with art 628–632. Each college spell has its own icon. Other maintained magick, including Summon Seether from an item, uses the generic magick icon 36 (`spell.c`, `spell_icon`).
 
 ## Durations and the ×8 time base
 
@@ -153,15 +206,18 @@ real time** (`timeevent.c:829`: `datetime_add_milliseconds(&game_time, 8 * delta
 scheduler multiplies its delays by 8 (`magictech.c sub_453FA0`) — the two cancel, so **spelllist.mes
 periods are effectively real-time seconds**.
 
-A duration spell's tick length is:
+For a stat-based duration the engine first converts a zero base period to one at 0x45A966.
+It then adds the stat term (0x4542F1–4543AE) and applies mastery if eligible. Usually the parent
+supplies the stat. A run with no parent type can use a character target instead.
 
 ```
-seconds = period + max(0, DurationStatInfo.level − casterStat) · DurationStatInfo.modifier
+seconds = max(1, period) + max(0, DurationStatInfo.level − stat) × DurationStatInfo.modifier
 ```
 
-e.g. the "body" spells use `Duration: (0 @ 2), DurationStatInfo: (21 @ 180)` — `(21 − CN) · 180` s, so
-a *lower* Constitution keeps the form longer. `DurationTriggerCount` schedules that many extra
-`[Maintain]` ticks before the final `[End]` tick.
+IDs 157–163 and 173 use a zero base with Constitution, level 21 and modifier 180. At CN 8 the
+interval is 2,341 seconds. The four elemental body forms use upkeep. The only learned spells with
+a fixed duration are Flesh to Stone and Flash, both ten seconds before mastery. A positive
+`DurationTriggerCount` schedules extra Maintain ticks before the final End.
 
 ## Magick/tech items and aptitude
 
@@ -179,8 +235,8 @@ tech item   (complexity < 0):  clamp power to [complexity, 0]   — a magickal o
 Two derived quantities the engine uses everywhere:
 
 - **Effectiveness %** — `100 · power / complexity` (100 for neutral items;
-  `item_effective_power_ratio`, `item.c:0x461540`). A wand or scroll in the hands of a half-committed
-  caster casts at reduced effect; scripts read it through `SAT_GET_MAGICTECH_ADJUSTMENT_EX`
+  `item_effective_power_ratio`, `item.c:0x461540`). This ratio is used by item mechanics and cell charging; spell damage/heal
+  components use the parent caster’s aptitude directly. Scripts read the ratio through `SAT_GET_MAGICTECH_ADJUSTMENT_EX`
   (result = `(value · effectiveness + 50) / 100`).
 - **Counter-aptitude resistance** — how much a *target's opposing* aptitude shrugs off an item's
   effect (`sub_461620`, `item.c:0x461620`): a magick item against a tech-y target (aptitude < 0)
@@ -191,21 +247,47 @@ Two derived quantities the engine uses everywhere:
 
 ## Resistance & saving throws
 
-The per-target roll at cast time is `magictech.c sub_4537B0` (the similar
-`magictech_cast_spell_fail_chance`, `0x453B40`, is the AI/item-use *estimator*). It runs only for
-non-tech spells, only when caster ≠ target, and never for `No_Resist:` spells:
+At Begin the engine tests protection and resistance once for each target entry before individual
+instructions can redirect their recipient. The save routine is `sub_4537B0`. AI uses a separate
+failure estimate at 0x453B20. Technology and unresistable invocations bypass this roll. An
+explicit immunity flag can block Disintegrate before a Fate point is consumed.
 
-1. Base = the target's **magick resistance** %. A tech-aligned target (aptitude < 0) raises it:
-   `res = 100 − (100 − res) · (apt + 100) / 100`.
-2. Roll d100. `chance < res` ⇒ a **partial resist** of `res − chance` percent.
-3. If the spell deals **no damage** and is **not maintained**: with a saving-throw stat the partial
-   resist grants `+1 save bonus per 10%`; with **no** save stat, step 2's success means the spell
-   simply **fails outright** (and any resistance above 40% is total immunity in the estimator).
-4. **Saving throw** (spells with `Resist: (stat @ value)`, critter targets only):
-   `difficulty = value + targetStat − saveBonus`; roll d20 ≤ difficulty ⇒ saved. A saved *damaging*
-   spell is resisted **at least 50%**; a saved non-damaging, non-maintained spell fails completely.
-   Extraordinary Willpower is blanket immunity to WP-resisted spells.
-5. The surviving "partial resist" percentage is shaved off every damage component (minimum 1 point).
+1. For a target other than the parent, read the object's magick resistance from array field 31,
+   index 4. The executable reads this field directly. When target aptitude is negative and the
+   spell is not maximized, use `100 − (100 − resistance) × (aptitude + 100) / 100`.
+2. Roll from 1 to 100. A roll strictly below resistance gives a partial reduction equal to the
+   difference. For instant non-damaging spells this can reject the spell outright if there is
+   no stat save. Otherwise each full ten points supplies one point of adjustment to that save.
+3. For an eligible character with a stat save, WP of 20 or more rejects WP-based spells before
+   the d20. Otherwise compute `threshold = modifier + targetStat − adjustment`. If positive, roll
+   a d20. A roll at or below the threshold succeeds. Add the margin to the reduction.
+4. A successful stat save against damage gives at least 50% reduction. A non-damaging spell
+   without upkeep fails. A maintained spell can continue at a higher cost.
+
+**Save against magick** skips the d100 and seeds the invocation's reduction with 10. A later
+stat save can still change it. The separate global set to 100 at 0x4538C9 is not the field used
+by damage (0x451A3D) or upkeep (0x45323F). For example, an incoming Harm for 40 becomes 36 before
+ordinary damage mitigation.
+
+Entangle can trigger a separate save on a hit. Both save paths compare the victim to the
+invocation's parent (0x4537B0 and 0x459C10). When a thrown item is the parent, the thrower
+can be affected and must still make a save. A self-cast with the character as parent skips
+the roll. On a hit, Save against magick bypasses the d100 but still reaches the check for
+a stat save. A successful escape schedules the end of Entangle after one millisecond.
+
+The hit routine uses the object type left by the last spell stage to decide whether to roll against Strength. Entangle initially targets a creature, so this roll is possible. Its empty upkeep stage clears the remembered type. A hit after that stage skips the Strength roll until a spell stage selects a creature again. A different spell can change the result.
+
+## Effects without modifiers and item recharge
+
+A critter keeps parallel lists of effect numbers and causes. Adding an effect appends to both
+even when the number supplies no modifiers. Removing one by number affects the first match.
+Strong Poison on food 10095 applies poison separately from its temporary effect 359. The
+English 1.0.7.4 tables have no modifier entry for that number.
+
+The Recharge instruction adds to the target item's spell charge store up to an authored
+maximum. It leaves values at or above the cap alone. Definition 103 specifies one charge
+up to 40, but its Begin selector asks for a critter. The presence of this instruction
+alone does not establish a usable way to recharge a staff.
 
 ## The eye-candy (visual-effect) data chain
 
@@ -263,6 +345,10 @@ So spell 5's CASTING entry is key 50, its PROJECTILE entry is key 51, its DESTIN
 and so on; keys 56–59 in that block are unused padding before spell 6's block begins at key 60.
 (Internally, after loading, the engine packs these into a dense array indexed `spell * 6 + fxType`,
 since only 6 of every 10 slots carry data — see `magictech.c:6193`.)
+
+A spell missile moves in groups of ten-pixel path samples. The first group moves on the next animation update. Further groups are spaced 35 milliseconds apart. The missile pauses for one art frame at its destination before the effect begins. A shot within the same tile needs no flight. The 200-byte path holds 100 pairs of offsets.
+
+The quick-save key is available in flight on the player's turn. During another actor's turn the game refuses a quick save with message 5065. The animation save records path progress and the next update time.
 
 Each entry is a comma-separated string parsed field-by-field (`animfx.c:1088`):
 
@@ -328,7 +414,7 @@ PROJECTILE entry actually resolves for the spell (`magictech.c:6193`).
 - Colleges, level math, mastery index — `spell.h:6`, `:26`, `:142`
 - Spell identifiers (80 player spells) — `spell.h:28`
 - Fatigue cost / overexertion gate — `magictech.c:1644`–`:1660` (`sub_450420`)
-- Cast cost modifiers (dwarf ×2, mastery ÷2) — `spell.c:359` (`spell_cast_cost`)
+- Displayed cost — `spell.c:359` (`spell_cast_cost`). Actual mastery rounding — 0x45082B–450838.
 - spelllist.mes block layout & line parsers — `magictech.c:1375` (`sub_450090`), `:5649` (`sub_4578F0`,
   header), `:5717` (`sub_457B20`, anim/missile), `:5569` (`magictech_build_aoe_info`), `:5877`
   (`magictech_build_effect_info`)
@@ -349,3 +435,34 @@ PROJECTILE entry actually resolves for the spell (`magictech.c:6193`).
   token table `animfx.c:56`
 - Art number → `<name>_<F|B|U>.art` path & overlay codes — `name.c:1031`, `:172`
 - Missile only when a PROJECTILE entry resolves — `magictech.c:6193`
+
+## Invocation lifetime and persistence
+
+A spell invocation records its source, parent, targets, summoned objects, owned flags, partial resistance
+and scheduled stage. The five actions are Begin, Maintain, End, Callback and EndCallback. Components
+execute in order for each target; Apply selectors can redirect a component to the source or the most
+recently summoned object. No_Stack compares the spell and target after the casting cost has been paid.
+STOP_SPELL interrupts the first matching invocation, including one found through a secondary target.
+
+`No_Resist:` and `No_Reflect:` are enabled by the presence of a parseable key, even with a zero value.
+Unresistable runs bypass the normal duration/upkeep scheduler and take the completion path. Permanent
+objects created by a completed invocation can survive independently of that invocation.
+
+Exit (#218) takes the caster and accompanying followers to the entrance of the current area on the starting map. The caster can be an NPC. This teleport skips the rule that would tell unconscious direct followers to wait. Followers already waiting stay behind.
+
+Map travel ends a run if any referenced object is not teleporting. A complete teleporting graph can be
+saved and reconstructed with its object identities and scheduled event. Ordinary save/load records the
+run; it does not cast the spell again or repeat its payment and resistance rolls.
+
+Worn mana reserves are separate from an item's spell charges. Casting drains reserves in equipment-slot
+order before fatigue, records recharge debt and schedules a recharge after 480 game seconds. Recovery
+is twice the number of whole 120-second periods elapsed, with a minimum of one period and a cap
+at the outstanding debt. Further spending adds to the debt without restarting the pending event.
+
+
+The dragon's damage script 3087 transforms Kerghan at 50 HP or less and casts spell 209. The resulting shell has the near-invulnerability flag. Only a weapon marked `OIF_UBER` bypasses that protection. A weapon hit that reaches the spell hit effects with zero health damage can play an independent effect from entry 2095 in addition to the owned shield effect.
+
+Shield and Magnetic Inversion hit effects belong to the invocation that set their flag. Entangle can
+break on a fresh stat save when the target is hit, including a hit that deals no damage. Losing Water
+Walking removes its object flag and applies anonymous full damage when the underlying terrain is
+blocking; objects standing on the tile do not make the terrain itself blocking.

@@ -42,10 +42,7 @@ real colour. **Palette index 0 is the transparent colour-key** — `tig_art_anim
 sprite's transparent colour as `palette->colors[0]` (`art.c:1191`), so any pixel that indexes entry 0 is
 drawn as nothing.
 
-Holding **up to four palettes in one file** is how Arcanum recolours a sprite without duplicating its
-pixels: the same indexed image is paired with a different palette to produce, e.g., a brown robe versus a
-default one. *Which* of the four palettes is used is chosen by two bits in the art-id (see "palette index"
-below).
+Holding **up to four palettes in one file** lets Arcanum recolour a sprite without duplicating its pixels. Two bits in the art ID select a header slot. If only slots 0 and 2 are present, the second stored table still belongs to slot 2. Selecting an absent alternate palette falls back to slot 0 (`art.c:1112–1117`, `1181–1188`, `5774–5781`).
 
 ### Frames, rotations and direction mirroring
 
@@ -258,11 +255,58 @@ The code tables (`name.c:118`):
   bow, `K` rifle, `N` staff …
 - **anim** — the animation index expressed as a letter (`'a' + anim`)
 
-So art-id "male human, plate, shield, sword, walk" composes to (roughly)
-`art\critter\HMX\HMXPMSDb.art` — directory from body+gender, filename encoding the whole paper doll.
-Monsters and unique NPCs are the same idea but pull the base name from their `.mes` table first
-(`name.c:978`/`1006`). One special case: a two-handed sword carried *with* a shield is drawn as a one-
-handed sword (`name.c:914`).
+So art-id "male human, plate, shield, sword, attack" composes to `art\critter\HMX\HMXPMSDu.art` —
+directory from body+gender, filename encoding the whole paper doll. Monsters and unique NPCs are the same
+idea but pull the base name from their `.mes` table first (`name.c:978`/`1006`). One special case: a
+two-handed sword carried *with* a shield is drawn as a one-handed sword (`name.c:914`).
+
+#### The id is normalized first
+
+The path is not built from the raw art-id. `name_resolve_path` first passes it through
+`name_normalize_aid` (`name.c:648`), which rewrites the weapon and shield according to the animation —
+because most animations were only drawn for a few poses:
+
+| Animation | Rewrite |
+|---|---|
+| explode (24) | armour, shield and weapon cleared; the file is the genderless gibs set (`XX` armour, `X` gender) |
+| stunned (23) | weapon = bare fists (`B`), no shield |
+| run … severed leg (6–19) | no weapon (`A`), no shield — falls, get-ups, pick-pocket, throws and the bloody deaths are all drawn sheathed |
+| walk (1) | no shield |
+| stealth walk (3), conceal fidget (5) | bare fists become no weapon |
+
+The same step applies two body remaps for the paper doll: a female elf uses the human female body, and in
+plate armour an elf uses the human body and a halfling the dwarf body.
+
+#### The missing-art table
+
+Even after that rewrite many combinations do not ship — only the human body has an explosion, the low
+attack exists only for fists and the bow, walking with drawn fists was never drawn. Rather than hard-code
+this, the engine **measures** it. At start-up `name_missing_art_init` (`name.c:411`) probes 19
+(animation, weapon) pairs for each of the 10 paper-doll bodies (gender + 2 × body type), every monster
+specie and every unique NPC, and stores one bit per pair that has no file:
+
+| Bit | Probed pair | Substituted animation |
+|---|---|---|
+| 0 | walk, fists | walk |
+| 1 | run | walk |
+| 2 | stunned | stand |
+| 3 | stand, no weapon | stand |
+| 4–13 | low attack with fists, dagger, sword, axe, mace, pistol, two-handed sword, bow, rifle, staff | attack |
+| 14–16 | decapitation, blown-out chunk, severed leg | fall down |
+| 17 | explode | fall down |
+| 18 | stealth walk | walk |
+
+`fix_missing_art` (`name.c:824`) then runs before the rewrite above: if the requested animation is flagged
+missing it is replaced by the substitute (the low attack is matched per weapon; every other pair by
+animation alone). Two extra rules pick the weapon: a substituted **walk** drops to no weapon when bit 0 is
+set, and a substituted **stand** with no weapon switches to bare fists when bit 3 is set. This is why an
+armed critter walks with its weapon put away — for a shipped human body bit 0 is set, so every walk
+resolves to the `…XAb` file.
+
+The table is cached in `art\missing.dat`: an `int32` count of the `.art` files under `art\critter`,
+`art\monster` and `art\unique_npc`, followed by one `uint32` per body (10 critters, then the monsters, then
+the unique NPCs — 82 rows in the shipped game). If the stored count no longer matches the installed files
+(a patch or a mod added art) the engine discards the cache, re-probes and rewrites it.
 
 ### Items — disposition picks the table
 
