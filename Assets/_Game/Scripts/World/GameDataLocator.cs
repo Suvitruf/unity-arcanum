@@ -45,6 +45,7 @@ namespace Arcanum.Runtime
                     if (!string.IsNullOrWhiteSpace(root))
                     {
                         yield return Path.Combine(root, "Arcanum");
+                        yield return root;
                     }
                 }
             else
@@ -67,9 +68,37 @@ namespace Arcanum.Runtime
             yield return Path.GetFullPath(Path.Combine(Application.dataPath, "..", "GameData"));
         }
 
+        // Runtime overrides, primed by the data-boot flow (Arcanum.World.Data) BEFORE the game scene loads:
+        // per-file mappings (a WebGL upload at /arcanum/<name>, a flat Android copy) win over everything;
+        // user-chosen roots (a typed install path) are searched before the config/default roots.
+        private static readonly Dictionary<string, string> FileOverrides =
+            new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
+        private static readonly List<string> RootOverrides = new List<string>();
+
+        /// <summary>Map an archive name (e.g. <c>modules/Arcanum.dat</c>) directly to an absolute path —
+        /// how the boot scene wires a browser upload or a loose file that doesn't sit in an install layout.</summary>
+        public static void RegisterFileOverride(string fileName, string path) => FileOverrides[fileName] = path;
+
+        /// <summary>Add a user-chosen data root (searched first) — the boot scene's "install folder" input.</summary>
+        public static void AddRootOverride(string root)
+        {
+            if (!string.IsNullOrWhiteSpace(root) && !RootOverrides.Contains(root)) RootOverrides.Insert(0, root);
+        }
+
         /// <summary>Returns the full path to <paramref name="fileName"/> if found, otherwise null.</summary>
         public static string Find(string fileName)
         {
+            if (FileOverrides.TryGetValue(fileName, out string mapped) && File.Exists(mapped)) return mapped;
+
+            foreach (string root in RootOverrides)
+            {
+                string candidate = Path.Combine(root, fileName);
+                if (File.Exists(candidate)) return candidate;
+                // A chosen folder may BE the Arcanum dir or its parent (steam layout nests Arcanum/Arcanum).
+                candidate = Path.Combine(root, "Arcanum", fileName);
+                if (File.Exists(candidate)) return candidate;
+            }
+
             foreach (string root in CandidateRoots())
             {
                 if (string.IsNullOrEmpty(root)) continue;

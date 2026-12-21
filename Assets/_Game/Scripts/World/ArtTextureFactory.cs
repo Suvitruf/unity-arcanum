@@ -22,13 +22,14 @@ namespace Arcanum.Runtime.Art
         // Decodes a frame to bottom-up RGBA32 with index 0 = transparent. mirrorX mirrors the pixels in place
         // (engine TIG_ART_BLT_FLIP_X) keeping the hotspot/rect — unlike SpriteRenderer.flipX which shifts an
         // off-centre pivot.
-        private static Color32[] BuildPixels(ArtFrame frame, ArtPalette palette, bool mirrorX, out int w, out int h)
+        private static void WritePixels(ArtFrame frame, ArtPalette palette, bool mirrorX, Span<Color32> pixels)
         {
             int width = frame.Width, height = frame.Height;
-            w = Mathf.Max(width, 1);
-            h = Mathf.Max(height, 1);
-
-            var pixels = new Color32[w * h];
+            if (width <= 0 || height <= 0)
+            {
+                pixels.Clear();
+                return;
+            }
             ArtColor[] colors = palette.Colors;
             for (int y = 0; y < height; y++)
             {
@@ -43,8 +44,6 @@ namespace Arcanum.Runtime.Art
                         : new Color32(colors[index].R, colors[index].G, colors[index].B, 255);
                 }
             }
-
-            return pixels;
         }
 
         public static Texture2D CreateTexture(ArtFrame frame, ArtPalette palette, bool mirrorX = false)
@@ -52,11 +51,13 @@ namespace Arcanum.Runtime.Art
             if (frame == null) throw new ArgumentNullException(nameof(frame));
             if (palette == null) throw new ArgumentNullException(nameof(palette));
 
-            Color32[] pixels = BuildPixels(frame, palette, mirrorX, out int w, out int h);
+            int w = Mathf.Max(frame.Width, 1), h = Mathf.Max(frame.Height, 1);
             // Point filtering, NO mipmaps: each sprite renders full-resolution so its shape stays true at every
             // zoom (mipmaps averaged pixel art into a blurry blob between zoom levels — worse).
             var texture = new Texture2D(w, h, TextureFormat.RGBA32, mipChain: false) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, name = "ArtFrame", };
-            texture.SetPixels32(pixels);
+            // The texture owns the writable RGBA buffer. Finish decoding before Apply
+            // invalidates the borrowed view and never retain the span between frames.
+            WritePixels(frame, palette, mirrorX, texture.GetPixelData<Color32>(0).AsSpan());
             texture.Apply(updateMipmaps: false);
             return texture;
         }
@@ -88,8 +89,9 @@ namespace Arcanum.Runtime.Art
             // texture if no atlas is active or the frame is too big to pack. Sorting is unaffected either way.
             if (ActiveAtlas != null)
             {
-                Color32[] px = BuildPixels(frame, palette, mirrorX, out int aw, out int ah);
-                Sprite atlased = ActiveAtlas.Add(px, aw, ah, pivot, pixelsPerUnit);
+                var pixels = new Color32[width * height];
+                WritePixels(frame, palette, mirrorX, pixels);
+                Sprite atlased = ActiveAtlas.Add(pixels, width, height, pivot, pixelsPerUnit);
                 if (atlased != null) return atlased;
             }
 

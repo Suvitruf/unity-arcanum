@@ -61,5 +61,36 @@ namespace Arcanum.Runtime.World
                     return i;
             return 3; // (0,0) → no movement; keep a sane default
         }
+
+        /// <summary>The rotation (0–7) that faces from one tile towards another — the engine's
+        /// <c>location_rot</c> (0x4B8D50), which a right click turns the player with: the smaller of the
+        /// two deltas is dropped when it is less than half the other, and the signs that are left pick
+        /// the direction. The same tile gives 5, as in the engine.</summary>
+        public static int LocationRot(int dx, int dy)
+        {
+            int sx = dx, sy = dy;
+            if (2 * Mathf.Abs(dy) < Mathf.Abs(dx)) sy = 0;
+            else if (2 * Mathf.Abs(dx) < Mathf.Abs(dy)) sx = 0;
+            if (sx == 0 && sy == 0) return 5;
+            return DirFromDelta(sx, sy);
+        }
+
+        /// <summary>Rotation (0–7) nearest to an arbitrary tile-space direction — unlike
+        /// <see cref="DirFromDelta"/> this handles long, shallow vectors (dx=5, dy=1 is E, not SE). Used to
+        /// orient projectiles along their flight (engine <c>combat_projectile_rot</c> → 8 art rotations).</summary>
+        public static int DirNearest(float dx, float dy)
+        {
+            if (dx * dx + dy * dy < 1e-8f) return 3;
+            int bestDir = 3;
+            float best = float.NegativeInfinity;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector2Int d = DirDelta[i];
+                // Compare by angle: dot with the (normalized) compass vector; diagonals have length √2.
+                float dot = (dx * d.x + dy * d.y) / (d.x != 0 && d.y != 0 ? 1.41421356f : 1f);
+                if (dot > best) { best = dot; bestDir = i; }
+            }
+            return bestDir;
+        }
     }
 }

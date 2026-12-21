@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -18,7 +19,7 @@ namespace Arcanum.Runtime.Art
     /// TODO (perf): each dirty page re-uploads in full on Apply; a GPU-side <c>Graphics.CopyTexture</c> blit per
     /// frame would avoid that. Fine for now since adds happen mostly during (masked) loading/streaming.
     /// </summary>
-    public sealed class RuntimeSpriteAtlas
+    public sealed class RuntimeSpriteAtlas : IDisposable
     {
         private const int PageSize = 1024; // 4 MB/page (RGBA32); most critter/scenery frames are well under this
         private const int Pad = 1;         // 1 px gutter between packed frames
@@ -26,6 +27,22 @@ namespace Arcanum.Runtime.Art
         private readonly List<Texture2D> _pages = new List<Texture2D>();
         private readonly List<bool> _dirty = new List<bool>();
         private int _x, _y, _shelfH; // shelf-packing cursor on the current (last) page
+
+        /// <summary>Pages allocated so far — the atlas never shrinks, so this only grows.</summary>
+        public int PageCount => _pages.Count;
+
+        /// <summary>Approximate GPU/CPU bytes held by the pages (RGBA32, no mips).</summary>
+        public long ApproxBytes => (long)_pages.Count * PageSize * PageSize * 4;
+
+        /// <summary>Whether <paramref name="tex"/> is one of our pages — so an owner tearing down its sprite
+        /// caches knows not to destroy it per-sprite (many sprites share one page; the atlas frees them).</summary>
+        public bool Owns(Texture2D tex)
+        {
+            if (!tex) return false;
+            for (int i = 0; i < _pages.Count; i++)
+                if (ReferenceEquals(_pages[i], tex)) return true;
+            return false;
+        }
 
         /// <summary>Packs a frame's pixels into a page and returns a sprite over that sub-rect, or null if the
         /// frame is too big to atlas (caller should fall back to a standalone texture).</summary>
@@ -66,6 +83,22 @@ namespace Arcanum.Runtime.Art
                     _pages[i].Apply(false);
                     _dirty[i] = false;
                 }
+        }
+
+        /// <summary>Destroys every page. Only the cache that owns this atlas should call it (at shutdown) —
+        /// sprites packed into a page reference its texture and go blank once it's gone.</summary>
+        public void Dispose()
+        {
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                Texture2D page = _pages[i];
+                if (!page) continue;
+                if (Application.isPlaying) UnityEngine.Object.Destroy(page);
+                else UnityEngine.Object.DestroyImmediate(page);
+            }
+            _pages.Clear();
+            _dirty.Clear();
+            _x = _y = _shelfH = 0;
         }
 
         private void NewPage()
