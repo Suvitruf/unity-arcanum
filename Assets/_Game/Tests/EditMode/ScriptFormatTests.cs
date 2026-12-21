@@ -9,7 +9,7 @@ namespace Arcanum.Formats.Tests
     /// Exercises <see cref="ScriptReader"/> against a synthetic <c>.scr</c> built to the documented layout
     /// (header + ScriptFile + 132-byte conditions / 44-byte actions). Models a real door teleporter:
     /// one <c>SCT_TRUE</c> entry whose action is <c>SAT_TELEPORT</c> to map key 5011 @ (104, 92) — the
-    /// shape of <c>scr/01267bates mansion to 1st floor_tel.scr</c>. See Docs/Scripting.md.
+    /// shape of <c>scr/01267bates mansion to 1st floor_tel.scr</c>. See documentation_unity/scripting.md.
     /// </summary>
     public sealed class ScriptFormatTests
     {

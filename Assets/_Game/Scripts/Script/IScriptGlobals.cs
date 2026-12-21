@@ -22,6 +22,14 @@ namespace Arcanum.Script
         int GetPcQuestState(int quest);
         void SetPcQuestState(int quest, int state);
 
+        /// <summary><c>SAT_SET_PC_QUEST_STATE</c> with the script's attachee — the NPC whose reaction a new
+        /// or finished quest improves (engine <c>quest_state_set</c>'s last argument).</summary>
+        void SetPcQuestState(int quest, int state, object npc) => SetPcQuestState(quest, state);
+
+        /// <summary><c>SAT_SET_PC_QUEST_UNBOTCHED</c> → engine <c>quest_unbotch</c>: a quest that is botched
+        /// globally goes back to the default global state, and the PC's record to the state it had before.</summary>
+        void UnbotchPcQuest(int quest);
+
         int GetPcVar(int index);
         void SetPcVar(int index, int value);
         int GetPcFlag(int index);

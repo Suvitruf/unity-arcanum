@@ -8,11 +8,9 @@ namespace Arcanum.Script
     /// <c>script_execute</c> / <c>script_execute_condition</c> / <c>script_execute_action</c>): a flat list of
     /// entries run from a start line, each evaluating a condition and running its <c>action</c> (true) or
     /// <c>els</c> (false); the action returns a control code that advances, jumps, or returns.
-    /// <para><b>Implemented:</b> control flow; operand resolution (number, global/local var, global flag,
-    /// counter); conditions <c>TRUE/EQ/LE/GLOBAL_FLAG/LOCAL_FLAG</c>; actions for assignment/arithmetic,
-    /// global/local flags, story state, and teleport. <b>Not yet:</b> object-typed opcodes (doors, messages,
-    /// quests, PC vars/flags) — those need the host and are logged once + treated as default. See
-    /// Docs/Scripting.md.</para>
+    /// <para>World operations and state queries go through <see cref="IScriptHost"/>. Unsupported
+    /// opcode values produce warnings; recognizing an opcode does not mean every underlying engine
+    /// system has full native parity. See documentation_unity/scripting.md.</para>
     /// </summary>
     public sealed class ScriptVm
     {
@@ -80,6 +78,7 @@ namespace Arcanum.Script
 
                 if (next == ReturnAndSkipDefault || next == ReturnAndRunDefault)
                 {
+                    if ((file.Flags & 4u) != 0) { ctx.RemoveScript = true; ctx.ScriptNum = 0; } // SF_AUTO_REMOVING
                     runDefault = next == ReturnAndRunDefault;
                     break;
                 }
@@ -110,13 +109,14 @@ namespace Arcanum.Script
 
                 // Object state (op[0] = focus set). Resolve the set and count matches: true when ≥1 matches and
                 // either all match or op[0] is an "any-of" SFO (engine: matched != 0 && (matched == cnt || sfo_is_any)).
-                case Sct.ObjIsOpen:        return EvalObjSet(c, ctx, _host.IsOpen);
-                case Sct.ObjIsDead:        return EvalObjSet(c, ctx, _host.IsDead);
+                case Sct.ObjIsOpen: return EvalObjSet(c, ctx, _host.IsOpen);
+                case Sct.ObjIsDead: return EvalObjSet(c, ctx, _host.IsDead);
                 case Sct.ObjIsSwitchedOff: return EvalObjSet(c, ctx, _host.IsSwitchedOff);
-                case Sct.ObjFollowingPc:   return EvalObjSet(c, ctx, _host.IsFollowingPc); // op1 = pc (single PC, not compared)
-                case Sct.ObjIsInCombat:    return EvalObjSet(c, ctx, _host.IsInCombat);
-                case Sct.ObjIsAnimal:      return EvalObjSet(c, ctx, _host.IsAnimal);
-                case Sct.ObjIsUndead:      return EvalObjSet(c, ctx, _host.IsUndead);
+                case Sct.ObjFollowingPc: // native compares two singular focus operands, including retained wait leaders
+                    return _host.IsFollowingPc(GetObj(c.OpType[0], c.OpValue[0], ctx), GetObj(c.OpType[1], c.OpValue[1], ctx));
+                case Sct.ObjIsInCombat: return EvalObjSet(c, ctx, _host.IsInCombat);
+                case Sct.ObjIsAnimal: return EvalObjSet(c, ctx, _host.IsAnimal);
+                case Sct.ObjIsUndead: return EvalObjSet(c, ctx, _host.IsUndead);
                 case Sct.HasGold: // op0=set, op1=amount
                 {
                     int amount = GetValue(c.OpType[1], c.OpValue[1], ctx);
@@ -144,8 +144,18 @@ namespace Arcanum.Script
                     return EvalObjSet(c, ctx, o => _host.KnowsSpell(o, spl));
                 }
                 case Sct.ObjMetPcBefore: return EvalObjSet(c, ctx, _host.HasMetPc); // reaction_met_before
-                case Sct.ObjIsInDialog:  return EvalObjSet(c, ctx, _host.IsInDialog);
-                case Sct.Daytime:        return _host.IsDaytime(); // game_time_is_day
+                case Sct.ObjIsInDialog: return EvalObjSet(c, ctx, _host.IsInDialog);
+                case Sct.Daytime: return _host.IsDaytime(); // game_time_is_day
+                case Sct.ObjIsInvulnerable: return EvalObjSet(c, ctx, _host.IsInvulnerable); // OF_INVULNERABLE (script.c:1091)
+                case Sct.SectorIsBlocked: // op0=x, op1=y — VALUES (script.c:1361)
+                    return _host.SectorIsBlocked(GetValue(c.OpType[0], c.OpValue[0], ctx), GetValue(c.OpType[1], c.OpValue[1], ctx));
+                case Sct.MonstergenDisabled: // op0=generator id (script.c:1375)
+                    return _host.MonsterGeneratorDisabled(GetValue(c.OpType[0], c.OpValue[0], ctx));
+                case Sct.MasteredSpellCollege: // op0=set, op1=college → spell_mastery_get == college (script.c:1427)
+                {
+                    int college = GetValue(c.OpType[1], c.OpValue[1], ctx);
+                    return EvalObjSet(c, ctx, o => _host.GetSpellMastery(o) == college);
+                }
                 case Sct.ObjHasItemNamed: // op0=set, op1=item name index
                 {
                     int name = GetValue(c.OpType[1], c.OpValue[1], ctx);
@@ -167,6 +177,38 @@ namespace Arcanum.Script
                     object o = GetObj(c.OpType[0], c.OpValue[0], ctx);
                     return o != null && _host.RumorKnown(o, rumor);
                 }
+                case Sct.RumorQuelled: // op0=rumor VALUE, global state (script.c:1302)
+                    return _host.RumorQuelled(GetValue(c.OpType[0], c.OpValue[0], ctx));
+                case Sct.ObjHasBless:
+                {
+                    int id = GetValue(c.OpType[1], c.OpValue[1], ctx);
+                    return EvalObjSet(c, ctx, o => _host.HasBlessing(o, id));
+                }
+                case Sct.ObjHasCurse:
+                {
+                    int id = GetValue(c.OpType[1], c.OpValue[1], ctx);
+                    return EvalObjSet(c, ctx, o => _host.HasCurse(o, id));
+                }
+                case Sct.ObjHasReputation:
+                {
+                    int id = GetValue(c.OpType[1], c.OpValue[1], ctx);
+                    return EvalObjSet(c, ctx, o => _host.HasReputation(o, id));
+                }
+                case Sct.WaitingForLeader: return EvalObjSet(c, ctx, _host.IsWaitingForLeader);
+                case Sct.ObjJilted: return EvalObjSet(c, ctx, _host.IsJilted);
+                case Sct.ObjHasSurrendered: return EvalObjSet(c, ctx, _host.HasSurrendered);
+                case Sct.Prowling: return EvalObjSet(c, ctx, _host.IsProwling);
+                case Sct.Identified: return EvalObjSet(c, ctx, _host.IsIdentified);
+                case Sct.ObjIsPolymorphed: return EvalObjSet(c, ctx, o => (_host.GetSpellFlags(o) & 0x20000) != 0);
+                case Sct.ObjIsShrunk: return EvalObjSet(c, ctx, o => (_host.GetSpellFlags(o) & 0x80000) != 0);
+                case Sct.ObjHasBodySpell: return EvalObjSet(c, ctx, o => (_host.GetSpellFlags(o) & 0x3c) != 0);
+                case Sct.ObjIsInvisible: return EvalObjSet(c, ctx, o => (_host.GetSpellFlags(o) & 0x1) != 0);
+                case Sct.ObjHasMirrorImage: return EvalObjSet(c, ctx, o => (_host.GetSpellFlags(o) & 0x40000) != 0);
+                case Sct.ObjIsInfluencedBySpell:
+                {
+                    int id = GetValue(c.OpType[1], c.OpValue[1], ctx);
+                    return EvalObjSet(c, ctx, o => _host.IsInfluencedBySpell(o, id));
+                }
                 // Two-object AI checks (single objects, not sets — engine uses script_get_obj).
                 case Sct.ObjCanSeeObj:
                     return CheckPair(c, ctx, _host.CanSeeObj);
@@ -182,42 +224,20 @@ namespace Arcanum.Script
                     return actor != null && portal != null && _host.CanOpenPortal(actor, portal, dir);
                 }
 
-                // Quest state. PC quest (op0 = pc focus, ignored — single PC) op1=quest op2=state; global op0=quest op1=state.
+                // Quest state. PC quest: op0 = object set, op1 = quest, op2 = state; global: op0 = quest, op1 = state.
                 case Sct.PcQuestState:
-                    return _globals.GetPcQuestState(GetValue(c.OpType[1], c.OpValue[1], ctx)) == GetValue(c.OpType[2], c.OpValue[2], ctx);
+                    return EvalPcQuestState(c, ctx);
                 case Sct.GlobalQuestState:
                     return _globals.GetGlobalQuestState(GetValue(c.OpType[0], c.OpValue[0], ctx)) == GetValue(c.OpType[1], c.OpValue[1], ctx);
 
-                // Exceptional object states we don't model AT ALL — "not in that state" is the accurate
-                // answer, not a guess, so these are FALSE. This matters: dialog scripts are chains of
-                // "if special state → special dialog" entries with the unconditional default LAST, so an
-                // unknown state defaulting true hijacks the conversation (Virgil's script 1324 line 2,
-                // ObjJilted → the 'you abandoned me / can I rejoin' dialog at first meeting).
-                case Sct.ObjHasBless:
-                case Sct.ObjHasCurse:
-                case Sct.ObjIsPolymorphed:
-                case Sct.ObjIsShrunk:
-                case Sct.ObjHasBodySpell:
-                case Sct.ObjIsInvisible:
-                case Sct.ObjHasMirrorImage:
-                case Sct.ObjHasSurrendered:
-                case Sct.ObjJilted:
                 case Sct.ObjIsBusted:
+                    return EvalObjSet(c, ctx, _host.IsBusted);
                 case Sct.ObjHasMaxFollowers:
-                case Sct.ObjIsInfluencedBySpell:
+                    return EvalObjSet(c, ctx, _host.HasMaximumFollowers);
                 case Sct.ObjHasBadAssociates:
-                case Sct.ObjIsInvulnerable:
-                case Sct.ObjHasReputation:
-                case Sct.Prowling:
-                case Sct.WaitingForLeader:
+                    return EvalObjSet(c, ctx, _host.HasBadAssociates);
                 case Sct.ItemsAreBeingRewielded:
-                case Sct.RumorQuelled:
-                case Sct.MonstergenDisabled:
-                case Sct.SectorIsBlocked:
-                case Sct.Identified:
-                case Sct.MasteredSpellCollege:
-                    WarnOnce($"state condition {(Sct)c.Type} (assumed FALSE — state not modelled)");
-                    return false;
+                    return _host.ItemsAreBeingRewielded();
 
                 // Any remaining unimplemented condition defaults to true so the common unconditional
                 // door/teleport scripts still fire; a guarded script may take a wrong branch until ported.
@@ -273,11 +293,128 @@ namespace Arcanum.Script
                 case Sat.AdjustGold: // op0=obj, op1=amount (engine item_gold_transfer)
                     _host.AdjustGold(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
-                case Sat.CritterFollow: // op0=critter → joins the PC's party
-                    _host.CritterFollow(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                case Sat.AddReputation: // op0=pc, op1=reputation number (engine reputation_add)
+                    _host.AddReputation(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.RemoveReputation: // op0=pc, op1=reputation number (engine reputation_remove)
+                    _host.RemoveReputation(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                // Blessings/curses take the VALUE first, the target second (engine script.c
+                // SAT_ADD_BLESSING: op0 = bless/curse number, op1 = the focus object).
+                case Sat.AddBlessing: // engine bless_add
+                    _host.AddBlessing(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.RemoveBlessing: // engine bless_remove
+                    _host.RemoveBlessing(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.AddCurse: // engine curse_add
+                    _host.AddCurse(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.RemoveCurse: // engine curse_remove
+                    _host.RemoveCurse(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.GiveQuestXp: // op0=pc, op1=xp level (engine critter_give_xp(quest_get_xp(level)))
+                    _host.GiveQuestXp(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.CritterFollow: // op0=follower, op1=immediate leader; native script follow is forced
+                    _host.CritterFollow(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
                 case Sat.CritterDisband: // op0=critter → leaves the party
                     _host.CritterDisband(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.GetArea: // op0=obj, op1=dest (engine area_of_object — Virgil's arrival scripts
+                                  // check which worldmap area they've walked into)
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetArea(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetLocation: // op0=obj, op1=dest x, op2=dest y (engine OBJ_F_LOCATION)
+                {
+                    (int lx, int ly) = _host.GetLocation(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, lx);
+                    SetValue(a.OpType[2], a.OpValue[2], ctx, ly);
+                    return Next;
+                }
+                case Sat.DistanceBetween: // op0=obj1, op1=obj2, op2=dest (engine object_dist)
+                    SetValue(a.OpType[2], a.OpValue[2], ctx,
+                        _host.DistanceBetween(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx)));
+                    return Next;
+                case Sat.ActionWaitForLeader:
+                    _host.ActionWaitForLeader(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.ActionUseItem:
+                    _host.ActionUseItem(GetObj(a.OpType[0], a.OpValue[0], ctx),
+                        GetObj(a.OpType[1], a.OpValue[1], ctx), GetObj(a.OpType[2], a.OpValue[2], ctx),
+                        GetValue(a.OpType[3], a.OpValue[3], ctx), GetValue(a.OpType[4], a.OpValue[4], ctx));
+                    return Next;
+                case Sat.ActionTryToSteal100Coins:
+                    _host.ActionStealCoins(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.StartSchematicUi:
+                    _host.StartSchematicUi(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.ActionWalkTo: // op0=obj, op1=x, op2=y (engine anim_goal_walk_near_tile)
+                case Sat.ActionRunTo:  // op0=obj, op1=x, op2=y (engine anim_goal_run_near_tile)
+                    _host.ActionMoveTo(GetObj(a.OpType[0], a.OpValue[0], ctx),
+                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx),
+                        (Sat)a.Type == Sat.ActionRunTo);
+                    return Next;
+                case Sat.GetObjectType: // op0=obj, op1=dest (engine OBJ_F_TYPE — the crash-site Virgil
+                                        // heartbeat loops the vicinity for an object of type 15 = PC)
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetObjectType(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetMagictechAdjustment: // op0=value, op1=item, op2=source, op3=target, op4=dest —
+                                                 // result = value·(100 − ratio)/100, the target's counter-
+                                                 // aptitude shaving the item's effect (script.c 0x44CBB7)
+                {
+                    int value = GetValue(a.OpType[0], a.OpValue[0], ctx);
+                    int ratio = _host.MagictechAdjustmentRatio(GetObj(a.OpType[1], a.OpValue[1], ctx),
+                        GetObj(a.OpType[2], a.OpValue[2], ctx), GetObj(a.OpType[3], a.OpValue[3], ctx));
+                    SetValue(a.OpType[4], a.OpValue[4], ctx, value * (100 - ratio) / 100);
+                    return Next;
+                }
+                case Sat.GetMagictechAdjustmentEx: // op0=value, op1=item, op2=source, op3=dest — result =
+                                                   // (value·effectiveness + 50)/100, rounded (script.c)
+                {
+                    int value = GetValue(a.OpType[0], a.OpValue[0], ctx);
+                    int effectiveness = _host.ItemEffectivePowerRatio(GetObj(a.OpType[1], a.OpValue[1], ctx),
+                        GetObj(a.OpType[2], a.OpValue[2], ctx));
+                    SetValue(a.OpType[3], a.OpValue[3], ctx, (value * effectiveness + 50) / 100);
+                    return Next;
+                }
+                case Sat.ChangeArtNum: // op0=obj, op1=num (engine tig_art_num_set + frame 0, kept only
+                                       // when the new art exists)
+                    _host.ChangeArtNum(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                // Written-UI starts (script.c:2098/2104/2574): op0 = num (text start line, or the
+                // interface art for IMAGE), op1 = the PC to show it to. START_WRITTEN_UI, despite the
+                // generic name, is hardwired to PLAQUE.
+                case Sat.WrittenUiStartBook:
+                case Sat.WrittenUiStartImage:
+                case Sat.StartWrittenUi:
+                {
+                    int num = GetValue(a.OpType[0], a.OpValue[0], ctx);
+                    object pc = GetObj(a.OpType[1], a.OpValue[1], ctx);
+                    var type = (Sat)a.Type == Sat.WrittenUiStartBook ? Formats.Text.WrittenType.Book
+                        : (Sat)a.Type == Sat.WrittenUiStartImage ? Formats.Text.WrittenType.Image
+                        : Formats.Text.WrittenType.Plaque;
+                    _host.ShowWritten(pc, (int)type, num);
+                    return Next;
+                }
+                case Sat.SetWrittenStart: // op0=obj (must be WRITTEN), op1=start — NOTE the reversed
+                                          // operand order vs the starts above (script.c:2344)
+                    _host.SetWrittenStart(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.SetDayStandpoint:   // op0=npc, op1=x, op2=y (OBJ_F_NPC_STANDPOINT_DAY = location_make)
+                case Sat.SetNightStandpoint: // op0=npc, op1=x, op2=y
+                    _host.SetStandpoint(GetObj(a.OpType[0], a.OpValue[0], ctx),
+                        (Sat)a.Type == Sat.SetNightStandpoint,
+                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx));
+                    return Next;
+                case Sat.SetDayStandpointEx:   // op0=npc, op1=x, op2=y, op3=map operand (map = op3 − 4999,
+                case Sat.SetNightStandpointEx: // the MapList key encoding — script.c:2802)
+                    _host.SetStandpoint(GetObj(a.OpType[0], a.OpValue[0], ctx),
+                        (Sat)a.Type == Sat.SetNightStandpointEx,
+                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx),
+                        GetValue(a.OpType[3], a.OpValue[3], ctx) - 4999);
                     return Next;
                 case Sat.GetStat: // op0=stat, op1=obj, op2=dest var
                     SetValue(a.OpType[2], a.OpValue[2], ctx,
@@ -299,6 +436,7 @@ namespace Arcanum.Script
                 // it ends (engine dialog_ui_execute_script: response 0 → script_line+1, negative → that line).
                 // Engine returns RETURN_AND_SKIP_DEFAULT — the conversation takes over.
                 case Sat.Dialog:
+                    ctx.FlushLocals?.Invoke();
                     _host.StartDialog(GetObj((byte)Sfo.Attachee, 0, ctx), GetValue(a.OpType[0], a.OpValue[0], ctx),
                         ctx.ScriptNum, _exLine);
                     return ReturnAndSkipDefault;
@@ -307,9 +445,11 @@ namespace Arcanum.Script
                 case Sat.Attack: // op0=attacker, op1=target
                     _host.Attack(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
-                case Sat.Damage: // op0=obj, op1=amount, op2=damage type
+                case Sat.Damage: // op0=obj, op1=amount, op2=damage type; the triggerer is whose behalf
+                                 // the script acts on (kill credit — see IScriptHost.Damage)
                     _host.Damage(GetObj(a.OpType[0], a.OpValue[0], ctx),
-                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx));
+                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx),
+                        ctx.Triggerer);
                     return Next;
                 case Sat.HealHp: // op0=obj, op1=amount
                     _host.HealHp(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
@@ -317,9 +457,20 @@ namespace Arcanum.Script
                 case Sat.HealFatigue: // op0=obj, op1=amount
                     _host.HealFatigue(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
+                case Sat.HealPoison: // script.c:2693: op0=focus SET, op1=value
+                {
+                    int amount = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    foreach (object obj in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.HealPoison(obj, amount);
+                    return Next;
+                }
                 case Sat.CastSpell: // op0=source, op1=spell id, op2=target
                     _host.CastSpell(GetObj(a.OpType[0], a.OpValue[0], ctx),
                         GetValue(a.OpType[1], a.OpValue[1], ctx), GetObj(a.OpType[2], a.OpValue[2], ctx));
+                    return Next;
+                case Sat.CastSpellOn: // op0=spell id, op1=target; native anonymous invocation
+                    _host.CastSpellOn(null, GetValue(a.OpType[0], a.OpValue[0], ctx),
+                        GetObj(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
 
                 // ── world / story (host-backed) ──
@@ -341,6 +492,97 @@ namespace Arcanum.Script
                     _host.RunObjectScript(GetObj(a.OpType[3], a.OpValue[3], ctx), GetObj(a.OpType[0], a.OpValue[0], ctx),
                         GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx));
                     return Next;
+
+                // Delayed script calls (engine script.c:1981 → TIMEEVENT_TYPE_SCRIPT on the game clock):
+                // op0=script#, op1=line, op2=triggerer, op3=attachee, op4=seconds. IN's operand is scaled
+                // ×8 into game time by the engine (= real seconds of unpaused play); AT's is a target game
+                // second-of-day. The host owns the clock math + queue.
+                case Sat.CallScriptIn:
+                case Sat.CallScriptAt:
+                    _host.ScheduleScriptCall(GetValue(a.OpType[0], a.OpValue[0], ctx),
+                        GetValue(a.OpType[1], a.OpValue[1], ctx),
+                        GetObj(a.OpType[2], a.OpValue[2], ctx), GetObj(a.OpType[3], a.OpValue[3], ctx),
+                        GetValue(a.OpType[4], a.OpValue[4], ctx), (Sat)a.Type == Sat.CallScriptAt);
+                    return Next;
+                case Sat.RemoveScriptCall: // op0=script#, op1=attachee — cancels the FIRST matching pending call
+                    _host.RemoveScriptCall(GetValue(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+
+                // Creation / transfer (engine script.c:1855/1951/2110/2671).
+                case Sat.CreateObject: // op0=proto# (value), op1=anchor object
+                    _host.CreateObject(GetValue(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.CreateItem: // op0=proto#, op1=parent (item lands in its inventory)
+                    _host.CreateItem(GetValue(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.TransferItem: // op0=item OBJ_F_NAME, op1=from, op2=to
+                    _host.TransferItemNamed(GetValue(a.OpType[0], a.OpValue[0], ctx),
+                        GetObj(a.OpType[1], a.OpValue[1], ctx), GetObj(a.OpType[2], a.OpValue[2], ctx));
+                    return Next;
+                case Sat.DestroyItemNamed: // op0=item OBJ_F_NAME, op1=holder
+                    _host.DestroyItemNamed(GetValue(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+
+                // Sound / eye-candy (engine script.c:2249-2296, 2508-2664).
+                case Sat.PlaySound: // op0=sound id (snd table), non-positional
+                    _host.PlaySound(GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.PlaySoundOn: // op0=sound id, op1=object (positional)
+                    _host.PlaySoundOn(GetValue(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.PlaySoundScheme: // op0=music scheme idx, op1=ambient scheme idx
+                    _host.PlaySoundScheme(GetValue(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.PlaySpellEyeCandy: // op0=fx (spell·10+component), op1=object
+                    _host.PlaySpellEyeCandy(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.StopSpellEyeCandy:
+                    _host.StopSpellEyeCandy(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.PlayScriptEyeCandy: // op0=ScriptEyeCandy.mes entry, op1=object
+                    _host.PlayScriptEyeCandy(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.StopScriptEyeCandy:
+                    _host.StopScriptEyeCandy(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+
+                // Reaction (engine script.c:1719-1740): op0=npc, op1=pc.
+                case Sat.GetReaction: // op2 = destination
+                    SetValue(a.OpType[2], a.OpValue[2], ctx,
+                        _host.GetReaction(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx)));
+                    return Next;
+                case Sat.SetReaction: // implemented as adj(target − current); NOTE the operand read below
+                {
+                    object npc = GetObj(a.OpType[0], a.OpValue[0], ctx);
+                    object pc = GetObj(a.OpType[1], a.OpValue[1], ctx);
+                    // Faithful retail bug (script.c:1729, carried by arcanum-ce): the target value is read
+                    // as op_type[2] with op_VALUE[1] — shipped scripts were authored against this.
+                    int target = GetValue(a.OpType[2], a.OpValue[1], ctx);
+                    _host.AdjustReaction(npc, pc, target - _host.GetReaction(npc, pc));
+                    return Next;
+                }
+                case Sat.AdjustReaction: // op2 = signed delta
+                    _host.AdjustReaction(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx),
+                        GetValue(a.OpType[2], a.OpValue[2], ctx));
+                    return Next;
+
+                // effect.mes effects (engine script.c:2209-2228): op0 = target focus SET (may expand to the
+                // whole party), op1 = effect number, op2 = EFFECT_CAUSE_* literal.
+                case Sat.AddEffect:
+                {
+                    int effect = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    int cause = GetValue(a.OpType[2], a.OpValue[2], ctx);
+                    foreach (object o in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.AddEffect(o, effect, cause);
+                    return Next;
+                }
+                case Sat.RemoveEffect: // removes ONE stacked instance per target
+                {
+                    int effect = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    foreach (object o in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.RemoveEffect(o, effect);
+                    return Next;
+                }
 
                 // ── flags ──
                 case Sat.SetLocalFlag:
@@ -368,9 +610,15 @@ namespace Arcanum.Script
                 case Sat.AssignObj: // op[0]=target focus slot, op[1]=source focus
                     SetObj(a.OpType[0], a.OpValue[0], ctx, GetObj(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
-                case Sat.SetPcQuestState: // op[0]=pc (ignored), op[1]=quest, op[2]=state
-                    _globals.SetPcQuestState(GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx));
+                case Sat.SetPcQuestState: // op[0]=pc set, op[1]=quest, op[2]=state; the attachee is the NPC (script.c:1601)
+                {
+                    int quest = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    int state = GetValue(a.OpType[2], a.OpValue[2], ctx);
+                    foreach (object obj in QuestTargets(a.OpType[0], a.OpValue[0], ctx))
+                        if (IsQuestPc(obj))
+                            _globals.SetPcQuestState(quest, state, ctx.Attachee);
                     return Next;
+                }
                 case Sat.SetQuestGlobalState: // op[0]=quest, op[1]=state
                     _globals.SetGlobalQuestState(GetValue(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
@@ -386,6 +634,25 @@ namespace Arcanum.Script
                     ctx.ScriptNum = 0;
                     ctx.RemoveScript = true;
                     return Next;
+                case Sat.ChangeThisScriptToScript: // engine state->script_num = op0 — swap this slot's script and
+                                                   // keep running (SAT_DIALOG below now resolves the new .dlg). The
+                                                   // crash-site duel swaps Virgil's dialog slot 1324↔1715 this way.
+                    ctx.ScriptNum = GetValue(a.OpType[0], a.OpValue[0], ctx);
+                    return Next;
+                case Sat.ChangeScript: // op0=obj, op1=SAP slot, op2=new script num (script.c:2380). Targeting
+                                       // THIS invocation's own (attachee, slot) swaps the running script —
+                                       // exactly CHANGE_THIS_SCRIPT_TO_SCRIPT; anything else writes the
+                                       // target object's slot through the host.
+                {
+                    object target = GetObj(a.OpType[0], a.OpValue[0], ctx);
+                    int sap = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    int num = GetValue(a.OpType[2], a.OpValue[2], ctx);
+                    if (ReferenceEquals(target, ctx.Attachee) && sap == ctx.AttachmentPoint)
+                        ctx.ScriptNum = num;
+                    else
+                        _host.SetSapScript(target, sap, num);
+                    return Next;
+                }
 
                 // ── portals / locks (host) — op[0] = focus object ──
                 case Sat.ToggleOpenClosed:
@@ -401,21 +668,31 @@ namespace Arcanum.Script
                     if (ctx.ScriptNum != 0)
                         _host.FloatLine(GetObj(a.OpType[1], a.OpValue[1], ctx), ctx.ScriptNum, GetValue(a.OpType[0], a.OpValue[0], ctx));
                     return Next;
-                case Sat.PrintLine: // op[0]=line (op[1]=type, unused); attributed to the attachee
+                case Sat.PrintLine: // op[0]=line, op[1]=the message's kind; attributed to the attachee
                     if (ctx.ScriptNum != 0)
-                        _host.PrintLine(ctx.Attachee, ctx.ScriptNum, GetValue(a.OpType[0], a.OpValue[0], ctx));
+                        _host.PrintLine(ctx.Attachee, ctx.ScriptNum, GetValue(a.OpType[0], a.OpValue[0], ctx),
+                            GetValue(a.OpType[1], a.OpValue[1], ctx));
                     return Next;
 
                 // ── teleport (host) ──
                 case Sat.Teleport:
                     // op[0]=obj, op[1]=map (5000+ key), op[2]=x, op[3]=y.
-                    DoTeleport(GetValue(a.OpType[1], a.OpValue[1], ctx),
+                    _host.Teleport(GetObj(a.OpType[0], a.OpValue[0], ctx),
+                        GetValue(a.OpType[1], a.OpValue[1], ctx) - 4999,
                         GetValue(a.OpType[2], a.OpValue[2], ctx), GetValue(a.OpType[3], a.OpValue[3], ctx));
                     return Next;
                 case Sat.FadeAndTeleport:
-                    // op[0..3]=fade fx (ignored), op[4]=map, op[5]=x, op[6]=y.
-                    DoTeleport(GetValue(a.OpType[4], a.OpValue[4], ctx),
+                    // op0=game seconds, op1=sound, op2=movie, op3=teleported obj, op4=map (5000+ key),
+                    // op5=x, op6=y (script.c:2405; map = op4 − 4999).
+                    _host.FadeAndTeleport(GetValue(a.OpType[0], a.OpValue[0], ctx),
+                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx),
+                        GetObj(a.OpType[3], a.OpValue[3], ctx),
+                        GetValue(a.OpType[4], a.OpValue[4], ctx) - 4999,
                         GetValue(a.OpType[5], a.OpValue[5], ctx), GetValue(a.OpType[6], a.OpValue[6], ctx));
+                    return Next;
+                case Sat.Fade: // op0=game seconds, op1=sound, op2=movie, op3=fade-in delay (script.c:2444)
+                    _host.Fade(GetValue(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx),
+                        GetValue(a.OpType[2], a.OpValue[2], ctx), GetValue(a.OpType[3], a.OpValue[3], ctx));
                     return Next;
 
                 // FOR-loops iterate a focus-object SET (engine script_resolve_focus_obj — nearby critters,
@@ -463,8 +740,10 @@ namespace Arcanum.Script
                                     _loopSet = null;
                                     Execute(sub, new ScriptContext
                                     {
-                                        Triggerer = trig, Attachee = att,
-                                        AttachmentPoint = ctx.AttachmentPoint, ScriptNum = subNum,
+                                        Triggerer = trig,
+                                        Attachee = att,
+                                        AttachmentPoint = ctx.AttachmentPoint,
+                                        ScriptNum = subNum,
                                     }, startLine);
                                 }
                     }
@@ -475,6 +754,163 @@ namespace Arcanum.Script
                     }
                     return Next;
                 }
+
+                // ── the object/world tail batch (July 2026 — operand shapes from script.c, see documentation_unity/scripting.md) ──
+                case Sat.Destroy: // op0=obj → object_destroy (script.c:2126)
+                    _host.DestroyObject(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.ToggleItemInventoryDisplay: // op0=item → toggle OIF_NO_DISPLAY (script.c:2680)
+                    _host.ToggleItemNoDisplay(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.ToggleSectorBlocked: // op0=x, op1=y — VALUES, the sector containing that tile (script.c:2519)
+                    _host.ToggleSectorBlocked(GetValue(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.GiveSpellMasteryInCollege: // op0=critter, op1=college → spell_mastery_set (script.c:2563)
+                    _host.GiveSpellMastery(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.TransformAttacheeIntoBasicPrototype: // op0=proto; always the attachee, which the
+                                                              // engine re-points at the new object (script.c:1804)
+                    ctx.Attachee = _host.TransformToProto(ctx.Attachee, GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.GetHitPoints: // op0=obj → op1=current, op2=max (script.c:2531)
+                {
+                    (int cur, int max) = _host.GetHitPoints(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, cur);
+                    SetValue(a.OpType[2], a.OpValue[2], ctx, max);
+                    return Next;
+                }
+                case Sat.GetFatiguePoints: // op0=obj → op1=current, op2=max (script.c:2537)
+                {
+                    (int cur, int max) = _host.GetFatiguePoints(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, cur);
+                    SetValue(a.OpType[2], a.OpValue[2], ctx, max);
+                    return Next;
+                }
+                // Clock getters — result written into op0 (script.c:2368/2374/2514/2363).
+                case Sat.GetCurrentHour:
+                    SetValue(a.OpType[0], a.OpValue[0], ctx, _host.GetCurrentHour());
+                    return Next;
+                case Sat.GetCurrentMinute:
+                    SetValue(a.OpType[0], a.OpValue[0], ctx, _host.GetCurrentMinute());
+                    return Next;
+                case Sat.GetHoursSinceStartup:
+                    SetValue(a.OpType[0], a.OpValue[0], ctx, _host.GetHoursSinceStartup());
+                    return Next;
+                case Sat.GetDaySinceStartup: // 1-based
+                    SetValue(a.OpType[0], a.OpValue[0], ctx, _host.GetDaySinceStartup());
+                    return Next;
+                case Sat.ApplyUnresistableDamage: // op0=target SET, op1=damage, op2=type — CDF_IGNORE_RESISTANCE (script.c:2776)
+                {
+                    int dmg = GetValue(a.OpType[1], a.OpValue[1], ctx), type = GetValue(a.OpType[2], a.OpValue[2], ctx);
+                    foreach (object o in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.DamageUnresistable(o, dmg, type, ctx.Triggerer);
+                    return Next;
+                }
+                case Sat.GrantOneFatePoint: // op0=pc → STAT_FATE_POINTS + 1 (script.c:2597)
+                    _host.GrantFatePoint(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.CastUnresistableSpell: // op0=spell, op1=target
+                    _host.CastSpellWithOptions(null, GetValue(a.OpType[0], a.OpValue[0], ctx),
+                        GetObj(a.OpType[1], a.OpValue[1], ctx), false, true);
+                    return Next;
+                case Sat.CastFreeSpell:                    // op0=source, op1=spell, op2=target (script.c:2605)
+                case Sat.ActionCastUnresistableSpell:      // same shape, +UNRESISTABLE (script.c:2631)
+                case Sat.ActionCastFreeUnresistableSpell:  // same shape, +FREE+UNRESISTABLE (script.c:2642)
+                    _host.CastSpellWithOptions(GetObj(a.OpType[0], a.OpValue[0], ctx),
+                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetObj(a.OpType[2], a.OpValue[2], ctx),
+                        (Sat)a.Type != Sat.ActionCastUnresistableSpell, (Sat)a.Type != Sat.CastFreeSpell);
+                    return Next;
+                case Sat.StopSpell: // op0=spell, op1=obj → magictech_stop_spell (script.c:2720)
+                    _host.StopSpell(GetValue(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.AdjustStat: // op0=stat, op1=obj, op2=delta → stat_base_set clamped (script.c:2767)
+                    _host.AdjustStat(GetObj(a.OpType[1], a.OpValue[1], ctx),
+                        GetValue(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx));
+                    return Next;
+                case Sat.SetPcQuestUnbotched: // op0=pc set, op1=quest → quest_unbotch for each PC (script.c:2616)
+                {
+                    int quest = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    foreach (object obj in QuestTargets(a.OpType[0], a.OpValue[0], ctx))
+                        if (IsQuestPc(obj))
+                            _globals.UnbotchPcQuest(quest);
+                    return Next;
+                }
+                case Sat.SetRotation: // op0=obj, op1=rotation (script.c:2737)
+                    _host.SetRotation(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.SetFaction: // op0=obj, op1=faction (script.c:2745)
+                    _host.SetFaction(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                // Critter/item getters — op0=obj, result into op1.
+                case Sat.GetFaction:
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetFaction(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetOrigin:
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetOrigin(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetSocialClass:
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetSocialClass(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetArmor: // the paper-doll armor nibble of the CURRENT art id, not an item field
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetArmorAppearance(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetArmorCoverage: // −1 unless an ARMOR item
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetArmorCoverage(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.GetWeaponType: // wielded weapon art subtype; 1 = unarmed
+                    SetValue(a.OpType[1], a.OpValue[1], ctx, _host.GetWeaponType(GetObj(a.OpType[0], a.OpValue[0], ctx)));
+                    return Next;
+                case Sat.Rename: // op0=obj, op1=name index (script.c:2330)
+                    _host.Rename(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.DrainCharges: // op0=QTY, op1=obj — value first, reversed vs most (script.c:2751)
+                    _host.DrainCharges(GetObj(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.TouchArt: // op0=art id → tig_art_touch, a cache preload (script.c:2654). Our art
+                                   // loads on demand, so the faithful port is a real no-op.
+                    return Next;
+                case Sat.GetScrollDistance: // result into op0 — PERCEPTION/2 + 3 (scroll.c:555)
+                    SetValue(a.OpType[0], a.OpValue[0], ctx, _host.GetScrollDistance());
+                    return Next;
+                case Sat.ToggleInvulnerability: // op0=target SET → toggle OF_INVULNERABLE (script.c:2028)
+                    foreach (object o in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.ToggleInvulnerable(o);
+                    return Next;
+                case Sat.ToggleMonsterGenerator: // op0=generator id (script.c:2548)
+                    _host.ToggleMonsterGenerator(GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.QueueNewspaper: // op0=paper, op1=priority (script.c:2266)
+                    _host.QueueNewspaper(GetValue(a.OpType[0], a.OpValue[0], ctx),
+                        GetValue(a.OpType[1], a.OpValue[1], ctx) != 0);
+                    return Next;
+                case Sat.FloatNewspaperHeadline: // op1=npc — op0 is unused (retail 0x4494e2)
+                    _host.FloatNewspaperHeadline(GetObj(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.SetAutolevelScheme: // op0=target SET, op1=scheme (script.c:2789)
+                {
+                    int scheme = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    foreach (object o in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.SetAutolevelScheme(o, scheme);
+                    return Next;
+                }
+                case Sat.ActionStopAttacking: // op0=obj → ai_stop_attacking (script.c:2543)
+                    _host.StopAttacking(GetObj(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.ActionPerformAnimation: // op0=obj, op1=anim index → anim_goal_animate (script.c:2086)
+                    _host.PerformAnimation(GetObj(a.OpType[0], a.OpValue[0], ctx), GetValue(a.OpType[1], a.OpValue[1], ctx));
+                    return Next;
+                case Sat.ActionBecomeProne: // op0=target SET → anim_goal_make_knockdown (script.c:2336)
+                    foreach (object o in ResolveSet(a.OpType[0], a.OpValue[0], ctx))
+                        _host.BecomeProne(o);
+                    return Next;
+
+                // Endgame slideshow (engine gameslide.c).
+                case Sat.QueueSlide: // op0 = rules/slide.mes entry (gameslide_add)
+                    _host.QueueSlide(GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    return Next;
+                case Sat.EndGameAndPlaySlides: // no operands — play the queue, end the game
+                    _host.EndGameAndPlaySlides();
+                    return Next;
 
                 // Object-typed / game-system actions (doors, messages, quests, …) aren't ported yet.
                 default:
@@ -497,13 +933,6 @@ namespace Arcanum.Script
                     return i + 1;
             }
             return ReturnAndSkipDefault;
-        }
-
-        private void DoTeleport(int mapKey, int x, int y)
-        {
-            // The script stores the destination map as its MapList .mes key (5000+); the engine subtracts
-            // 4999 to get the 1-based map id (script.c SAT_TELEPORT).
-            _host.Teleport(mapKey - 4999, x, y);
         }
 
         // ── operand resolution (engine script_get_value / script_set_value) ──
@@ -571,6 +1000,59 @@ namespace Arcanum.Script
             return _host.ResolveFocus(sfoType, sfoValue, ctx) ?? System.Array.Empty<object>();
         }
 
+        private const int ObjTypePc = 15; // OBJ_TYPE_PC
+
+        // The quest opcodes act on PCs only (quest.c checks OBJ_F_TYPE): quest_state_set and quest_unbotch do
+        // nothing for any other object, and quest_state_get answers with the GLOBAL state instead. An object
+        // the host cannot type (−1) stands for the PC, as does a missing operand — the engine would read a
+        // null handle there, so no script relies on it.
+        private bool IsQuestPc(object obj)
+        {
+            if (obj == null) return true;
+            int type = _host.GetObjectType(obj);
+            return type == ObjTypePc || type < 0;
+        }
+
+        private static readonly object[] NoQuestTarget = { null };
+
+        // The objects a quest opcode acts on. A LIST focus with no members stays empty, as in the engine
+        // (script_resolve_focus_obj: "every follower" of a PC with none ⇒ the condition fails and the set
+        // does nothing); a single-object focus that resolves to nothing stands for the PC.
+        private object[] QuestTargets(byte sfoType, int sfoValue, ScriptContext ctx)
+        {
+            object[] set = ResolveSet(sfoType, sfoValue, ctx);
+            if (set.Length != 0) return set;
+            switch ((Sfo)sfoType)
+            {
+                case Sfo.Triggerer:
+                case Sfo.Attachee:
+                case Sfo.ExtraObject:
+                case Sfo.Player:
+                case Sfo.LocalObject:
+                case Sfo.CurrentLoopedObject:
+                    return NoQuestTarget;
+                default:
+                    return set;
+            }
+        }
+
+        // SCT_PC_QUEST_STATE (script.c:649): every object of op[0]'s set must be in the state — or one of
+        // them for an "any-of" set.
+        private bool EvalPcQuestState(ScriptCondition c, ScriptContext ctx)
+        {
+            int quest = GetValue(c.OpType[1], c.OpValue[1], ctx);
+            int state = GetValue(c.OpType[2], c.OpValue[2], ctx);
+            object[] set = QuestTargets(c.OpType[0], c.OpValue[0], ctx);
+            int matched = 0;
+            foreach (object obj in set)
+            {
+                int current = IsQuestPc(obj) ? _globals.GetPcQuestState(quest) : _globals.GetGlobalQuestState(quest);
+                if (current == state) matched++;
+            }
+
+            return matched != 0 && (matched == set.Length || SfoIsAny(c.OpType[0]));
+        }
+
         // An object condition over op[0]'s focus set: true when ≥1 element matches and either all match or op[0] is
         // an "any-of" SFO (engine: matched != 0 && (matched == cnt || sfo_is_any)).
         private bool EvalObjSet(ScriptCondition c, ScriptContext ctx, System.Func<object, bool> pred)
@@ -622,7 +1104,7 @@ namespace Arcanum.Script
         private void WarnOnce(string what)
         {
             if (_warned.Add(what))
-                Log?.Invoke($"[ScriptVm] unimplemented {what} — treated as default (see Docs/Scripting.md).");
+                Log?.Invoke($"[ScriptVm] unimplemented {what} — treated as default (see documentation_unity/scripting.md).");
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Arcanum.Formats.Quest;
 
 namespace Arcanum.Script
 {
@@ -15,8 +16,8 @@ namespace Arcanum.Script
         private readonly int[] _vars = new int[MaxGlobalVars];
         private readonly uint[] _flags = new uint[MaxGlobalFlagWords];
         // Quest states by quest number. PC quest state is per-PC in the engine; single-PC here, so a flat map.
-        private readonly Dictionary<int, int> _globalQuest = new Dictionary<int, int>();
-        private readonly Dictionary<int, int> _pcQuest = new Dictionary<int, int>();
+        private readonly QuestGlobalStates _globalQuest = new QuestGlobalStates();
+        private readonly QuestJournal _pcQuest = new QuestJournal();
         private int _storyState;
 
         public int GetVar(int index) =>
@@ -50,12 +51,13 @@ namespace Arcanum.Script
             if (value > _storyState) _storyState = value;
         }
 
-        // Quest states (engine quest_*_state_get/set). Stored as a plain value here — the engine's botch/advance
-        // rules aren't modelled yet, so a script can move a quest to any state.
-        public int GetGlobalQuestState(int quest) => _globalQuest.TryGetValue(quest, out int s) ? s : 0;
-        public void SetGlobalQuestState(int quest, int state) => _globalQuest[quest] = state;
-        public int GetPcQuestState(int quest) => _pcQuest.TryGetValue(quest, out int s) ? s : 0;
-        public void SetPcQuestState(int quest, int state) => _pcQuest[quest] = state;
+        // Quest states with the engine's rules (quest.c via QuestJournal/QuestGlobalStates); the clock is
+        // not modelled here, so every change is stamped 0.
+        public int GetGlobalQuestState(int quest) => _globalQuest.Get(quest);
+        public void SetGlobalQuestState(int quest, int state) => _globalQuest.Set(quest, state);
+        public int GetPcQuestState(int quest) => _pcQuest.State(quest);
+        public void SetPcQuestState(int quest, int state) => _pcQuest.Set(quest, state, _globalQuest, 0L);
+        public void UnbotchPcQuest(int quest) => _pcQuest.Unbotch(quest, _globalQuest, 0L);
 
         // Per-PC vars/flags (engine OBJ_F_PC_GLOBAL_VARIABLES / _FLAGS). Single-PC here: sparse map + bit-packed
         // words. The operand's high 16 bits (the focus PC) are ignored — there's one PC.

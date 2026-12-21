@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Arcanum.Formats.Database;
+using Arcanum.Formats.Objects;
 
 namespace Arcanum.Formats.Script
 {
@@ -14,10 +15,12 @@ namespace Arcanum.Formats.Script
     public sealed class ScriptDatabase
     {
         private readonly Dictionary<int, ScriptFile> _byNum;
+        private readonly RetailScriptCorrections _corrections;
 
-        private ScriptDatabase(Dictionary<int, ScriptFile> byNum, int failed)
+        private ScriptDatabase(Dictionary<int, ScriptFile> byNum, int failed, RetailScriptCorrections corrections)
         {
             _byNum = byNum;
+            _corrections = corrections;
             FailedCount = failed;
         }
 
@@ -34,6 +37,7 @@ namespace Arcanum.Formats.Script
         {
             var map = new Dictionary<int, ScriptFile>();
             int failed = 0;
+            var corrections = new RetailScriptCorrections();
             if (vfs != null)
             {
                 foreach (string path in vfs.EnumerateFiles("scr/"))
@@ -41,12 +45,14 @@ namespace Arcanum.Formats.Script
                     if (!path.EndsWith(".scr", StringComparison.OrdinalIgnoreCase)) continue;
                     int num = NumberFromPath(path);
                     if (num <= 0 || map.ContainsKey(num)) continue;
-                    try { map[num] = ScriptReader.Read(vfs.ReadAllBytes(path)); }
+                    try { map[num] = corrections.Read(num, vfs.ReadAllBytes(path)); }
                     catch { failed++; }
                 }
             }
-            return new ScriptDatabase(map, failed);
+            return new ScriptDatabase(map, failed, corrections);
         }
+
+        public void ApplyPlacementCorrections(string path, byte[] bytes, ObjectInstance obj) => _corrections.ApplyPlacement(path, bytes, obj);
 
         // "scr/01267bates mansion….scr" → 1267. Every shipped script uses a fixed 5-digit numeric prefix
         // (verified: all 2,391 files, nums 997–30302), so the first five filename chars are the number.

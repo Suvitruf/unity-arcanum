@@ -26,7 +26,7 @@ namespace Arcanum.Formats.Script
     }
 
     /// <summary>Condition opcodes (engine <c>ScriptConditionType</c>). Runtime support and remaining
-    /// explicit stubs are tracked in Docs/TriggerCoverage.md.</summary>
+    /// explicit stubs are tracked in documentation_unity/scripting.md.</summary>
     public enum Sct
     {
         True, Daytime, HasGold, LocalFlag, Eq, Le, PcQuestState, GlobalQuestState,
@@ -42,7 +42,7 @@ namespace Arcanum.Formats.Script
     }
 
     /// <summary>Action opcodes (engine <c>ScriptActionType</c>). A VM handler can still depend on an
-    /// incomplete runtime system; see Docs/TriggerCoverage.md for the remaining gaps.</summary>
+    /// incomplete runtime system; see documentation_unity/scripting.md for the remaining gaps.</summary>
     public enum Sat
     {
         DoNothing, ReturnAndSkipDefault, ReturnAndRunDefault, Goto, Dialog, RemoveThisScript,
