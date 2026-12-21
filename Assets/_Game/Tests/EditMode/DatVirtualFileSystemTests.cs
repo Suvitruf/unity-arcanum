@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Arcanum.Formats.Database;
 using NUnit.Framework;
@@ -38,6 +39,31 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void GameArchivesUseRetailPriorityEvenWhenRemapped()
+        {
+            using var vfs = new DatVirtualFileSystem();
+            string[] names = { "arcanum2.dat", "tig.dat", "arcanum1.dat", "arcanum3.dat", "modules/Arcanum.dat", "Arcanum4.dat" };
+            var paths = new Dictionary<string, string>();
+            for (int i = 0; i < names.Length; i++)
+            {
+                string path = Path.Combine(_tmp, $"upload{i}.dat");
+                paths.Add(names[i], path);
+                File.WriteAllBytes(path, PlainArchive(("rules/spelllist.mes", names[i])));
+            }
+
+            Assert.AreEqual(6, vfs.MountGameArchives(names, name => paths[name]));
+            CollectionAssert.AreEqual(new[] { 4, 5, 3, 0, 2, 1 }.Select(i => paths[names[i]]), vfs.Mounts.Select(a => a.FilePath));
+            Assert.AreEqual(names[4], Text(vfs.ReadAllBytes("rules/spelllist.mes")));
+            WriteLoose("rules/spelllist.mes", "mod");
+            vfs.MountDirectory(_tmp);
+            Assert.AreEqual("mod", Text(vfs.ReadAllBytes("rules/spelllist.mes")));
+
+            using var baseGame = new DatVirtualFileSystem();
+            baseGame.MountGameArchives(names, name => name == names[4] ? null : paths[name]);
+            Assert.AreEqual(names[5], Text(baseGame.ReadAllBytes("rules/spelllist.mes")));
+        }
+
+        [Test]
         public void LooseFileOverridesArchive()
         {
             using var vfs = new DatVirtualFileSystem();
@@ -47,6 +73,28 @@ namespace Arcanum.Formats.Tests
 
             Assert.That(vfs.Exists("data/x.txt"), Is.True);
             Assert.That(Text(vfs.ReadAllBytes("data/x.txt")), Is.EqualTo("from-loose"));
+        }
+
+        [Test]
+        public void ArchivePresenceDoesNotHideLooseArtOrCacheMissingVariants()
+        {
+            using var vfs = new DatVirtualFileSystem();
+            vfs.MountDirectory(_tmp);
+            int version = vfs.MountVersion;
+            const string tile = "art/tile/day.art";
+            const string variant = "art/tile/dusk.art";
+            Assert.IsFalse(vfs.Exists(tile));
+            vfs.Mount(DatArchive.Open(new MemoryStream(PlainArchive((tile, "original")))));
+            Assert.Greater(vfs.MountVersion, version);
+            Assert.IsTrue(vfs.Exists(@"ART\Tile\DAY.ART"));
+            WriteLoose(tile, "override");
+            Assert.AreEqual("override", Text(vfs.ReadAllBytes(tile)));
+            Assert.IsFalse(vfs.Exists(variant));
+            File.Move(Path.Combine(_tmp, tile), Path.Combine(_tmp, variant));
+            Assert.IsTrue(vfs.Exists(variant));
+            Assert.AreEqual("original", Text(vfs.ReadAllBytes(tile)));
+            File.Delete(Path.Combine(_tmp, variant));
+            Assert.IsFalse(vfs.Exists(variant));
         }
 
         [Test]
@@ -89,6 +137,28 @@ namespace Arcanum.Formats.Tests
             Assert.That(under, Does.Contain("data/new.txt"));
             Assert.That(under, Does.Not.Contain("other/z.txt"));
             Assert.That(under.FindAll(p => p == "data/x.txt").Count, Is.EqualTo(1), "deduped across loose + archive");
+        }
+
+        [Test]
+        public void PreloadIsBoundedAndKeepsOverlayAndCallerBuffersIndependent()
+        {
+            using var vfs = new DatVirtualFileSystem();
+            vfs.MountDirectory(_tmp);
+            vfs.Mount(DatArchive.Open(new MemoryStream(PlainArchive(("a.sec", "one"), ("b.sec", "two")))));
+            vfs.Mount(DatArchive.Open(new MemoryStream(PlainArchive(("a.sec", "other")))));
+            vfs.Preload(path => true, 3);
+            Assert.AreEqual(3, vfs.ResidentBytes);
+            Assert.AreEqual(1, vfs.ResidentFileCount);
+            vfs.ReadAllBytes("a.sec")[0] = 0;
+            Assert.AreEqual("one", Text(vfs.ReadAllBytes("a.sec")));
+            Assert.AreEqual("two", Text(vfs.ReadAllBytes("b.sec")));
+            WriteLoose("a.sec", "loose");
+            Assert.AreEqual("loose", Text(vfs.ReadAllBytes("a.sec")));
+            Assert.AreEqual(2, vfs.ResidentHits);
+            File.Delete(Path.Combine(_tmp, "a.sec"));
+            Assert.AreEqual("one", Text(vfs.ReadAllBytes("a.sec")));
+            vfs.Preload(path => path == "a.sec", 128);
+            Assert.AreEqual(3, vfs.ResidentBytes);
         }
 
         [Test]

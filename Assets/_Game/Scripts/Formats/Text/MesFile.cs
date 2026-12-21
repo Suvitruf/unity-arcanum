@@ -32,6 +32,17 @@ namespace Arcanum.Formats.Text
 
         public string Get(int key) => _byKey.TryGetValue(key, out var v) ? v : null;
 
+        /// <summary>C <c>atoi</c>: optional sign + leading digits, 0 on no digits ("20%" → 20).</summary>
+        internal static int Atoi(string s)
+        {
+            int i = 0, n = s.Length;
+            while (i < n && char.IsWhiteSpace(s[i])) i++;
+            bool neg = i < n && (s[i] == '-' || s[i] == '+') && s[i++] == '-';
+            long v = 0;
+            for (; i < n && s[i] >= '0' && s[i] <= '9'; i++) v = v * 10 + (s[i] - '0');
+            return (int)(neg ? -v : v);
+        }
+
         /// <summary>Number of entries whose key falls within <c>[lo, hi]</c> inclusive.</summary>
         public int CountInRange(int lo, int hi)
         {

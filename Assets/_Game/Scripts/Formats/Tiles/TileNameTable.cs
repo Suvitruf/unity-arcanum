@@ -31,7 +31,7 @@ namespace Arcanum.Formats.Tiles
     /// tile <c>.art</c> file names; an optional <c>/</c>-suffix carries terrain <see cref="TileFlags"/> (one char
     /// each: <c>s b f i n p</c>) and a trailing footstep <b>sound id</b> (engine <c>a_name.c:467–502</c>).
     ///
-    /// <para>NOT modelled (deferred, see <c>Docs/FormatsCoverage.md</c>): the tile <b>edge/blend adjacency graph</b>
+    /// <para>NOT modelled (deferred, see <c>documentation/data-formats.md</c>): the tile <b>edge/blend adjacency graph</b>
     /// (tilename keys ≥400, <c>load_tile_edges</c> a_name.c:544) and the <c>tilevariant.dat</c> variant-existence
     /// cache — the engine uses these to route a blend through an intermediate terrain; we substitute via
     /// <see cref="TileArtPathResolver.BaseFallback"/> for the ~0.4% of tiles that need it.</para>

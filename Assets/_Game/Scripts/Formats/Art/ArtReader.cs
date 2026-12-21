@@ -61,8 +61,12 @@ namespace Arcanum.Formats.Art
 
             var palettes = new List<ArtPalette>();
             for (int i = 0; i < PaletteSlots; i++)
-                if (palettePresent[i])
-                    palettes.Add(ReadPalette(reader));
+            {
+                if (!palettePresent[i]) continue;
+                // Art IDs select a header slot, not the ordinal of a colour table in the stream.
+                while (palettes.Count < i) palettes.Add(null);
+                palettes.Add(ReadPalette(reader));
+            }
 
             int rotationCount = (flags & 0x01) != 0 ? 1 : RotationSlots;
 

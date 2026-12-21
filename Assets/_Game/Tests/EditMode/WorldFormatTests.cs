@@ -56,6 +56,25 @@ namespace Arcanum.Formats.Tests
             return ms.ToArray();
         }
 
+        [TestCase(V3, 0)]
+        [TestCase(V4, 0)]
+        [TestCase(V4, 1)]
+        public void PreparedSectorPreservesVersionAndEmptyOrInvalidListFallback(int version, int count)
+        {
+            var mask = new byte[512];
+            mask[24] = 4;
+            byte[] data = BuildSector(version, tileScripts: 1, sectorScriptNum: 42, blockMask: mask, objectCount: count);
+            var sector = new SectorReader.PreparedSector(data);
+            Assert.AreEqual(version, sector.Sections.Version);
+            Assert.AreEqual(42, sector.Sections.SectorScriptNum);
+            Assert.AreEqual(count > 0, sector.ObjectError != null);
+            Assert.IsEmpty(sector.Objects);
+            Assert.AreEqual(version == V4, sector.Blocked[194]);
+            CollectionAssert.AreEqual(SectorReader.ReadBlockMask(data), sector.Blocked);
+            CollectionAssert.AreEqual(SectorReader.ReadTerrain(data).TileArtIds, sector.Terrain.TileArtIds);
+            CollectionAssert.AreEqual(SectorReader.ReadTileScripts(data), sector.TileScripts);
+        }
+
         [Test]
         public void ReadSectionsParsesPlaceholderAndSections()
         {

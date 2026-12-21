@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
@@ -57,8 +58,12 @@ namespace Arcanum.Formats.World
         /// the version marker from which walking exactly <c>count</c> objects lands on the
         /// trailing count. This is robust to roof/script/sound/block section quirks.
         /// </summary>
-        public static System.Collections.Generic.List<Objects.ObjectInstance> ReadObjects(byte[] sectorBytes)
+        public static List<Objects.ObjectInstance> ReadObjects(byte[] sectorBytes)
+            => ReadObjects(sectorBytes, out _);
+
+        private static List<Objects.ObjectInstance> ReadObjects(byte[] sectorBytes, out int listStart)
         {
+            listStart = -1;
             int len = sectorBytes.Length;
             int count = ReadI32(sectorBytes, len - 4);
             if (count < 0 || count > 200000)
@@ -73,7 +78,11 @@ namespace Arcanum.Formats.World
             for (int start = afterTiles; start <= len - 4; start++)
             {
                 if (ReadI32(sectorBytes, start) != Objects.ObjectInstanceReader.ObjectFileVersion) continue;
-                if (TryWalk(sectorBytes, start, count, len - 4, out var objects)) return objects;
+                if (TryWalk(sectorBytes, start, count, len - 4, out var objects))
+                {
+                    listStart = start;
+                    return objects;
+                }
             }
 
             throw new DatFormatException("Could not locate the sector object list.");
@@ -82,20 +91,67 @@ namespace Arcanum.Formats.World
         /// <summary>Locates the object-list start via the self-validating walk; −1 if not found.</summary>
         public static int FindObjectListStart(byte[] sectorBytes)
         {
-            int len = sectorBytes.Length;
-            int count = ReadI32(sectorBytes, len - 4);
-            if (count < 0 || count > 200000) return -1;
-            if (count == 0) return -1; // empty sector: no object list (so no trailing block mask to locate)
-
-            int lightCount = ReadI32(sectorBytes, 0);
-            int afterTiles = 4 + lightCount * LightRecordSize + SectorTerrain.TileCount * 4;
-            for (int start = afterTiles; start <= len - 4; start++)
+            try
             {
-                if (ReadI32(sectorBytes, start) != Objects.ObjectInstanceReader.ObjectFileVersion) continue;
-                if (TryWalk(sectorBytes, start, count, len - 4, out _)) return start;
+                ReadObjects(sectorBytes, out int start);
+                return start;
+            }
+            catch (DatFormatException) { return -1; }
+        }
+
+        // terrain_fill (0x4E86F0) feeds 7/7, edge 15 to sub_4D7480. Equal indoor
+        // non-flippable names collapse to edge zero before the variant is chosen.
+        public const uint FillTile = (7u << 22) | (7u << 16);
+
+        // All fields are owned by one request. The worker publishes the record only once,
+        // after validation, without touching scene objects, scripts or mutable world state.
+        public sealed class PreparedSector
+        {
+            public readonly SectorTerrain Terrain;
+            public readonly SectorSections Sections;
+            public readonly List<TileScriptEntry> TileScripts;
+            public readonly List<Objects.ObjectInstance> Objects;
+            public readonly List<RoofCell> Roofs;
+            public readonly List<SectorLight> Lights;
+            public readonly bool[] Blocked;
+            public readonly string ObjectError;
+
+            private PreparedSector(SectorTerrain terrain)
+            {
+                Terrain = terrain;
+                Sections = new SectorSections { Version = -1 };
+                TileScripts = new List<TileScriptEntry>();
+                Objects = new List<Objects.ObjectInstance>();
+                Roofs = new List<RoofCell>();
+                Lights = new List<SectorLight>();
+                Blocked = new bool[SectorTerrain.TileCount];
             }
 
-            return -1;
+            public static PreparedSector Fill(int variants, System.Func<int, int, int> random)
+            {
+                if (variants < 1 || variants > 8) throw new System.ArgumentOutOfRangeException(nameof(variants));
+                var tiles = new uint[SectorTerrain.TileCount];
+                for (int i = 0; i < tiles.Length; i++)
+                    tiles[i] = FillTile | (variants == 1 ? 0u : (uint)random(0, variants) << 9);
+                return new PreparedSector(new SectorTerrain(tiles));
+            }
+
+            public PreparedSector(byte[] bytes)
+            {
+                Terrain = ReadTerrain(bytes);
+                Sections = ReadSections(bytes);
+                TileScripts = ReadTileScripts(bytes, Sections);
+                int start = -1;
+                try { Objects = ReadObjects(bytes, out start); }
+                catch (DatFormatException ex)
+                {
+                    ObjectError = ex.Message;
+                    Objects = new List<Objects.ObjectInstance>();
+                }
+                Blocked = ReadBlockMask(bytes, Sections, start);
+                Lights = ReadLights(bytes);
+                Roofs = ReadRoofs(bytes);
+            }
         }
 
         private const int TileScriptNodeSize = 0x18; // tile_script_list.c node (flags/id/Script/next)
@@ -199,10 +255,12 @@ namespace Arcanum.Formats.World
 
         /// <summary>The sector's tile scripts (empty when the sector has none). Node layout (0x18):
         /// <c>flags(4) id(4) scr{hdr.flags(4) hdr.counters(4) num(4)} next(4)</c>.</summary>
-        public static System.Collections.Generic.List<TileScriptEntry> ReadTileScripts(byte[] sectorBytes)
+        public static List<TileScriptEntry> ReadTileScripts(byte[] sectorBytes)
+            => ReadTileScripts(sectorBytes, ReadSections(sectorBytes));
+
+        private static List<TileScriptEntry> ReadTileScripts(byte[] sectorBytes, SectorSections s)
         {
-            var list = new System.Collections.Generic.List<TileScriptEntry>();
-            SectorSections s = ReadSections(sectorBytes);
+            var list = new List<TileScriptEntry>();
             if (s.TileScriptOffset < 0 || s.TileScriptCount <= 0) return list;
 
             int o = s.TileScriptOffset + 4; // past the count
@@ -227,13 +285,18 @@ namespace Arcanum.Formats.World
         /// </summary>
         public static bool[] ReadBlockMask(byte[] sectorBytes)
         {
+            SectorSections sections = ReadSections(sectorBytes);
+            int start = sections.Version >= 0xAA0004 ? FindObjectListStart(sectorBytes) : -1;
+            return ReadBlockMask(sectorBytes, sections, start);
+        }
+
+        private static bool[] ReadBlockMask(byte[] sectorBytes, SectorSections s, int objStart)
+        {
             var blocked = new bool[SectorTerrain.TileCount];
-            SectorSections s = ReadSections(sectorBytes);
             if (s.Version < 0xAA0004) return blocked; // no block section in this version (the bug fix)
 
             // Prefer the validated object-list locator (objStart − 512); fall back to the deterministic offset
             // for empty sectors (no object list to anchor on).
-            int objStart = FindObjectListStart(sectorBytes);
             int maskStart = objStart >= 0 ? objStart - BlockMaskSize : s.BlockMaskOffset;
             if (maskStart < 0 || maskStart + BlockMaskSize > sectorBytes.Length) return blocked;
 

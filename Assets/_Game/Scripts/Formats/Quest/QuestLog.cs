@@ -17,7 +17,8 @@ namespace Arcanum.Formats.Quest
     }
 
     /// <summary>The three dialog-entry banks the <c>Q:</c> generated-dialog operator picks from (engine
-    /// <c>quest_parse</c>): normal, bad-reaction (PC reaction ≤ 20), and dumb (PC intelligence ≤ 4).</summary>
+    /// <c>quest_parse</c>): normal, bad-reaction (the NPC's reaction below 20 — the WorldEd manual says "20 or
+    /// lower", the code tests <c>&lt; 20</c>), and dumb (PC intelligence ≤ 4).</summary>
     public enum DialogBank
     {
         Normal = 0,
@@ -50,15 +51,17 @@ namespace Arcanum.Formats.Quest
     ///
     /// <para>The per-PC quest <b>state</b> lives on the character/save (Runtime). The <b>botched modifier</b>
     /// (<see cref="BotchedModifier"/>) is OR'd onto a state to mark it un-completable while preserving the
-    /// underlying state — use <see cref="StripBotched"/>/<see cref="IsBotched"/>. NOTE: the engine's state
-    /// <i>transition rules</i> (global↔PC clamping, completion XP/alignment side-effects, quest.c:398) are applied
-    /// by the Runtime quest adapters, not here — this is the data layer.</para>
+    /// underlying state — use <see cref="StripBotched"/>/<see cref="IsBotched"/>. The engine's state
+    /// <i>transition rules</i> (global↔PC clamping, quest.c:398) live in <see cref="QuestJournal"/> and
+    /// <see cref="QuestGlobalStates"/>; this class is the data.</para>
     /// </summary>
     public sealed class QuestLog
     {
         public const int QuestStateCount = 7;                   // QUEST_STATE_COUNT (Unknown..Botched)
         public const int BotchedModifier = 0x100;               // QUEST_BOTCHED_MODIFIER — OR'd onto a botched state (quest.c:15)
         private const int QuestNumLo = 1000, QuestNumHi = 2000; // quest number range (gamequest/gamequestlog keys)
+        private const int NoDialogLine = -1;                    // "no line for this state"
+        private const int DefaultExperienceLevel = 1;           // quest_mod_load resets every slot to level 1
 
         private readonly Dictionary<int, string> _desc = new Dictionary<int, string>();
         private readonly Dictionary<int, string> _dumbDesc = new Dictionary<int, string>();
@@ -77,11 +80,8 @@ namespace Arcanum.Formats.Quest
             FillText(log._dumbDesc, dumbDescriptions);
 
             if (xpQuest != null)
-                for (int lvl = 0; lvl < 100; lvl++) // xp_quest.mes is keyed by small XP-level numbers
-                {
-                    string s = xpQuest.Get(lvl);
-                    if (!string.IsNullOrEmpty(s) && int.TryParse(s.Trim(), out int xp)) log._xp[lvl] = xp;
-                }
+                foreach (KeyValuePair<int, string> row in xpQuest.Entries) // quest_get_xp: any key, atoi of the text
+                    log._xp[row.Key] = Dialog.DlgReader.Atoi(row.Value);
 
             if (gameQuest != null)
                 for (int num = QuestNumLo; num < QuestNumHi; num++)
@@ -107,21 +107,31 @@ namespace Arcanum.Formats.Quest
         private static QuestInfo ParseQuest(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return null;
-            string[] tok = value.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            string[] tok = value.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); // strtok(" ")
             if (tok.Length < 2) return null;
 
-            var q = new QuestInfo { ExperienceLevel = Tok(tok, 0), AlignmentAdjustment = Tok(tok, 1) };
+            var q = new QuestInfo
+            {
+                ExperienceLevel = Tok(tok, 0, 0),
+                AlignmentAdjustment = Tok(tok, 1, 0),
+            };
+
+            // A row cut short leaves its remaining dialog lines at "none" (the engine's own reset value,
+            // quest_mod_load) — the engine itself would crash on such a row, so this only shields a mod.
             for (int i = 0; i < QuestStateCount; i++)
             {
-                q.NormalDialog[i] = Tok(tok, 2 + i);
-                q.BadReactionDialog[i] = Tok(tok, 2 + QuestStateCount + i);
-                q.DumbDialog[i] = Tok(tok, 2 + 2 * QuestStateCount + i);
+                q.NormalDialog[i] = Tok(tok, 2 + i, NoDialogLine);
+                q.BadReactionDialog[i] = Tok(tok, 2 + QuestStateCount + i, NoDialogLine);
+                q.DumbDialog[i] = Tok(tok, 2 + 2 * QuestStateCount + i, NoDialogLine);
             }
 
             return q;
         }
 
-        private static int Tok(string[] tok, int i) => i < tok.Length && int.TryParse(tok[i], out int v) ? v : 0;
+        private static int Tok(string[] tok, int i, int missing)
+        {
+            return i < tok.Length ? Dialog.DlgReader.Atoi(tok[i]) : missing;
+        }
 
         /// <summary>The journal description for a quest number, or null. Pass <paramref name="dumb"/> for the
         /// low-INT (≤ 4) variant from <c>gamequestlogdumb.mes</c> (falls back to the normal text if absent).</summary>
@@ -138,8 +148,13 @@ namespace Arcanum.Formats.Quest
         public QuestInfo Meta(int num) => _meta.GetValueOrDefault(num);
 
         /// <summary>XP a quest grants on completion — <c>xp_quest.mes[experience_level]</c> (engine
-        /// <c>quest_get_xp(quest.experience_level)</c>); 0 if the quest/level is unknown.</summary>
-        public int QuestXp(int num) => _meta.TryGetValue(num, out QuestInfo q) ? Xp(q.ExperienceLevel) : 0;
+        /// <c>quest_get_xp(quest.experience_level)</c>). A quest number with no <c>gamequest.mes</c> row
+        /// still sits at the engine's default level 1; outside the quest range there is nothing to pay.</summary>
+        public int QuestXp(int num)
+        {
+            if (_meta.TryGetValue(num, out QuestInfo q)) return Xp(q.ExperienceLevel);
+            return num >= QuestNumLo && num < QuestNumHi ? Xp(DefaultExperienceLevel) : 0;
+        }
 
         /// <summary>Alignment shift applied to the PC when the quest completes; 0 if unknown.</summary>
         public int AlignmentAdjustment(int num) => _meta.TryGetValue(num, out QuestInfo q) ? q.AlignmentAdjustment : 0;

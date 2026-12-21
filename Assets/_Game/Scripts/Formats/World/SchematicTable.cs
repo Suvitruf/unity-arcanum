@@ -22,6 +22,13 @@ namespace Arcanum.Formats.World
         /// knows no schematic of that discipline. The engine draws it like any page (its components are
         /// the placeholder "Component 1/2" prototypes) but never crafts from it (schematic_ui.c:1428).</summary>
         public bool IsTitlePage => Id >= SchematicTable.TitlePageBase && Id < SchematicTable.TitlePageBase + 80;
+
+        // schematic_ui_process uses the second slot only when the first matched its default.
+        public int? ProductFor(int first, int second)
+        {
+            int variant = first != 0 ? first : second;
+            return variant >= 0 && variant < Product.Length ? Product[variant] : null;
+        }
     }
 
     /// <summary>
@@ -59,12 +66,25 @@ namespace Arcanum.Formats.World
                 s.ArtNum = Int(rules.Get(id + 2), -1);
                 s.Item1 = Alternatives(rules.Get(id + 3));
                 s.Item2 = Alternatives(rules.Get(id + 4));
-                s.Product = Alternatives(rules.Get(id + 5));
+                s.Product = Alternatives(CorrectedProducts(id, rules.Get(id + 5)));
                 s.Qty = Math.Max(1, Int(rules.Get(id + 6), 1));
                 table._byId[id] = s;
             }
             return table;
         }
+
+        // Correction to the shipped rules/schematic.mes (see
+        // documentation_unity/gameplay-options.md): the found schematic 5050 "Illuminated Decoy" — a Clockwork
+        // Decoy and an Electric Light — names basic prototype 15176 as its product, the Medical Arachnid
+        // of the record before it (5040). The Illuminated Decoy is basic prototype 15170 (its neighbour
+        // 5060 "Explosive Decoy" rightly makes 15171). Only the shipped value is replaced: a file that
+        // says anything else is taken at its word.
+        private const int IlluminatedDecoySchematic = 5050;
+        private const string IlluminatedDecoyShippedProduct = "15176", IlluminatedDecoyProduct = "15170";
+
+        private static string CorrectedProducts(int id, string products)
+            => id == IlluminatedDecoySchematic && products != null && products.Trim() == IlluminatedDecoyShippedProduct
+                ? IlluminatedDecoyProduct : products;
 
         public SchematicInfo Get(int id) => _byId.TryGetValue(id, out SchematicInfo s) ? s : null;
 
@@ -81,17 +101,14 @@ namespace Arcanum.Formats.World
         // "10061 10062" → up to 3 alternatives; remaining slots repeat the LAST value (schematic_ui.c:1052).
         private static int[] Alternatives(string value)
         {
-            if (string.IsNullOrWhiteSpace(value)) return Array.Empty<int>();
-            string[] parts = value.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
-            var alts = new List<int>(3);
-            foreach (string p in parts)
-            {
-                if (alts.Count == 3) break;
-                if (int.TryParse(p, out int n)) alts.Add(n + BasicPrototypeOffset);
-            }
-            if (alts.Count == 0) return Array.Empty<int>();
-            while (alts.Count < 3) alts.Add(alts[alts.Count - 1]);
-            return alts.ToArray();
+            if (string.IsNullOrEmpty(value)) return Array.Empty<int>();
+            // strtok(str, " ") and atoi preserve the position of a malformed alternative.
+            string[] parts = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return Array.Empty<int>();
+            var alts = new int[3];
+            for (int i = 0; i < alts.Length; i++)
+                alts[i] = i < parts.Length ? MesFile.Atoi(parts[i]) + BasicPrototypeOffset : alts[i - 1];
+            return alts;
         }
 
         private static int Int(string v, int fallback)

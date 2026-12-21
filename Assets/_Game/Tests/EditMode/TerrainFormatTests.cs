@@ -1,5 +1,6 @@
 using Arcanum.Formats.Text;
 using Arcanum.Formats.Tiles;
+using Arcanum.Formats.World;
 using NUnit.Framework;
 
 namespace Arcanum.Formats.Tests
@@ -11,6 +12,21 @@ namespace Arcanum.Formats.Tests
     /// </summary>
     public sealed class TerrainFormatTests
     {
+        [Test]
+        public void MissingTemplateProducesPlainTilesAndNoAuthoredContent()
+        {
+            var data = SectorReader.PreparedSector.Fill(1, null);
+            Assert.AreEqual(4096, data.Terrain.TileArtIds.Length);
+            Assert.That(data.Terrain.TileArtIds, Is.All.EqualTo(0x01C70000u));
+            Assert.That(data.Blocked, Is.All.EqualTo(false));
+            Assert.IsEmpty(data.Objects);
+            Assert.IsEmpty(data.TileScripts);
+            Assert.IsEmpty(data.Roofs);
+            Assert.IsEmpty(data.Lights);
+            var variants = SectorReader.PreparedSector.Fill(8, (min, max) => max - 1);
+            Assert.AreEqual(7, TileArtId.Variant(variants.Terrain.TileArtIds[0]));
+        }
+
         [Test]
         public void MesParsesKeysValuesAndIgnoresComments()
         {
@@ -43,6 +59,21 @@ namespace Arcanum.Formats.Tests
             var mes = MesReader.Read("{0}{drt}{1}{grs}");
             var resolver = TileArtPathResolver.FromMes(mes);
             Assert.That(resolver.Resolve(0x00111c0u), Is.EqualTo("art/tile/drtgrs6a.art"));
+        }
+
+        [Test]
+        public void MissingBlendChecksEachVariantOnce()
+        {
+            var resolver = TileArtPathResolver.FromMes(MesReader.Read("{0}{drt}{1}{grs}"));
+            var paths = new System.Collections.Generic.HashSet<string>();
+            int misses = 0;
+            Assert.IsNull(resolver.ResolveExisting(0x00111c0u, path =>
+            {
+                Assert.IsTrue(paths.Add(path));
+                return false;
+            }, (a, b, edge) => misses++));
+            Assert.AreEqual(8, paths.Count);
+            Assert.AreEqual(1, misses);
         }
 
         [Test]

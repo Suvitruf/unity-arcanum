@@ -39,6 +39,33 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void SparsePaletteTableKeepsHeaderSlotsAndFallsBackForGaps()
+        {
+            ArtFile art = ArtReader.Read(BuildArt(true, 1, 1, 1, new byte[] { 1 }, paletteMask: 0b0101));
+
+            Assert.AreEqual(2, art.PaletteCount);
+            Assert.AreEqual(10, art.PrimaryPalette.Colors[1].R);
+            Assert.IsNull(art.Palettes[1]);
+            Assert.AreSame(art.PrimaryPalette, art.PaletteAt(1));
+            Assert.AreEqual(12, art.PaletteAt(2).Colors[1].R);
+            Assert.AreSame(art.PrimaryPalette, art.PaletteAt(3));
+            Assert.AreEqual(1, art.Rotations[0].Frames[0].Indices[0]);
+        }
+
+        [Test]
+        public void MissingFirstTableUsesFirstAvailablePaletteOrNone()
+        {
+            ArtFile art = ArtReader.Read(BuildArt(true, 1, 1, 1, new byte[] { 1 }, paletteMask: 0b1000));
+            Assert.AreEqual(13, art.PrimaryPalette.Colors[1].R);
+            Assert.AreSame(art.PaletteAt(3), art.PaletteAt(0));
+            Assert.AreSame(art.PrimaryPalette, art.PaletteAt(-1));
+
+            ArtFile empty = ArtReader.Read(BuildArt(true, 1, 1, 1, new byte[] { 1 }, paletteMask: 0));
+            Assert.IsNull(empty.PrimaryPalette);
+            Assert.IsNull(empty.PaletteAt(0));
+        }
+
+        [Test]
         public void DecodesRleFrame()
         {
             // 5x1 frame, RLE: fill 4×index5, then fill 1×index7. dataSize(4) != w*h(5) ⇒ RLE path.
@@ -68,7 +95,8 @@ namespace Arcanum.Formats.Tests
 
         // --- synthetic .art construction ----------------------------------------------------
 
-        private static byte[] BuildArt(bool singleRotation, int frameWidth, int frameHeight, int dataSize, byte[] pixelBytes)
+        private static byte[] BuildArt(bool singleRotation, int frameWidth, int frameHeight, int dataSize, byte[] pixelBytes,
+            int paletteMask = 1)
         {
             using var ms = new MemoryStream();
             using var w = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
@@ -76,19 +104,20 @@ namespace Arcanum.Formats.Tests
             w.Write(singleRotation ? 1u : 0u); // flags (bit 0 ⇒ single rotation)
             w.Write(10);                        // fps
             w.Write(8);                         // bpp
-            w.Write(1); w.Write(0); w.Write(0); w.Write(0); // palettePresent[4] — only palette 0
+            for (int slot = 0; slot < 4; slot++) w.Write((paletteMask >> slot) & 1);
             w.Write(0);                         // actionFrame
             w.Write(1);                         // numFrames
             for (int i = 0; i < 8; i++) w.Write(0); // framesTbl[8]
             for (int i = 0; i < 8; i++) w.Write(0); // dataSize[8]
             for (int i = 0; i < 8; i++) w.Write(0); // pixelsTbl[8]
 
-            // Palette 0: entry 0 = black, entry 1 = colour (R,G,B)=(10,20,30) stored BGRA (byte0=B … byte2=R,
-            // engine tig_color), rest zeroed.
-            for (int i = 0; i < 256; i++)
+            // Each present palette has a distinct red channel in entry 1, stored as B,G,R,X.
+            for (int slot = 0; slot < 4; slot++)
             {
-                if (i == 1) { w.Write((byte)30); w.Write((byte)20); w.Write((byte)10); w.Write((byte)0); } // B,G,R,X
-                else { w.Write(0); /* B,G,R,X as one zero int */ }
+                if ((paletteMask & (1 << slot)) == 0) continue;
+                w.Write(0);
+                w.Write(new byte[] { 30, 20, (byte)(10 + slot), 0 });
+                w.Write(new byte[254 * 4]);
             }
 
             // One rotation, one frame header.

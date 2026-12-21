@@ -64,6 +64,7 @@ namespace Arcanum.Formats.Objects
 
         /// <summary>The prototype's item weight / worth (<c>OBJ_F_ITEM_WEIGHT</c> / <c>OBJ_F_ITEM_WORTH</c>); 0 if unset.</summary>
         public int Weight { get; }
+        public int? MagicWeightAdjustment { get; internal set; }
 
         public int Worth { get; }
 
@@ -73,6 +74,7 @@ namespace Arcanum.Formats.Objects
         /// <summary>The light this prototype emits (<c>OBJ_F_LIGHT_AID</c> / <c>OBJ_F_LIGHT_COLOR</c>); null
         /// unless it's a light source (lamps, torches, braziers).</summary>
         public uint? LightAid { get; }
+        public uint? LightFlags { get; internal set; }
 
         public int? LightColor { get; }
 
@@ -141,6 +143,11 @@ namespace Arcanum.Formats.Objects
         /// (17–24); most spellcasting NPCs get theirs from the prototype.</summary>
         public int[] SpellTech { get; internal set; }
 
+        /// <summary><c>OBJ_F_CRITTER_EFFECTS_IDX</c> and <c>OBJ_F_CRITTER_EFFECT_CAUSE_IDX</c> — the
+        /// effects a critter of this prototype is made with (race, class, gender) and what caused each.</summary>
+        public int[] Effects { get; internal set; }
+        public int[] EffectCauses { get; internal set; }
+
         /// <summary><c>OBJ_F_AMMO_QUANTITY</c> / <c>OBJ_F_AMMO_TYPE</c> for ammo prototypes; null otherwise.</summary>
         public int? AmmoQuantity { get; internal set; }
 
@@ -160,6 +167,8 @@ namespace Arcanum.Formats.Objects
         /// <summary>Spell a usable magic item casts + its charge store (<c>OBJ_F_ITEM_SPELL_1</c> /
         /// <c>OBJ_F_ITEM_SPELL_MANA_STORE</c>); null if unset.</summary>
         public int? ItemSpell { get; internal set; }
+        public int?[] AdditionalItemSpells { get; internal set; }
+        public int? ItemAiAction { get; internal set; }
 
         public int? SpellMana { get; internal set; }
 
@@ -172,6 +181,15 @@ namespace Arcanum.Formats.Objects
 
         /// <summary><c>OBJ_F_ARMOR_AC_ADJ</c> — the AC bonus an armour prototype grants; null otherwise.</summary>
         public int? ArmorAc { get; internal set; }
+        public int? ArmorMagicAc { get; internal set; }
+        public int[] ArmorMagicResist { get; internal set; }
+        public int? UnarmedBonusDamage { get; internal set; }
+        public int? ArmorSilentMove { get; internal set; }
+        public int? ArmorMagicSilentMove { get; internal set; }
+        public int? ArmorFlags { get; internal set; }
+        public uint? UseArtId { get; internal set; }
+        /// <summary>The prototype's <c>OBJ_F_WEAPON_PAPER_DOLL_AID</c> / <c>OBJ_F_ARMOR_PAPER_DOLL_AID</c>.</summary>
+        public uint? PaperDollArtId { get; internal set; }
 
         /// <summary><c>OBJ_F_CRITTER_BASIC_SKILL_IDX</c> / <c>_TECH_SKILL_IDX</c> — the prototype's skill ranks.</summary>
         public int[] BasicSkills { get; internal set; }
@@ -182,15 +200,26 @@ namespace Arcanum.Formats.Objects
         public int[] Resistances { get; internal set; }
 
         public int[] ArmorResist { get; internal set; }
+        public int[] NaturalDamage { get; internal set; } // OBJ_F_NPC_DAMAGE_IDX: min/max pairs per damage type
 
         /// <summary>Base max HP (<c>OBJ_F_HP_PTS</c>) — combined with an instance's <c>HpDamage</c> to tell if a
         /// critter is dead; null if unset on the prototype.</summary>
         public int? HpPoints { get; internal set; }
         public int? HpAdjustment { get; internal set; }
+
+        /// <summary><c>OBJ_F_CRITTER_FATIGUE_PTS</c> / <c>_ADJ</c> and <c>OBJ_F_CRITTER_AUTO_LEVEL_SCHEME</c>
+        /// (see the instance reader); null if unset on the prototype.</summary>
+        public int? FatiguePoints { get; internal set; }
+        public int? FatigueAdjustment { get; internal set; }
+        public int? AutoLevelScheme { get; internal set; }
         public int? GenericFlags { get; internal set; }
         public int? GenericUsageBonus { get; internal set; }
         public int? GenericUsageCountRemaining { get; internal set; }
         public int? NpcWait { get; internal set; }
+        public byte[] FleeingFrom { get; internal set; }
+        public byte[] CombatFocus { get; internal set; }
+        public byte[] LastAttacker { get; internal set; }
+        public List<string> EnemyOids { get; internal set; }
         public byte[] NpcLeader { get; internal set; }
         public List<string> FollowerOids { get; internal set; }
 
@@ -205,6 +234,9 @@ namespace Arcanum.Formats.Objects
 
         public int? CritterFlags2 { get; internal set; }
         public int? Portrait { get; internal set; }
+        public string PlayerName { get; internal set; }
+        public int? Background { get; internal set; }
+        public int? BackgroundText { get; internal set; }
 
         /// <summary><c>OBJ_F_CRITTER_DESCRIPTION_UNKNOWN</c> — the unmet display name (see the instance reader).</summary>
         public int? DescriptionUnknown { get; internal set; }
@@ -219,8 +251,12 @@ namespace Arcanum.Formats.Objects
 
         /// <summary><c>OBJ_F_TRAP_FLAGS</c>; null when inherited/unavailable.</summary>
         public int? TrapFlags { get; internal set; }
+        public uint? DestroyedArtId { get; internal set; }
+        public int? SceneryRespawnDelay { get; internal set; }
         public int? LockDifficulty { get; internal set; }
+        public int? NotifyNpc { get; internal set; } // OBJ_F_PORTAL_NOTIFY_NPC / OBJ_F_CONTAINER_NOTIFY_NPC
         public int? KeyId { get; internal set; }
+        public int[] KeyRingIds { get; internal set; }
 
         /// <summary>Written-item (book/sign) subtype + text line range (<c>OBJ_F_WRITTEN_*</c>); null otherwise.</summary>
         public int? WrittenSubtype { get; internal set; }
@@ -288,6 +324,7 @@ namespace Arcanum.Formats.Objects
                         p.SceneryFlags, p.UseScriptNum, p.ExamineScriptNum, p.HeartbeatScriptNum, p.FirstHeartbeatScriptNum)
                     {
                         ScriptAttachments = p.ScriptAttachments,
+                        LightFlags = p.LightFlags,
                         ReactionBase = p.ReactionBase,
                         RetailPriceMultiplier = p.RetailPriceMultiplier,
                         BuyObjectScriptNum = p.BuyObjectScriptNum,
@@ -306,28 +343,49 @@ namespace Arcanum.Formats.Objects
                         NameIndex = p.NameIndex,
                         StatBase = p.StatBase,
                         SpellTech = p.SpellTech,
+                        Effects = p.Effects,
+                        EffectCauses = p.EffectCauses,
                         AmmoQuantity = p.AmmoQuantity,
                         AmmoItemType = p.AmmoItemType,
                         Material = p.Material,
                         SoundEffect = p.SoundEffect,
+                        MagicWeightAdjustment = p.MagicWeightAdjustment,
                         ItemComplexity = p.ItemComplexity,
                         ItemDiscipline = p.ItemDiscipline,
                         ItemSpell = p.ItemSpell,
+                        AdditionalItemSpells = p.AdditionalItemSpells,
+                        ItemAiAction = p.ItemAiAction,
                         SpellMana = p.SpellMana,
                         ManaStore = p.ManaStore,
                         SpellFlags = p.SpellFlags,
                         InventorySource = p.InventorySource,
                         ArmorAc = p.ArmorAc,
+                        ArmorMagicAc = p.ArmorMagicAc,
+                        ArmorMagicResist = p.ArmorMagicResist,
+                        UnarmedBonusDamage = p.UnarmedBonusDamage,
+                        ArmorSilentMove = p.ArmorSilentMove,
+                        ArmorMagicSilentMove = p.ArmorMagicSilentMove,
+                        NaturalDamage = p.NaturalDamage,
+                        ArmorFlags = p.ArmorFlags,
+                        UseArtId = p.UseArtId,
+                        PaperDollArtId = p.PaperDollArtId,
                         BasicSkills = p.BasicSkills,
                         TechSkills = p.TechSkills,
                         Resistances = p.Resistances,
                         ArmorResist = p.ArmorResist,
                         HpPoints = p.HpPoints,
                         HpAdjustment = p.HpAdjustment,
+                        FatiguePoints = p.FatiguePoints,
+                        FatigueAdjustment = p.FatigueAdjustment,
+                        AutoLevelScheme = p.AutoLevelScheme,
                         GenericFlags = p.GenericFlags,
                         GenericUsageBonus = p.GenericUsageBonus,
                         GenericUsageCountRemaining = p.GenericUsageCountRemaining,
                         NpcWait = p.NpcWait,
+                        FleeingFrom = p.FleeingFrom,
+                        CombatFocus = p.CombatFocus,
+                        LastAttacker = p.LastAttacker,
+                        EnemyOids = p.EnemyOids,
                         NpcLeader = p.NpcLeader,
                         FollowerOids = p.FollowerOids,
                         ItemFlags = p.ItemFlags,
@@ -335,13 +393,20 @@ namespace Arcanum.Formats.Objects
                         CritterFlags = p.CritterFlags,
                         CritterFlags2 = p.CritterFlags2,
                         Portrait = p.Portrait,
+                        PlayerName = p.PlayerName,
+                        Background = p.Background,
+                        BackgroundText = p.BackgroundText,
                         DescriptionUnknown = p.DescriptionUnknown,
                         Faction = p.Faction,
                         PortalFlags = p.PortalFlags,
                         ContainerFlags = p.ContainerFlags,
                         TrapFlags = p.TrapFlags,
+                        DestroyedArtId = p.DestroyedArtId,
+                        SceneryRespawnDelay = p.SceneryRespawnDelay,
                         LockDifficulty = p.LockDifficulty,
+                        NotifyNpc = p.NotifyNpc,
                         KeyId = p.KeyId,
+                        KeyRingIds = p.KeyRingIds,
                         WrittenSubtype = p.WrittenSubtype,
                         TextStartLine = p.TextStartLine,
                         TextEndLine = p.TextEndLine,

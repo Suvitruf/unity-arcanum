@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace Arcanum.Formats.Database
 {
@@ -22,19 +23,54 @@ namespace Arcanum.Formats.Database
         private readonly List<DatArchive> _mounts = new List<DatArchive>();
         private readonly List<string> _looseRoots = new List<string>();
 
+        private volatile Dictionary<DatFileEntry, byte[]> _resident;
+        public int ResidentFileCount => _resident?.Count ?? 0;
+        public int ResidentBytes { get; private set; }
+        public long ResidentHits => System.Threading.Interlocked.Read(ref _residentHits);
+        private long _residentHits;
+
+        public int MountVersion { get; private set; }
+
         public IReadOnlyList<DatArchive> Mounts => _mounts;
 
         /// <summary>Loose-file directory roots that overlay the archives (later-added wins).</summary>
         public IReadOnlyList<string> LooseRoots => _looseRoots;
 
+        /// <summary>Retail inserts the sorted game archives at the head of its search list.
+        /// Module and custom overlays precede the numbered archives, with tig.dat last.
+        /// Sort logical names before resolving them, since uploads can have arbitrary filenames.</summary>
+        public int MountGameArchives(IEnumerable<string> names, Func<string, string> locate)
+        {
+            int before = _mounts.Count;
+            foreach (string name in names.Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(ArchiveLayer)
+                .ThenByDescending(n => ArchiveLayer(n) == 1 ? Path.GetFileName(n) : "", StringComparer.OrdinalIgnoreCase))
+            {
+                string path = locate(name);
+                if (!string.IsNullOrEmpty(path)) MountFile(path);
+            }
+            return _mounts.Count - before;
+        }
+
+        private static int ArchiveLayer(string name)
+        {
+            string file = Path.GetFileName(name);
+            if (file.Equals("tig.dat", StringComparison.OrdinalIgnoreCase)) return 2;
+            return file.StartsWith("arcanum", StringComparison.OrdinalIgnoreCase) && file.Length > 7 && char.IsDigit(file[7]) ? 1 : 0;
+        }
+
         /// <summary>Mounts an already-open archive (searched after existing archive mounts).</summary>
-        public void Mount(DatArchive archive) => _mounts.Add(archive);
+        public void Mount(DatArchive archive)
+        {
+            _mounts.Add(archive);
+            MountVersion++;
+        }
 
         /// <summary>Opens and mounts an archive from disk.</summary>
         public DatArchive MountFile(string path)
         {
             var archive = DatArchive.Open(path);
-            _mounts.Add(archive);
+            Mount(archive);
             return archive;
         }
 
@@ -47,6 +83,7 @@ namespace Arcanum.Formats.Database
         {
             if (string.IsNullOrEmpty(root)) throw new ArgumentNullException(nameof(root));
             _looseRoots.Add(root);
+            MountVersion++;
         }
 
         /// <summary>
@@ -55,9 +92,10 @@ namespace Arcanum.Formats.Database
         /// </summary>
         public bool TryGetEntry(string virtualPath, out DatArchive archive, out DatFileEntry entry)
         {
+            string normalized = DatFileEntry.Normalize(virtualPath);
             foreach (var mount in _mounts)
             {
-                if (mount.TryGetEntry(virtualPath, out entry))
+                if (mount.TryGetNormalizedEntry(normalized, out entry))
                 {
                     archive = mount;
                     return true;
@@ -70,7 +108,11 @@ namespace Arcanum.Formats.Database
         }
 
         public bool Exists(string virtualPath)
-            => TryLooseFile(virtualPath, out _) || TryGetEntry(virtualPath, out _, out _);
+        {
+            // Existence is a union. An archive hit is conclusive even if a loose file
+            // shadows it. Reads still resolve overlays first. Never memoize loose misses.
+            return TryGetEntry(virtualPath, out _, out _) || TryLooseFile(virtualPath, out _);
+        }
 
         /// <summary>Every virtual path under <paramref name="prefix"/> across loose roots + all mounts (deduped).
         /// Recursive prefix match (not the engine's single-level glob), which is what our consumers want.</summary>
@@ -96,13 +138,62 @@ namespace Arcanum.Formats.Database
                         yield return entry.Path;
         }
 
+        /// <summary>Capture immutable archive input for background preparation. The closure
+        /// never touches the VFS or stream after dispatch, including on early shutdown.</summary>
+        public Func<byte[]> ResidentReader(string virtualPath)
+        {
+            var resident = _resident;
+            if (resident == null || !TryGetEntry(virtualPath, out _, out var entry)
+                || !resident.TryGetValue(entry, out byte[] stored) || TryLooseFile(virtualPath, out _)) return null;
+            return () =>
+            {
+                System.Threading.Interlocked.Increment(ref _residentHits);
+                return DatArchive.Expand(entry, stored, shared: true);
+            };
+        }
+
         public byte[] ReadAllBytes(string virtualPath)
         {
             if (TryLooseFile(virtualPath, out string loosePath))
                 return File.ReadAllBytes(loosePath);
             if (!TryGetEntry(virtualPath, out var archive, out var entry))
                 throw new FileNotFoundException($"'{virtualPath}' not present in any mounted archive or loose directory");
+            var resident = _resident;
+            if (resident != null && resident.TryGetValue(entry, out byte[] stored))
+            {
+                System.Threading.Interlocked.Increment(ref _residentHits);
+                return DatArchive.Expand(entry, stored, shared: true);
+            }
             return archive.ReadAllBytes(entry);
+        }
+
+        /// <summary>Warm selected archive payloads in file order after mounting. Readers see
+        /// one complete snapshot. A loose override is always checked first, even after warming.</summary>
+        public void Preload(Func<string, bool> include, int byteLimit)
+        {
+            if (byteLimit < 0) throw new ArgumentOutOfRangeException(nameof(byteLimit));
+            var next = new Dictionary<DatFileEntry, byte[]>();
+            int used = 0;
+            foreach (DatArchive archive in _mounts)
+            {
+                var files = new List<DatFileEntry>();
+                foreach (DatFileEntry entry in archive.Entries)
+                {
+                    if (entry.IsDirectory || entry.CompressedSize <= 0 || !include(entry.Path)) continue;
+                    if (TryGetEntry(entry.Path, out _, out var winner) && winner == entry) files.Add(entry);
+                }
+
+                files.Sort((a, b) => a.DataOffset.CompareTo(b.DataOffset));
+                foreach (DatFileEntry entry in files)
+                {
+                    if (entry.CompressedSize > byteLimit - used) continue;
+                    next.Add(entry, archive.ReadStored(entry));
+                    used += entry.CompressedSize;
+                }
+            }
+
+            ResidentBytes = used;
+            _resident = next;
         }
 
         // Resolves a virtual path against the loose roots, later-added winning (so it overrides earlier roots).
@@ -126,8 +217,11 @@ namespace Arcanum.Formats.Database
         public void Dispose()
         {
             foreach (var mount in _mounts) mount.Dispose();
+            _resident = null;
+            ResidentBytes = 0;
             _mounts.Clear();
             _looseRoots.Clear();
+            MountVersion++;
         }
     }
 }

@@ -51,6 +51,18 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void MalformedAlternative_PreservesParallelProductIndices()
+        {
+            var table = SchematicTable.Read(Mes((4000, "0"), (4003, "100   bad +300extra 400"),
+                (4004, "101\t102 103"), (4005, "500 600 700")), null);
+            SchematicInfo s = table.Get(4000);
+            CollectionAssert.AreEqual(new[] { 120, 20, 320 }, s.Item1);
+            CollectionAssert.AreEqual(new[] { 121, 123, 123 }, s.Item2);
+            Assert.AreEqual(720, s.ProductFor(2, 1));
+            Assert.AreEqual(620, s.ProductFor(0, 1));
+        }
+
+        [Test]
         public void TitlePages_AreKnownByTheirKey_NotByEmptyFields()
         {
             // The shipped title pages DO list components — the placeholder "Component 1/2" prototypes

@@ -77,6 +77,9 @@ namespace Arcanum.Formats.Database
         public bool TryGetEntry(string virtualPath, out DatFileEntry entry)
             => _byPath.TryGetValue(DatFileEntry.Normalize(virtualPath), out entry);
 
+        internal bool TryGetNormalizedEntry(string normalized, out DatFileEntry entry)
+            => _byPath.TryGetValue(normalized, out entry);
+
         public byte[] ReadAllBytes(string virtualPath)
         {
             if (!TryGetEntry(virtualPath, out var entry))
@@ -93,6 +96,18 @@ namespace Arcanum.Formats.Database
             if (entry.CompressedSize == 0)
                 return Array.Empty<byte>();
 
+            return Expand(entry, ReadStored(entry));
+        }
+
+        // A preloaded record may still be compressed. Never hand a shared stored buffer
+        // to callers that expect the independent result of ReadAllBytes.
+        internal static byte[] Expand(DatFileEntry entry, byte[] raw, bool shared = false)
+            => entry.IsCompressed
+                ? ZlibInflate.Inflate(raw, 0, raw.Length, entry.UncompressedSize)
+                : shared ? (byte[])raw.Clone() : raw;
+
+        internal byte[] ReadStored(DatFileEntry entry)
+        {
             // Thread-safe: the seek+read on the shared stream is serialized (so background-thread parsing —
             // e.g. the async boot systems — can read concurrently with the main thread); the decompress works
             // on the local buffer and runs outside the lock.
@@ -103,9 +118,7 @@ namespace Arcanum.Formats.Database
                 ReadExactly(_stream, raw, 0, raw.Length);
             }
 
-            return entry.IsCompressed
-                ? ZlibInflate.Inflate(raw, 0, raw.Length, entry.UncompressedSize)
-                : raw;
+            return raw;
         }
 
         private uint ReadTableOfContents()

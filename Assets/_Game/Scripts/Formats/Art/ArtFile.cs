@@ -93,11 +93,20 @@ namespace Arcanum.Formats.Art
         /// <summary>True when the asset has a single facing (<c>flags &amp; 0x01</c>).</summary>
         public bool IsSingleRotation => (Flags & 0x01) != 0;
 
+        /// <summary>Header slots through the last stored palette. Gaps are null.</summary>
         public IReadOnlyList<ArtPalette> Palettes { get; }
+
+        /// <summary>Number of colour tables stored in the file, excluding gaps.</summary>
+        public int PaletteCount { get; }
         public IReadOnlyList<ArtRotation> Rotations { get; }
 
-        /// <summary>The default colour table (palette 0), or null if the file carried none.</summary>
-        public ArtPalette PrimaryPalette => Palettes.Count > 0 ? Palettes[0] : null;
+        // Keep the first stored table as the default even for art with no slot zero.
+        private readonly int _primarySlot;
+
+        public ArtPalette PrimaryPalette => _primarySlot < Palettes.Count ? Palettes[_primarySlot] : null;
+
+        public ArtPalette PaletteAt(int slot) => slot >= 0 && slot < Palettes.Count && Palettes[slot] != null
+            ? Palettes[slot] : PrimaryPalette;
 
         public ArtFile(uint flags, int fps, int actionFrame, int framesPerRotation,
             IReadOnlyList<ArtPalette> palettes, IReadOnlyList<ArtRotation> rotations)
@@ -107,6 +116,12 @@ namespace Arcanum.Formats.Art
             ActionFrame = actionFrame;
             FramesPerRotation = framesPerRotation;
             Palettes = palettes;
+            for (int slot = 0; slot < palettes.Count; slot++)
+            {
+                if (palettes[slot] == null) continue;
+                if (PaletteCount == 0) _primarySlot = slot;
+                PaletteCount++;
+            }
             Rotations = rotations;
         }
     }

@@ -57,10 +57,12 @@ namespace Arcanum.Formats.Tiles
             int edge = TileArtId.FileEdge(artId);
 
             // Stored variant first, then every other suffix (a..h) for the same blend.
-            string canonical = Build(name1, name2, edge, TileArtId.Variant(artId));
+            int variant = TileArtId.Variant(artId) & 7;
+            string canonical = Build(name1, name2, edge, variant);
             if (exists(canonical)) return canonical;
             for (int v = 0; v < 8; v++)
             {
+                if (v == variant) continue;
                 string p = Build(name1, name2, edge, v);
                 if (exists(p)) return p;
             }

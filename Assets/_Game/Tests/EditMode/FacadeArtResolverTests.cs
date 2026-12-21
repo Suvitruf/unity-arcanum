@@ -7,7 +7,7 @@ namespace Arcanum.Formats.Tests
     /// <summary>
     /// Verifies the FACADE art-id bit layout (tig <c>art.c</c> <c>tig_art_facade_id_*</c>) and name
     /// resolution. Facade num is split: low 8 bits at bit 17, +256 if bit 27 is set; frame at bits 1–10;
-    /// walkable at bit 0. Modelled on the real bates-house facades (num 110–113). See Docs/Facades.md.
+    /// walkable at bit 0. Modelled on the real bates-house facades (num 110–113). See documentation/art-and-graphics.md.
     /// </summary>
     public sealed class FacadeArtResolverTests
     {
