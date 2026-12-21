@@ -19,18 +19,18 @@ namespace Arcanum.Formats.Dialog
     /// The game-state surface a dialog test/effect needs — implemented by the runtime (over the local player,
     /// the NPC, and shared world flags) and consumed by <see cref="DialogScriptEvaluator"/>. Keeps the pure
     /// dialog parser/evaluator decoupled from the runtime character model. Indices/ids are the raw numbers
-    /// from the <c>.dlg</c> codes. Unsupported queries should return a permissive value (see the evaluator).
+    /// from the <c>.dlg</c> codes.
     /// </summary>
     public interface IDialogContext
     {
         // Player stats / progression (engine: stat_level_get / skill).
         int Intelligence { get; }
         int Charisma { get; }
+        int Strength => 0;
+        int Beauty => 0;
         int Perception { get; }
         int Level { get; }
         int Gold { get; set; }
-        int PersuasionSkill { get; }
-        int HaggleSkill { get; }
 
         /// <summary>Basic / tech skill level by index (engine <c>basic_skill_level</c> / <c>tech_skill_level</c>),
         /// for the <c>sk</c> gate. The <c>.dlg</c> skill value is a basic skill if &lt; BASIC_SKILL_COUNT, else a
@@ -139,7 +139,7 @@ namespace Arcanum.Formats.Dialog
         bool PartyHasMemberNamed(int nameId) => false;
 
         /// <summary>The NPC is jilted — abandoned by the PC (engine <c>ONF_JILTED</c>) — the <c>wt</c> gate.
-        /// Default: false (follower-desertion mechanics not modelled yet; see Docs/Dialog.md).</summary>
+        /// Default: false (follower-desertion mechanics not modelled yet; see documentation_unity/scripting.md).</summary>
         bool IsNpcJilted => false;
 
         /// <summary>The NPC was told to wait here (engine <c>ONF_AI_WAIT_HERE</c>) — the <c>wa</c> gate.

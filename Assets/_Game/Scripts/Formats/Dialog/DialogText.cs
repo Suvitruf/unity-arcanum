@@ -10,7 +10,9 @@ namespace Arcanum.Formats.Dialog
     /// </summary>
     public static class DialogText
     {
-        public static string Expand(string raw, IDialogContext ctx)
+        public static string Expand(string raw, IDialogContext ctx) => Expand(raw, ctx?.PcName, ctx?.NpcName);
+
+        public static string Expand(string raw, string listener, string speaker)
         {
             if (string.IsNullOrEmpty(raw) || raw.IndexOf('@') < 0) return raw;
 
@@ -26,8 +28,8 @@ namespace Arcanum.Formats.Dialog
                 if (end < 0) { sb.Append(raw, at, raw.Length - at); break; } // unterminated → leave literal
 
                 string code = raw.Substring(at + 1, end - at - 1);
-                if (string.Equals(code, "pcname", StringComparison.OrdinalIgnoreCase)) sb.Append(ctx?.PcName);
-                else if (string.Equals(code, "npcname", StringComparison.OrdinalIgnoreCase)) sb.Append(ctx?.NpcName);
+                if (string.Equals(code, "pcname", StringComparison.OrdinalIgnoreCase)) sb.Append(listener);
+                else if (string.Equals(code, "npcname", StringComparison.OrdinalIgnoreCase)) sb.Append(speaker);
                 // unknown code → append nothing (the engine strips it)
                 i = end + 1;
             }

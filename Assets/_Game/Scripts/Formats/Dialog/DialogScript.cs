@@ -10,8 +10,15 @@ namespace Arcanum.Formats.Dialog
     public sealed class DialogScript
     {
         private readonly SortedDictionary<int, DialogLine> _lines;
+        private readonly bool _allowStatTests;
 
-        public DialogScript(SortedDictionary<int, DialogLine> lines) => _lines = lines;
+        public DialogScript(SortedDictionary<int, DialogLine> lines) : this(lines, false) { }
+
+        internal DialogScript(SortedDictionary<int, DialogLine> lines, bool allowStatTests)
+        {
+            _lines = lines;
+            _allowStatTests = allowStatTests;
+        }
 
         public bool TryGet(int num, out DialogLine line) => _lines.TryGetValue(num, out line);
 
@@ -49,7 +56,7 @@ namespace Arcanum.Formats.Dialog
                 // (stat.h; dialog.c sub_414F50 shows the option only when it matches the PC's gender).
                 if (ctx != null && l.OptionGender != -1 && l.OptionGender != (ctx.PcIsMale ? 1 : 0)) continue;
                 if (!IqAllows(l.Iq, playerIq)) continue;
-                if (!DialogScriptEvaluator.TestPasses(l.Test, ctx)) continue; // script condition gate
+                if (!DialogScriptEvaluator.TestPasses(l.Test, ctx, _allowStatTests)) continue; // script condition gate
                 options.Add(l);
             }
 

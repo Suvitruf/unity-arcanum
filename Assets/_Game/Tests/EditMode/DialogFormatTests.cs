@@ -216,7 +216,24 @@ namespace Arcanum.Formats.Tests
             var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, new Ctx { Male = true });
             List<DialogLine> options = convo.Options();
             CollectionAssert.AreEquivalent(new[] { "Bye now.", "pc 300-399", "Ask away." }, Texts(options));
-            Assert.AreEqual('b', options[1].SourceToken, "the UI recognises the barter option by its token");
+            Assert.AreEqual('b', options[1].SourceToken, "the option keeps its token");
+        }
+
+        [Test]
+        public void BarterOption_EndsTheConversation_AndOrdersTheTradeScreen()
+        {
+            // dialog_ui_process_option case 3 → inven_ui_open → intgame_mode_set(MAIN): the dialog is
+            // ended with no script hand-off, and line 5 — the option's target — is never shown.
+            string dlg = "{1}{Hello.}{}{}{}{0}{}\n" +
+                         "{2}{b:}{}{1}{}{5}{}\n" +
+                         "{5}{What else can I help you with?}{}{}{}{0}{}\n" +
+                         "{6}{Nothing.}{}{1}{}{0}{}\n";
+            var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, new Ctx { Male = true });
+            DialogLine barter = convo.Options().Find(o => o.SourceToken == 'b');
+            Assert.That(barter, Is.Not.Null);
+            Assert.That(convo.Pick(barter), Is.False, "the conversation is over");
+            Assert.That(convo.PostAction, Is.EqualTo(DialogPostAction.Barter));
+            Assert.That(convo.EndScriptLine, Is.EqualTo(-1), "no script hand-off");
         }
 
         [Test]
@@ -237,14 +254,79 @@ namespace Arcanum.Formats.Tests
                          "{9}{Get out of my sight!}{}{}{}{0}{}\n";
             var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, new Ctx { Male = true });
             DialogLine opt = convo.Options()[0];
-            Assert.That(convo.Pick(opt), Is.True);              // the final say is shown…
+            // End reason 4 (retail 0x415EA7, 0x567F57): the line is the NPC's last word and the
+            // conversation is over at once — nothing to pick, no script hand-off.
+            Assert.That(convo.Pick(opt), Is.False);
             Assert.That(convo.CurrentLine, Is.EqualTo(9));
+            Assert.That(convo.NpcText, Is.EqualTo("Get out of my sight!"));
             Assert.That(convo.FinalSay, Is.True);
-            List<DialogLine> last = convo.Options();            // …with only the generated goodbye left
-            Assert.That(last.Count, Is.EqualTo(1));
-            Assert.That(last[0].Num, Is.EqualTo(-1));
-            Assert.That(convo.Pick(last[0]), Is.False);
-            Assert.That(convo.EndScriptLine, Is.EqualTo(-1));   // fl ends outright — no script hand-off
+            Assert.That(convo.Ended, Is.True);
+            Assert.That(convo.Options(), Is.Empty);
+            Assert.That(convo.EndScriptLine, Is.EqualTo(-1));
+        }
+
+        [Test]
+        public void FlWithCo_SaysTheLineAndAttacksOnce_WhicheverCodeComesFirst()
+        {
+            foreach (string effect in new[] { "fl 9, co", "co, fl 9" })
+            {
+                string dlg = "{1}{Hello.}{}{}{}{0}{}\n" +
+                             "{2}{Die!}{}{1}{}{5}{" + effect + "}\n" +
+                             "{9}{Then die!}{}{}{}{0}{}\n";
+                var ctx = new Ctx { Male = true };
+                var convo = new DialogConversation(DlgReader.Read(Latin1(dlg)), 1, 20, ctx);
+                Assert.That(convo.Pick(convo.Options()[0]), Is.False, effect);
+                Assert.That(convo.NpcText, Is.EqualTo("Then die!"), effect);
+                Assert.That(convo.FinalSay, Is.True, effect);
+                Assert.That(ctx.Fights, Is.EqualTo(1), effect);
+            }
+        }
+
+        [Test]
+        public void Co_IsDroppedWhenAnUnknownCodeStopsTheString()
+        {
+            // sub_415BA0 only notes `co`; an unknown code returns before the attack (retail 0x415CB9).
+            var ctx = new Ctx();
+            DialogEffectResult result = DialogScriptEvaluator.RunEffect("co, zz 1", ctx);
+            Assert.That(result.Attack, Is.False);
+            Assert.That(ctx.Fights, Is.EqualTo(0));
+
+            result = DialogScriptEvaluator.RunEffect("co, $$ 5", ctx);
+            Assert.That(result.Attack, Is.True);
+            Assert.That(ctx.Fights, Is.EqualTo(1));
+            Assert.That(ctx.Gold, Is.EqualTo(5));
+        }
+
+        [Test]
+        public void CodesAreMatchedWithoutRegardToCase()
+        {
+            // _stricmp (retail 0x415179, 0x415C89). Shipped: `QU1125 2`, `Ch 15`, `MM 42, qu1119 2`, `Re -5`.
+            var ctx = new Ctx();
+            Assert.That(DialogScriptEvaluator.TestPasses("QU1125 0", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("Qa1125 0, GF2658 0", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("Ch 5", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("Ch 15", ctx), Is.False);  // Charisma 10
+
+            DialogScriptEvaluator.RunEffect("MM 42, $$ 7", ctx); // the capital code no longer stops the string
+            Assert.That(ctx.Gold, Is.EqualTo(7));
+        }
+
+        [Test]
+        public void TestThatEndsInTheMiddleOfACode_Fails()
+        {
+            Assert.That(DialogScriptEvaluator.TestPasses("ch 5, q", new Ctx()), Is.False); // retail 0x415156
+        }
+
+        [Test]
+        public void SayLine_RunsTheEffect_PicksTheGenderText_AndExpandsNames()
+        {
+            // What SAT_FLOAT_LINE / SAT_PRINT_LINE show: sub_413A30 → sub_416840 (retail 0x4168B8).
+            DialogScript script = DlgReader.Read(Latin1(
+                "{5}{Well met, sir @pcname@.}{Well met, madam @pcname@.}{}{}{}{$$ 3}\n"));
+            var ctx = new Ctx { Male = false };
+            Assert.That(DialogConversation.SayLine(script, 5, ctx), Is.EqualTo("Well met, madam Hero."));
+            Assert.That(ctx.Gold, Is.EqualTo(3));
+            Assert.That(DialogConversation.SayLine(script, 77, ctx), Is.EqualTo(" ")); // a missing line
         }
 
         [Test]
@@ -268,8 +350,17 @@ namespace Arcanum.Formats.Tests
             Assert.That(DialogScriptEvaluator.TestPasses("sk2 3", ctx), Is.True);  // skill 4 ≥ 3
             Assert.That(DialogScriptEvaluator.TestPasses("sk2 5", ctx), Is.False); // skill 4 < 5
             Assert.That(DialogScriptEvaluator.TestPasses("sk13 3", ctx), Is.True); // tech skill 3 ≥ 3
-            Assert.That(DialogScriptEvaluator.TestPasses("fo0", ctx), Is.True);    // 0 = must follow
-            Assert.That(DialogScriptEvaluator.TestPasses("fo1", ctx), Is.False);   // 1 = must not follow
+            // Retail 0x4156BD: 0 = must NOT be the PC's follower, 1 = must be (arcanum-ce has them swapped).
+            Assert.That(DialogScriptEvaluator.TestPasses("fo0", ctx), Is.False);
+            Assert.That(DialogScriptEvaluator.TestPasses("fo1", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("fo1", new Ctx { Following = false }), Is.False);
+            // `ps` / `ha` compare the skill LEVEL, as `sk` does (basic skills 11 and 9).
+            ctx.Basic[11] = 12;
+            ctx.Basic[9] = 7;
+            Assert.That(DialogScriptEvaluator.TestPasses("ps 12", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("ps 13", ctx), Is.False);
+            Assert.That(DialogScriptEvaluator.TestPasses("ha -7", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("ha -6", ctx), Is.False);
             Assert.That(DialogScriptEvaluator.TestPasses("na-40", ctx), Is.True);  // align -50 ≤ -40
             Assert.That(DialogScriptEvaluator.TestPasses("na40", ctx), Is.False);  // align -50 < -40 (need ≥)
             Assert.That(DialogScriptEvaluator.TestPasses("ar7", ctx), Is.True);    // area 7 known
@@ -290,6 +381,10 @@ namespace Arcanum.Formats.Tests
             // sc: A = college, B = required level.
             Assert.That(DialogScriptEvaluator.TestPasses("sc4 3", ctx), Is.True);  // college level 3 ≥ 3
             Assert.That(DialogScriptEvaluator.TestPasses("sc4 4", ctx), Is.False); // 3 < 4
+            // B <= 0 is "at most −B": `sc A 0` asks for no spell of the college (retail 0x415AC7).
+            Assert.That(DialogScriptEvaluator.TestPasses("sc4 0", ctx), Is.False);
+            Assert.That(DialogScriptEvaluator.TestPasses("sc4 -3", ctx), Is.True);
+            Assert.That(DialogScriptEvaluator.TestPasses("sc4 0", new Ctx()), Is.True);
 
             // pa: party holds / lacks the named follower.
             Assert.That(DialogScriptEvaluator.TestPasses("pa6411", ctx), Is.True);   // present
@@ -472,6 +567,22 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void NewspaperQueuePortsEngineEnqueue()
+        {
+            var q = new Arcanum.Runtime.Character.NewspaperQueue();
+            Assert.That(q.Current, Is.EqualTo(Arcanum.Runtime.Character.NewspaperQueue.GenericNum)); // reset: generic today
+
+            q.Enqueue(120, priority: false); // appended after today's issue
+            q.Enqueue(120, priority: false); // story paper (<5000) de-duplicates
+            Assert.That(q.Count, Is.EqualTo(6));
+
+            q.Enqueue(200, priority: true);  // becomes tomorrow's issue
+            int[] snap = q.Snapshot();
+            Assert.That(snap[Arcanum.Runtime.Character.NewspaperQueue.CurrentIndex + 1], Is.EqualTo(200));
+            Assert.That(snap[Arcanum.Runtime.Character.NewspaperQueue.CurrentIndex + 2], Is.EqualTo(120)); // shifted down
+        }
+
+        [Test]
         public void UnknownCodesFollowEngineDefaults()
         {
             var ctx = new Ctx();
@@ -524,7 +635,7 @@ namespace Arcanum.Formats.Tests
             ctx.NpcSilenced = true;
             Assert.IsFalse(convo.Pick(convo.Options()[0]));
             Assert.AreEqual(0, ctx.Gold);              // the option's effect never ran
-            Assert.AreEqual(-1, convo.EndScriptLine);  // and no script hand-off
+            Assert.AreEqual(0, convo.EndScriptLine);   // end reason 1: the script goes on after its SAT_DIALOG (0x413192)
         }
 
         internal class Ctx : IDialogContext
@@ -568,8 +679,6 @@ namespace Arcanum.Formats.Tests
                 FollowerGold -= amount - fromPc;
                 PaidToNpc += amount;
             }
-            public int PersuasionSkill => 0;
-            public int HaggleSkill => 0;
 
             public int PcFlag(int index) => 0;
             public void SetPcFlag(int index, int value) { }
@@ -610,7 +719,8 @@ namespace Arcanum.Formats.Tests
 
             public void GiveXp(int questId) { }
             public void GiveFatePoint() { }
-            public void StartCombat() { }
+            public int Fights;
+            public void StartCombat() => Fights++;
             public int FollowReason, RecruitCalls, UnwaitCalls;
             public bool RecruitForce, FollowCheckForce;
             public void RecruitNpc() => RecruitCalls++;

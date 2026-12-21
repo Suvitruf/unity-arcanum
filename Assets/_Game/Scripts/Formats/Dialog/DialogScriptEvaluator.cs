@@ -10,8 +10,12 @@ namespace Arcanum.Formats.Dialog
     ///
     /// Unknown codes reproduce the engine's default branches (dialog.c sub_4150D0 / sub_415BA0): an unknown
     /// TEST fails — the option is hidden; an unknown EFFECT stops the effect string at that token. The shipped
-    /// data hits this with five author typos (tests `mm`/`st`/`be`, effects `ma`/`ta` — see those cases).
-    /// Both are reported through <see cref="OnUnsupported"/> for visibility.
+    /// data hits this with author typos (tests `mm`/`st`/`be`/`l9`/`$2`/`$5`, effects `ma`/`ta`/`AD` and the
+    /// comment `script-walk away`, read as `sc`, `ri`, then the unknown `pt`). Both are reported through
+    /// <see cref="OnUnsupported"/> for visibility.
+    /// <para>The codes are matched without regard to case, as the engine's <c>_stricmp</c> does (retail
+    /// 0x415179, 0x415C89): the shipped data writes 225 condition and 145 effect codes in capitals
+    /// (<c>QU1125 2</c>, <c>MM 42</c>, <c>Re -5</c>).</para>
     /// </summary>
     public static class DialogScriptEvaluator
     {
@@ -19,12 +23,19 @@ namespace Arcanum.Formats.Dialog
         public static System.Action<string, int> OnUnsupported;
 
         private const int BasicSkillCount = 12; // BASIC_SKILL_COUNT — a `sk` value ≥ this is a tech skill
+        private const int SkillHaggle = 9, SkillPersuasion = 11; // BASIC_SKILL_HAGGLE / _PERSUATION
 
-        public static bool TestPasses(string test, IDialogContext ctx)
+        // What a string that ends in the middle of a code is read as: no engine code, so a test fails
+        // (retail 0x415156) and an effect stops (0x415C50).
+        private const string BrokenCode = "\0\0";
+
+        public static bool TestPasses(string test, IDialogContext ctx) => TestPasses(test, ctx, false);
+
+        internal static bool TestPasses(string test, IDialogContext ctx, bool allowStatTests)
         {
             if (string.IsNullOrEmpty(test) || ctx == null) return true;
             foreach (Token t in Tokenize(test))
-                if (!EvalTest(t, ctx))
+                if (!EvalTest(t, ctx, allowStatTests))
                     return false;
             return true;
         }
@@ -41,17 +52,27 @@ namespace Arcanum.Formats.Dialog
             var result = new DialogEffectResult();
             if (string.IsNullOrEmpty(effect) || ctx == null) return result;
             foreach (Token t in Tokenize(effect))
-                if (!RunEffect(t, ctx, result))
-                    break; // engine: an unknown action aborts the rest of the effect string
+            {
+                if (RunEffect(t, ctx, result)) continue;
+                // An unknown action aborts the rest of the effect string — and with it a `co` met earlier:
+                // the engine returns before the attack it only noted (retail 0x415CB9, 0x415C50).
+                result.Attack = false;
+                return result;
+            }
+
+            // The attack is made once the whole string has been read, so a parting line named by `fl` is
+            // said whichever of the two codes comes first.
+            if (result.Attack) ctx.StartCombat();
             return result;
         }
 
-        private static bool EvalTest(Token t, IDialogContext ctx)
+        private static bool EvalTest(Token t, IDialogContext ctx, bool allowStatTests)
         {
             switch (t.Code)
             {
-                case "ps": return Cmp(ctx.PersuasionSkill, t.A);
-                case "ha": return Cmp(ctx.HaggleSkill, t.A);
+                // basic_skill_level (0…20), the same figure `sk` compares — not the points.
+                case "ps": return Cmp(ctx.BasicSkillLevel(SkillPersuasion), t.A);
+                case "ha": return Cmp(ctx.BasicSkillLevel(SkillHaggle), t.A);
                 case "ch": return Cmp(ctx.Charisma, t.A);
                 case "pe": return Cmp(ctx.Perception, t.A);
                 case "le": return Cmp(ctx.Level, t.A);
@@ -62,7 +83,7 @@ namespace Arcanum.Formats.Dialog
                 case "ra": return t.A > 0 ? ctx.PcRace + 1 == t.A : ctx.PcRace + 1 != -t.A;
                 case "al": return Cmp(ctx.Alignment, t.A);                                     // alignment ≥/≤
                 case "ss": return Cmp(ctx.StoryState, t.A);                                    // story state ≥/≤
-                case "ru": return t.A > 0 ? ctx.RumorKnown(t.A) : !ctx.RumorKnown(-t.A);       // know / not-know rumor
+                case "ru": return t.A >= 0 ? ctx.RumorKnown(t.A) : !ctx.RumorKnown(-t.A);      // know / not-know rumor
                 case "rp": return t.A > 0 ? ctx.HasReputation(t.A) : !ctx.HasReputation(-t.A); // have / not-have rep
                 case "me": return t.A == 0 ? !ctx.HasMetNpc : (t.A != 1 || ctx.HasMetNpc);     // met-before gate
 
@@ -88,7 +109,9 @@ namespace Arcanum.Formats.Dialog
                 // Skill TRAINING tier (engine DIALOG_COND_TR): A = combined skill index, B = required tier
                 // (0–3; negative = at most, the Cmp sign convention) — gates trainer options.
                 case "tr": return Cmp(ctx.SkillTraining(t.A), t.B);
-                case "fo": return t.A == 0 ? ctx.IsNpcFollowingPc : !ctx.IsNpcFollowingPc; // 0 = follows PC, 1 = doesn't
+                // The NPC's leader is the PC: 0 = must not be, 1 = must be, any other value passes (retail
+                // 0x4156BD; arcanum-ce has the two swapped).
+                case "fo": return t.A == 0 ? !ctx.IsNpcFollowingPc : t.A != 1 || ctx.IsNpcFollowingPc;
                 case "na": return t.A < 0 ? ctx.Alignment <= t.A : ctx.Alignment >= -t.A;  // alignment, sign-reversed vs `al`
                 case "ar": return t.A > 0 ? ctx.AreaKnown(t.A) : !ctx.AreaKnown(-t.A);     // area is / isn't known
 
@@ -96,14 +119,16 @@ namespace Arcanum.Formats.Dialog
                 // negation — both with the Cmp sign convention (positive arg ≥, negative ≤).
                 case "ma": return Cmp(ctx.MagickAptitude, t.A);
                 case "ta": return Cmp(-ctx.MagickAptitude, t.A);
-                // Spell-college level (DIALOG_COND_SC): A = college, B = required level (Cmp sign convention).
-                case "sc": return Cmp(ctx.SpellCollegeLevel(t.A), t.B);
+                // Spell-college level (DIALOG_COND_SC): A = college; B > 0 = at least B, B <= 0 = at most −B —
+                // so `sc A 0` asks for NO spell of the college (retail 0x415AC7).
+                case "sc": return t.B > 0 ? ctx.SpellCollegeLevel(t.A) >= t.B : ctx.SpellCollegeLevel(t.A) <= -t.B;
                 // Party has a follower named A / lacks the one named −A (DIALOG_COND_PA).
-                case "pa": return t.A > 0 ? ctx.PartyHasMemberNamed(t.A) : !ctx.PartyHasMemberNamed(-t.A);
-                // NPC jilted / waiting / rumor-quelled (DIALOG_COND_WT / _WA / _RQ). 1 = must be, 0 = must not.
-                case "wt": return ctx.IsNpcJilted == (t.A == 1);
-                case "wa": return ctx.IsNpcWaiting == (t.A == 1);
-                case "rq": return t.A > 0 ? ctx.RumorQuelled(t.A) : !ctx.RumorQuelled(-t.A);
+                case "pa": return t.A >= 0 ? ctx.PartyHasMemberNamed(t.A) : !ctx.PartyHasMemberNamed(-t.A);
+                // NPC jilted / waiting (DIALOG_COND_WT / _WA): with the flag set only 0 fails, with it clear
+                // only 1 does.
+                case "wt": return ctx.IsNpcJilted ? t.A != 0 : t.A != 1;
+                case "wa": return ctx.IsNpcWaiting ? t.A != 0 : t.A != 1;
+                case "rq": return t.A >= 0 ? ctx.RumorQuelled(t.A) : !ctx.RumorQuelled(-t.A);
                 // PC's current worldmap area (DIALOG_COND_IA / area_of_object): +N must be in N, −N must not.
                 case "ia": return t.A > 0 ? ctx.PcArea == t.A : ctx.PcArea != -t.A;
 
@@ -111,9 +136,10 @@ namespace Arcanum.Formats.Dialog
                 // `mm` (01823citizen.dlg 635–638), `st` (01066thorvalddialogue.dlg 676/677), `be`
                 // (01076myrthdialogue.dlg 270). The engine's unknown-condition default fails the test
                 // (sub_4150D0 `default: return false`), so these options never show in retail.
-                case "mm":
-                case "st":
-                case "be": return false;
+                // Only verified stock records opt in to the two missing stat comparisons.
+                case "mm": return false;
+                case "st": return allowStatTests && Cmp(ctx.Strength, t.A);
+                case "be": return allowStatTests && Cmp(ctx.Beauty, t.A);
 
                 default:
                     OnUnsupported?.Invoke(t.Code, t.A);
@@ -134,7 +160,7 @@ namespace Arcanum.Formats.Dialog
                 case "re": ApplyMode(t, ctx.NpcReaction, ctx.AdjustReaction, ctx.SetReaction); break; // reaction
                 case "al": ApplyMode(t, ctx.Alignment, ctx.AdjustAlignment, ctx.SetAlignment); break; // alignment
                 case "fl": result.FinalSayLine = t.A; break;                                          // final say + end
-                case "co": ctx.StartCombat(); break;
+                case "co": result.Attack = true; break; // carried out after the last code
                 case "fp": ctx.GiveFatePoint(); break;
                 case "xp": ctx.GiveXp(t.A); break;        // quest XP (host: quest_get_xp → critter_give_xp)
                 case "jo": FollowGate(t, ctx, result, false); break;
@@ -294,8 +320,14 @@ namespace Arcanum.Formats.Dialog
             while (i < n)
             {
                 while (i < n && !IsCodeChar(s[i])) i++; // skip to a code start
-                if (i + 1 >= n) yield break;
-                string code = s.Substring(i, 2);
+                if (i >= n) yield break;
+                if (i + 1 >= n)
+                {
+                    yield return new Token(BrokenCode, 0, 0, '=');
+                    yield break;
+                }
+
+                string code = LowerCode(s[i], s[i + 1]);
                 i += 2;
                 char op = '='; // '=' set, '+'/'-' adjust, '>'/'<' clamp-set (used by `al`/`re`)
                 int j = i;
@@ -308,6 +340,14 @@ namespace Arcanum.Formats.Dialog
         }
 
         private static bool IsCodeChar(char c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '$';
+
+        // The two characters of a code, capitals folded as _stricmp folds them (ASCII letters only).
+        private static string LowerCode(char first, char second)
+        {
+            if (first >= 'A' && first <= 'Z') first = (char)(first + 32);
+            if (second >= 'A' && second <= 'Z') second = (char)(second + 32);
+            return new string(new[] { first, second });
+        }
 
         // Reads an optional signed integer at i (skipping leading spaces/punctuation but NOT letters, which
         // start the next code). Advances i past it; sets got=false if no number was found before a code/end.

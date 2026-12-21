@@ -8,6 +8,7 @@ namespace Arcanum.Formats.Dialog
     public enum DialogPostAction
     {
         None = 0,
+        Barter = 3,         // `b:` option — inven_ui_open(pc, npc, BARTER); opening it ends the conversation
         CharacterSheet = 5, // `ce` — charedit_open(npc, CHAREDIT_MODE_PASSIVE): the follower's sheet
         WorldMap = 6,       // `l:` option — wmap_ui_open()
         Schematics = 7,     // `su` — schematic_ui_toggle(npc, pc)
@@ -42,5 +43,9 @@ namespace Arcanum.Formats.Dialog
         /// <summary>A service order (<c>ce</c>/<c>su</c>/<c>ii</c>/<c>ri</c>): the dialog ends (no script
         /// hand-off) and the host opens the matching UI.</summary>
         public DialogPostAction PostAction;
+
+        /// <summary>The string held a <c>co</c> and ran to its end: the attack has been made (the engine
+        /// only notes the code and calls <c>ai_attack</c> after the last one, retail 0x4166FB).</summary>
+        public bool Attack;
     }
 }

@@ -14,7 +14,7 @@ namespace Arcanum.Formats.Dialog
         public static DialogScript Load(DatVirtualFileSystem vfs, int dialogNum)
         {
             string path = FindPath(vfs, dialogNum);
-            return path == null ? null : DlgReader.Read(vfs.ReadAllBytes(path));
+            return path == null ? null : RetailDialogCorrections.Read(dialogNum, vfs.ReadAllBytes(path));
         }
 
         /// <summary>The <c>.dlg</c> path whose filename begins with the 5-digit dialog number, or null.</summary>

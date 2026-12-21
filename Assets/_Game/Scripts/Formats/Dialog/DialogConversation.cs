@@ -69,10 +69,17 @@ namespace Arcanum.Formats.Dialog
         public int CurrentLine { get; private set; }
         public int PlayerIq { get; }
 
-        /// <summary>The NPC delivers the current line as a closing remark (engine end-reason 4: an <c>fl</c>
-        /// effect, a hostile NPC, an insult taken badly) — no real options remain, only the generated
-        /// goodbye.</summary>
+        /// <summary>The conversation ended on the NPC's last word (engine end reason 4: an <c>fl</c>
+        /// effect, a hostile NPC, an insult taken badly, a greeting that refuses to talk). The line is in
+        /// <see cref="NpcText"/>; the host floats it over the NPC and closes at once — there is no option
+        /// to pick and no script to resume (<c>dialog_ui_process_option</c> case 4, retail 0x567F57). When
+        /// this holds right after construction, no conversation was opened at all
+        /// (<c>dialog_ui_start_dialog</c>, dialog_ui.c:164).</summary>
         public bool FinalSay { get; private set; }
+
+        /// <summary>The conversation is over: see <see cref="FinalSay"/>, <see cref="EndScriptLine"/> and
+        /// <see cref="PostAction"/> for how.</summary>
+        public bool Ended => _ended;
 
         /// <summary>Valid after <see cref="Pick"/> returns false: the <c>SAP_DIALOG</c> script line to resume
         /// at (0 = right after the opening <c>SAT_DIALOG</c>), or −1 when no script should run.</summary>
@@ -104,15 +111,52 @@ namespace Arcanum.Formats.Dialog
             ShowNode(startLine, true);
         }
 
+        // The state of a line said without a conversation (dialog_state_init, dialog.c:574): no file for
+        // the generic greeting, the script's own file for a line a script floats or prints.
+        private DialogConversation(IDialogContext ctx, DialogScript script = null)
+        {
+            _ctx = ctx;
+            _script = script;
+            PlayerIq = 20;
+        }
+
+        // What the generic greeting is told to leave out for a follower of the one who speaks to it
+        // (retail 0x5A0A60): the remarks on the company kept, on spells and on dress.
+        private const string FollowerGreeting = "1 0, 2 0, 3 0, 4 0, 5 0, 6 0, 7 0, 8 0";
+
+        /// <summary>The line an NPC answers with when it is spoken to and no conversation comes of it
+        /// (dialog.c <c>sub_4132A0</c>, retail 0x4132A0): the generated greeting of a conversation, with
+        /// no dialog file behind it. The caller has asked <c>ai_can_speak</c> already. Empty when there is
+        /// nothing to say.</summary>
+        public static string GenericGreeting(IDialogContext ctx, bool npcFollowsPc)
+        {
+            var state = new DialogConversation(ctx);
+            state.Greeting(npcFollowsPc ? FollowerGreeting : "");
+            return state._reply ?? "";
+        }
+
+        /// <summary>One line said outside a conversation — what <c>SAT_FLOAT_LINE</c> and
+        /// <c>SAT_PRINT_LINE</c> show (dialog.c <c>sub_413A30</c> → <c>sub_416840</c>, retail 0x413A6E):
+        /// the line's own effect string runs, the <c>g:</c> / <c>i:</c> tokens give their generated lines,
+        /// the text is the one for the PC's gender and its <c>@name@</c> codes are replaced. A line that
+        /// is not in the file gives a single blank, as in the engine.</summary>
+        public static string SayLine(DialogScript script, int line, IDialogContext ctx)
+        {
+            var state = new DialogConversation(ctx, script);
+            state.ShowNode(line, true, false);
+            return state._reply ?? "";
+        }
+
         /// <summary>What the NPC is saying now (<c>@name@</c> codes expanded), or null.</summary>
         public string NpcText => _reply;
 
         /// <summary>A player option's display text with <c>@name@</c> codes expanded.</summary>
         public string OptionText(DialogLine option) => DialogText.Expand(option.Text, _ctx);
 
-        /// <summary>The player options available now. Never empty: when every authored option is filtered
-        /// out — or a final say is pending — a generated goodbye is offered, as the engine does (dialog.c
-        /// <c>sub_414E60</c>). The list is built once per node, so repeated calls return the same lines.</summary>
+        /// <summary>The player options available now. Never empty while the conversation goes on: when
+        /// every authored option is filtered out a generated goodbye is offered, as the engine does
+        /// (dialog.c <c>sub_414E60</c>). The list is built once per node, so repeated calls return the
+        /// same lines. Empty once the conversation has ended.</summary>
         public List<DialogLine> Options()
         {
             var lines = new List<DialogLine>(_options.Count);
@@ -132,11 +176,10 @@ namespace Arcanum.Formats.Dialog
             if (index < 0) return false;
             Option picked = _options[index];
 
-            if (FinalSay) return End(-1);
-
             // sub_413130: an NPC that can no longer speak (stunned, asleep, killed, in a fight…) ends
-            // the conversation silently — no effect, no script hand-off.
-            if (_ctx != null && !_ctx.NpcCanSpeak) return End(-1);
+            // the conversation with no effect run — an ordinary end (reason 1, retail 0x413192), so the
+            // script is resumed after its SAT_DIALOG.
+            if (_ctx != null && !_ctx.NpcCanSpeak) return End(0);
 
             // sub_415BA0: the option's authored effect. It can take the conversation over entirely.
             DialogEffectResult r = DialogScriptEvaluator.RunEffect(picked.Line.Effect, _ctx);
@@ -167,23 +210,22 @@ namespace Arcanum.Formats.Dialog
                 return !_ended;
             }
 
-            // `fl` (engine end-reason 4): the NPC says that line, then the dialog ends — no script hand-off.
+            // `fl` (engine end reason 4): that line becomes the NPC's last word — its own effect runs, its
+            // text is built — and the dialog is over, with no script hand-off (retail 0x415EA7). A line
+            // that is not in the file leaves a blank.
             if (r.FinalSayLine >= 0)
             {
-                if (!_script.TryGet(r.FinalSayLine, out _)) return End(-1);
-                ShowNode(r.FinalSayLine, true);
-                if (_ended) return false;
-                FinalSay = true;
-                OfferGoodbyeOnly();
-                return true;
+                ShowNode(r.FinalSayLine, true, false);
+                return _ended ? false : EndOnCurrentReply();
             }
 
-            // sub_413130: an NPC that turned hostile during the exchange cuts it short.
+            // sub_413130: an NPC that turned hostile during the exchange cuts it short with its race's
+            // insult. A `co` just carried out is usually such a turn — ai_attack puts the PC on the NPC's
+            // enemy list, which makes ai_check_kos answer yes (retail 0x4A9913, ai.c:3467) — but the test
+            // is the real one: an NPC the PC leads, one whose SAP_WILL_KOS script says no, or one the
+            // attack could not touch goes on to the reply's own response.
             if (_ctx != null && !_ctx.NpcIsDead && _ctx.NpcIsHostile)
-            {
-                EndWithFinalSay(_ctx.GeneratedNpcRaceLine(1000));
-                return true;
-            }
+                return EndWithFinalSay(_ctx.GeneratedNpcRaceLine(1000));
 
             var previous = new List<Option>(_options);
             Dispatch(picked.Action, picked.Value, picked.Extra, picked, previous);
@@ -209,13 +251,13 @@ namespace Arcanum.Formats.Dialog
                 case ActEnd: End(0); break;
                 case ActEndScript: End(value); break;
                 case ActBarter:
-                {
-                    // The trade screen is the host's business; afterwards the dialog carries on at the
-                    // option's response value (sub_413130 with field_17E8 == 3).
-                    Response(value, out int a, out int v);
-                    Dispatch(a, v, 0, picked, previous);
+                    // dialog_ui_process_option case 3: the trade screen opens — and opening it leaves the
+                    // dialog mode, which ends the conversation with no script hand-off (inven_ui.c
+                    // sub_572510 → intgame_mode_set(MAIN) → dialog_ui_end_dialog; retail 0x572510,
+                    // 0x551B76). The option's response value is never followed.
+                    PostAction = DialogPostAction.Barter;
+                    End(-1);
                     break;
-                }
                 case ActPay: Pay(value, backAction, backValue, previous); break;
                 case ActOfferTraining: OfferTraining(ParseParams(picked.Payload), value); break;
                 case ActAskTrainingMoney:
@@ -285,7 +327,9 @@ namespace Arcanum.Formats.Dialog
 
         // ---- sub_414E60 / sub_416840: show a node ----
 
-        private void ShowNode(int line, bool runEffects)
+        // buildOptions = false for a line that is only said (an `fl` parting line, a line a script
+        // floats): the engine's sub_413A30 shows the line through sub_416840 alone.
+        private void ShowNode(int line, bool runEffects, bool buildOptions = true)
         {
             CurrentLine = line;
             _options.Clear();
@@ -293,7 +337,10 @@ namespace Arcanum.Formats.Dialog
 
             if (_script == null || !_script.TryGet(line, out DialogLine entry))
             {
+                // sub_416840 (retail 0x41686E): a blank reply. The engine leaves the previous node's
+                // option slots, emptied, to click; ours offers the generated goodbye.
                 SetReply(" ");
+                if (buildOptions) OfferGoodbyeOnly();
                 return;
             }
 
@@ -334,6 +381,7 @@ namespace Arcanum.Formats.Dialog
                 SetReply(entry.NpcSpeech(_ctx?.PcIsMale ?? true));
             }
 
+            if (!buildOptions) return;
             foreach (DialogLine raw in _script.OptionsFor(line, PlayerIq, _ctx))
                 BuildOption(raw, 0);
 
@@ -574,13 +622,8 @@ namespace Arcanum.Formats.Dialog
             if ((flags & 1) != 0)
             {
                 // "fl": say that line and end.
-                ShowNode(line, true);
-                if (!_ended)
-                {
-                    FinalSay = true;
-                    OfferGoodbyeOnly();
-                }
-
+                ShowNode(line, true, false);
+                if (!_ended) EndOnCurrentReply();
                 return true;
             }
 
@@ -891,7 +934,8 @@ namespace Arcanum.Formats.Dialog
             }
 
             SetReply(NpcGeneric(4500, 4599));
-            // The engine leaves these options' third field unset; the way back is this menu's response.
+            // Each headline option carries this menu's response as its way back (retail 0x41A7E3;
+            // arcanum-ce drops the store).
             foreach (int newspaper in older)
                 AddOption(_ctx.NewspaperHeadline(newspaper) ?? "", ActAskNewspaperMoney, newspaper, response);
             AddOption(PcGeneric(800, 899) ?? "Forget it.", a, v, 0);
@@ -928,12 +972,18 @@ namespace Arcanum.Formats.Dialog
             return option;
         }
 
-        // End reason 4: the NPC has the last word.
-        private void EndWithFinalSay(string reply)
+        // End reason 4: the NPC has the last word, and the conversation is over. Always false, for Pick.
+        private bool EndWithFinalSay(string reply)
         {
             SetReply(reply);
+            return EndOnCurrentReply();
+        }
+
+        private bool EndOnCurrentReply()
+        {
+            _options.Clear();
             FinalSay = true;
-            OfferGoodbyeOnly();
+            return End(-1);
         }
 
         private bool End(int scriptLine)

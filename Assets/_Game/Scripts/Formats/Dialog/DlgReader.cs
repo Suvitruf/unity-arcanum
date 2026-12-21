@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 
 namespace Arcanum.Formats.Dialog
@@ -19,7 +20,9 @@ namespace Arcanum.Formats.Dialog
     {
         private const int MaxFieldLength = 999; // dialog_parse_field's 1000-byte buffer
 
-        public static DialogScript Read(byte[] bytes)
+        public static DialogScript Read(byte[] bytes) => new DialogScript(ReadLines(bytes, null));
+
+        internal static SortedDictionary<int, DialogLine> ReadLines(byte[] bytes, BinaryWriter rules)
         {
             string text = Latin1(bytes);
             var lines = new SortedDictionary<int, DialogLine>();
@@ -43,10 +46,25 @@ namespace Arcanum.Formats.Dialog
                 if (!TryReadField(text, ref pos, out string effect)) break;
 
                 int num = Atoi(numStr);
-                lines[num] = new DialogLine(num, str, genderStr, iq, test, Atoi(responseStr), effect);
+                var line = new DialogLine(num, str, genderStr, iq, test, Atoi(responseStr), effect);
+                lines[num] = line;
+
+                // Length-prefixed fields retain record boundaries and the raw destination (even a
+                // misplaced action reads as zero). Speech is translatable. Service tokens and the
+                // third field of player replies carry instructions and must match exactly.
+                if (rules != null)
+                {
+                    rules.Write(numStr);
+                    rules.Write(line.IsToken ? str : "");
+                    rules.Write(line.IsNpcSpeech ? "" : genderStr);
+                    rules.Write(iqStr);
+                    rules.Write(test);
+                    rules.Write(responseStr);
+                    rules.Write(effect);
+                }
             }
 
-            return new DialogScript(lines);
+            return lines;
         }
 
         // Skips to the next '{' (ignoring stray text and // comments) and returns the text up to the

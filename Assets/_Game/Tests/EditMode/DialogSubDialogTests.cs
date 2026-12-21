@@ -27,6 +27,14 @@ namespace Arcanum.Formats.Tests
             public bool Met, CanTrain = true, Hostile, Dead, Surrendered, BadAssociates, CanUseSkill;
             public string Reputation;
 
+            public bool HostileOnceAttacked;
+
+            public new void StartCombat()
+            {
+                Fights++;
+                if (HostileOnceAttacked) Hostile = true;
+            }
+
             public new int NpcReaction => Reaction;
             public new void AdjustReaction(int delta) => Reaction += delta;
             public new int StoryState => Story;
@@ -37,7 +45,7 @@ namespace Arcanum.Formats.Tests
             public new bool AreaKnown(int id) => KnownAreas.Contains(id);
             public new void MarkAreaKnown(int id) => KnownAreas.Add(id);
             public new int SkillTraining(int skill) => TrainingTier;
-            public new void SetSkillTraining(int skill, int tier) => Trained.Add(skill);
+            public void SetSkillTraining(int skill, int tier) => Trained.Add(skill);
             public new string GeneratedPcLine(int lo, int hi) => lo == 900 ? "[%s Skill]" : lo == 1000 ? "[%s Spell]" : $"pc {lo}";
             public new string GeneratedNpcLine(int lo, int hi) => lo >= 700 && lo < 800 ? $"npc {lo} %d leagues" : $"npc {lo}";
 
@@ -217,10 +225,10 @@ namespace Arcanum.Formats.Tests
 
             var touchy = new Host { Reaction = 30 };
             convo = Open(touchy, "i:");
-            Assert.That(PickText(convo, "pcls 3000"), Is.True, "the NPC still gets its last word");
-            Assert.AreEqual("nrce 1000", convo.NpcText);
+            Assert.That(PickText(convo, "pcls 3000"), Is.False, "the insult is the end of it");
+            Assert.AreEqual("nrce 1000", convo.NpcText, "the NPC still gets its last word");
             Assert.That(convo.FinalSay, Is.True);
-            Assert.That(convo.Pick(convo.Options()[0]), Is.False);
+            Assert.That(convo.Options(), Is.Empty);
             Assert.AreEqual(-1, convo.EndScriptLine);
         }
 
@@ -267,6 +275,49 @@ namespace Arcanum.Formats.Tests
             DialogConversation final = Open(new Host { SpellFlags = 0x20000 }, "x", "g:1 20, 4 fl 160");
             Assert.AreEqual("Line one-sixty.", final.NpcText);
             Assert.That(final.FinalSay, Is.True);
+        }
+
+        // sub_4132A0: the line of an NPC spoken to with no conversation coming of it.
+        [Test]
+        public void GenericGreeting_IsTheGreetingWithNoDialogBehindIt()
+        {
+            Assert.AreEqual("ncls 10000", DialogConversation.GenericGreeting(new Host { Reaction = 50 }, false));
+            Assert.AreEqual("nrce 5000", DialogConversation.GenericGreeting(new Host { Reaction = 0, Met = true }, false));
+            Assert.AreEqual("ncls 16000", DialogConversation.GenericGreeting(new Host { Armor = 0 }, false), "underwear");
+            Assert.AreEqual("ncls 22000", DialogConversation.GenericGreeting(new Host { SpellFlags = 0x1 }, false), "invisible");
+            Assert.AreEqual("ncls 18000", DialogConversation.GenericGreeting(new Host { BadAssociates = true }, false));
+            Assert.AreEqual("", DialogConversation.GenericGreeting(null, false));
+        }
+
+        [Test]
+        public void GenericGreeting_OfTheSpeakersFollower_LeavesOutCompanySpellsAndDress()
+        {
+            var host = new Host { Armor = 0, SpellFlags = 0x1 | 0x20000 | 0x80000, BadAssociates = true, Met = true };
+            Assert.AreEqual("ncls 13000", DialogConversation.GenericGreeting(host, true));
+            // Death and surrender are asked all the same.
+            Assert.AreEqual("npc 1500", DialogConversation.GenericGreeting(new Host { Dead = true }, true));
+            Assert.AreEqual("npc 3000", DialogConversation.GenericGreeting(new Host { Surrendered = true }, true));
+        }
+
+        [Test]
+        public void BareCo_EndsOnTheNpcsLastWord_WhenTheAttackMadeItHostile()
+        {
+            // After ai_attack the hostility test of sub_413130 is asked for real: an NPC the attack has
+            // turned on the PC answers with race line 1000 (end reason 4); one it has not — a follower, a
+            // WILL_KOS veto — goes on to the reply's own response.
+            const string dlg = "{1}{Hello.}{}{}{}{0}{}\n{2}{Have at you!}{}{1}{}{5}{co}\n{5}{Still friends.}{}{}{}{0}{}\n";
+            var angry = new Host { HostileOnceAttacked = true };
+            var convo = new DialogConversation(DlgReader.Read(DialogFormatTests.Latin1(dlg)), 1, 20, angry);
+            Assert.That(convo.Pick(convo.Options()[0]), Is.False);
+            Assert.That(convo.FinalSay, Is.True);
+            Assert.AreEqual("nrce 1000", convo.NpcText);
+            Assert.AreEqual(1, angry.Fights);
+
+            var loyal = new Host();
+            convo = new DialogConversation(DlgReader.Read(DialogFormatTests.Latin1(dlg)), 1, 20, loyal);
+            Assert.That(convo.Pick(convo.Options()[0]), Is.True);
+            Assert.AreEqual(5, convo.CurrentLine);
+            Assert.AreEqual(1, loyal.Fights);
         }
 
         [Test]
