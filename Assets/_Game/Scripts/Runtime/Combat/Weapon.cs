@@ -1,4 +1,5 @@
 using Arcanum.Formats.Objects;
+using Arcanum.Runtime.World;
 
 namespace Arcanum.Runtime.Combat
 {
@@ -11,8 +12,7 @@ namespace Arcanum.Runtime.Combat
     /// <summary>
     /// A weapon's combat stats (from <c>OBJ_F_WEAPON_*</c>). A plain data model consumed by
     /// <see cref="CombatMath"/> — independent of how it's loaded. Unarmed/fist is represented by
-    /// <see cref="Unarmed"/> (range 1, melee, small normal damage). NOTE: real per-weapon parsing from
-    /// protos is pending a proto-field-walk fix (see Docs/Combat.md); build/test with explicit instances.
+    /// <see cref="Unarmed"/>. The attacker supplies natural or gauntlet damage at the time of the hit.
     /// </summary>
     public sealed class Weapon
     {
@@ -23,6 +23,8 @@ namespace Arcanum.Runtime.Combat
         public readonly int[] DamageMax = new int[DamageTypeCount]; // OBJ_F_WEAPON_DAMAGE_UPPER_IDX[type]
         public int BonusToHit;      // OBJ_F_WEAPON_BONUS_TO_HIT
         public int SpeedFactor;     // OBJ_F_WEAPON_SPEED_FACTOR (→ AP cost & recoil)
+        public int MagicSpeedAdjustment, MagicTechComplexity;
+        public bool Boomerangs;
         public int Range = 1;       // OBJ_F_WEAPON_RANGE (1 = melee)
         public int MinStrength;     // OBJ_F_WEAPON_MIN_STRENGTH
         public int AmmoType = 10000; // OBJ_F_WEAPON_AMMO_TYPE (10000 = none)
@@ -32,18 +34,20 @@ namespace Arcanum.Runtime.Combat
         public int SoundEffect;      // OBJ_F_SOUND_EFFECT — the weapon's authored sound bank (0 = material fallback)
         public int MaterialId;       // OBJ_F_MATERIAL — the melee-matrix hit-sound class
         public int Weight;           // OBJ_F_ITEM_WEIGHT — heavy-metal sound demotion threshold
+        public bool IsUnarmed;
+        public WorldObject SourceItem; // exact wielded instance for weapon script attachment points
 
         /// <summary>Needs ammo items to fire (bows/guns; thrown weapons and melee don't).</summary>
         public bool UsesAmmo => AmmoType != 10000;
 
         public bool IsRanged => Range > 1;
 
-        /// <summary>Bare hands: melee, range 1, light normal damage (engine unarmed: min = base−25 (≥1), max = base+5).</summary>
+        /// <summary>Bare hands: melee, range 1, baseline 1–5 normal and fatigue damage.</summary>
         public static Weapon Unarmed()
         {
-            var w = new Weapon { Skill = WeaponSkill.Melee, Range = 1, SpeedFactor = 10 };
-            w.DamageMin[(int)DamageType.Normal] = 1;
-            w.DamageMax[(int)DamageType.Normal] = 3;
+            var w = new Weapon { Skill = WeaponSkill.Melee, Range = 1, SpeedFactor = 10, IsUnarmed = true };
+            w.DamageMin[(int)DamageType.Normal] = w.DamageMin[(int)DamageType.Fatigue] = 1;
+            w.DamageMax[(int)DamageType.Normal] = w.DamageMax[(int)DamageType.Fatigue] = 5;
             return w;
         }
 
@@ -56,7 +60,10 @@ namespace Arcanum.Runtime.Combat
             var w = new Weapon
             {
                 BonusToHit = f.BonusToHit,
-                SpeedFactor = f.SpeedFactor > 0 ? f.SpeedFactor : 10,
+                SpeedFactor = f.SpeedFactor,
+                MagicSpeedAdjustment = f.MagicSpeedAdjustment,
+                MagicTechComplexity = f.MagicTechComplexity,
+                Boomerangs = (f.Flags & OwfBoomerangs) != 0,
                 Range = f.Range > 0 ? f.Range : 1,
                 MinStrength = f.MinStrength,
                 AmmoType = f.AmmoType,
@@ -76,8 +83,9 @@ namespace Arcanum.Runtime.Combat
         private static WeaponSkill ResolveSkill(WeaponFields f)
         {
             if ((f.Flags & OwfBoomerangs) != 0) return WeaponSkill.Throwing;
-            if (f.Range >= 3)
-                return f.MagicTechComplexity < 0 ? WeaponSkill.Firearms : WeaponSkill.Bow; // −complexity = tech
+            if (f.MagicTechComplexity < 0 && f.Range >= 3 && f.AmmoType >= 1 && f.AmmoType <= 3)
+                return WeaponSkill.Firearms;
+            if (f.AmmoType == 0) return WeaponSkill.Bow; // TIG_ART_AMMO_TYPE_ARROW
             return WeaponSkill.Melee;
         }
     }
