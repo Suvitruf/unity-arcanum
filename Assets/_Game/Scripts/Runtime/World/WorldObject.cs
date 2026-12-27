@@ -66,29 +66,34 @@ namespace Arcanum.Runtime.World
 
         private const uint OfFlat = 0x4;
         private const int FlatSortOffset = 10000;
+        private int _sortShift;
 
-        private bool _sortedFlat;
-
-        // object.c object_draw: every OF_FLAT object is drawn before the standing ones.
+        // object.c object_draw: every OF_FLAT object is drawn before the standing ones. Blood is also
+        // OSCF_UNDER_ALL, matched by prototype because that flag may come from a missing proto file.
+        private bool IsPoolOfBlood => PrototypeNumber == ArcanumSectorDemo.PoolOfBloodPrototype;
         private bool LiesFlat => IsDead || (ObjectFlags & OfFlat) != 0;
 
         internal void SortAt(int order)
         {
             if (!View) return;
             View.sortingOrder = order;
-            _sortedFlat = false;
+            _sortShift = 0;
             RefreshSortBand();
         }
 
         internal void RefreshSortBand()
         {
-            if (!View || _sortedFlat == LiesFlat) return;
-            _sortedFlat = LiesFlat;
-            View.sortingOrder += _sortedFlat ? -FlatSortOffset : FlatSortOffset;
+            if (!View) return;
+            int order = View.sortingOrder - _sortShift;
+            // Flat objects take the odd orders, leaving each tile the even one below them for its blood.
+            int shift = IsPoolOfBlood ? (Tile.x + Tile.y) * 2 - FlatSortOffset - order
+                : LiesFlat ? ((order - 1) | 1) - order - FlatSortOffset : 0;
+            View.sortingOrder += shift - _sortShift;
+            _sortShift = shift;
         }
 
         // Picking ignores the band: a body keeps its click priority over the scenery around it.
-        internal int PickDepth => View.sortingOrder + (_sortedFlat ? FlatSortOffset : 0);
+        internal int PickDepth => View.sortingOrder - _sortShift;
 
         private Sprite _icon;
         private string _iconPath;
