@@ -34,6 +34,8 @@ namespace Arcanum.Runtime.Controls
         OrderBackOff,       // F5    and the fallback goal is refused for a PC)
         OrderFollow,        // F6
         OpenInventory,      // I — the inventory, and shut again (intgame.c:2531, retail 0x54C68C)
+        ZoomIn,             // = (keypad + too) — one whole zoom level closer
+        ZoomOut,            // - (keypad - too) — one whole zoom level farther
     }
 
     /// <summary>Modal input layers, most-recently-pushed on top. Only the top context's polls succeed —
@@ -107,6 +109,8 @@ namespace Arcanum.Runtime.Controls
             (GameAction.OrderBackOff, KeyCode.F5),
             (GameAction.OrderFollow, KeyCode.F6),
             (GameAction.OpenInventory, KeyCode.I),
+            (GameAction.ZoomIn, KeyCode.Equals),
+            (GameAction.ZoomOut, KeyCode.Minus),
         };
 
         // Actions that answer only while Shift is held — the debug toggles, kept off the keys the game
@@ -123,10 +127,12 @@ namespace Arcanum.Runtime.Controls
         /// <summary>The action's key counts only with Shift held (shown as "Shift+key").</summary>
         public static bool NeedsShift(GameAction action) => ShiftChords.Contains(action);
 
-        // Fixed alternates (not rebindable, never conflict-checked): EndTurn also accepts keypad enter.
+        // Fixed alternates (not rebindable): EndTurn also accepts keypad enter, the zoom keys the keypad's + and -.
         private static readonly Dictionary<GameAction, KeyCode> Alternates = new Dictionary<GameAction, KeyCode>
         {
             { GameAction.EndTurn, KeyCode.KeypadEnter },
+            { GameAction.ZoomIn, KeyCode.KeypadPlus },
+            { GameAction.ZoomOut, KeyCode.KeypadMinus },
         };
 
         public InputMap(IKeySource keys, IKeyBindingStore store)

@@ -192,6 +192,8 @@ one notch of the wheel scrolls a list by exactly its `ScrollRect.scrollSensitivi
 | `ToggleCombatMode` | Tab | Turn-based mode |
 | `EndTurn` | Enter (keypad Enter always works too) | End turn |
 | `RecenterCamera` | Space | Centre on party |
+| `ZoomIn` | = (keypad + also works) | Zoom in one whole level |
+| `ZoomOut` | - (keypad - also works) | Zoom out one whole level |
 | `QuickSave` | F7 | Quick save (the original's key) |
 | `QuickLoad` | F9 | Quick load: back to the last save |
 | `Rest` | S | Sleep / wait menu (the original's key) |

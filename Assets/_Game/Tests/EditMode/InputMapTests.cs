@@ -214,6 +214,20 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void ZoomSitsOnEqualsAndMinusWithTheKeypadAsAlternate()
+        {
+            var (map, keys, _) = Make();
+            Assert.That(map.BindingOf(GameAction.ZoomIn), Is.EqualTo(KeyCode.Equals));
+            Assert.That(map.BindingOf(GameAction.ZoomOut), Is.EqualTo(KeyCode.Minus));
+            keys.DownKeys.Add(KeyCode.KeypadPlus);
+            Assert.That(map.Down(GameAction.ZoomIn), Is.True);
+            Assert.That(map.Down(GameAction.ZoomOut), Is.False);
+            keys.DownKeys.Clear();
+            keys.DownKeys.Add(KeyCode.KeypadMinus);
+            Assert.That(map.Down(GameAction.ZoomOut), Is.True);
+        }
+
+        [Test]
         public void Held_IsContextGatedToo()
         {
             var (map, keys, _) = Make();
