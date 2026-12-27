@@ -1041,9 +1041,7 @@ namespace Arcanum.Runtime.World
             Vector3 p = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
             transform.localPosition = p;
             int gx = Mathf.RoundToInt(_pos.x), gy = Mathf.RoundToInt(_pos.y);
-            int order = (gx + gy) * 2 + 2; // +2: sort in front of static objects on the same depth line
-            if (_body) _body.SortAt(order);
-            else _sr.sortingOrder = order;
+            _body.SortAt((gx + gy) * 2 + 2); // +2: sort in front of static objects on the same depth line
         }
     }
 }
