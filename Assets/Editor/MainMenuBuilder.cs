@@ -82,11 +82,13 @@ namespace Arcanum.Editor.UI
             Toggle extraCombatHud = LabeledToggle(optionsPage.transform, "Extra combat HUD", Row(10));
             // Interface choice (client-side, default OFF = the original interface — UiSkinSettings).
             Toggle modernUi = LabeledToggle(optionsPage.transform, "Modern interface (on next load)", Row(11));
-            (Button controls, _) = TextButton("Controls", optionsPage.transform, 355, 444, "Controls", 22, 130);
-            (Button back, _) = TextButton("Back", optionsPage.transform, 480, 444, "Back", 22, 90);
+            (Button controls, _) = TextButton("Controls", optionsPage.transform, 335, 444, "Controls", 20, 90);
+            (Button display, _) = TextButton("Display", optionsPage.transform, 420, 444, "Display", 20, 74);
+            (Button back, _) = TextButton("Back", optionsPage.transform, 495, 444, "Back", 20, 54);
             optionsPage.SetActive(false);
 
             ControlsPage controlsPage = BuildControlsPage(rt, out Button controlsBack);
+            DisplayPage displayPage = BuildDisplayPage(rt, out Button displayBack);
 
             var win = root.AddComponent<MainMenuWindow>();
             var so = new SerializedObject(win);
@@ -118,6 +120,9 @@ namespace Arcanum.Editor.UI
             so.FindProperty("_controlsPage").objectReferenceValue = controlsPage;
             so.FindProperty("_controlsBtn").objectReferenceValue = controls;
             so.FindProperty("_controlsBackBtn").objectReferenceValue = controlsBack;
+            so.FindProperty("_displayPage").objectReferenceValue = displayPage;
+            so.FindProperty("_displayBtn").objectReferenceValue = display;
+            so.FindProperty("_displayBackBtn").objectReferenceValue = displayBack;
             so.FindProperty("_statusText").objectReferenceValue = status;
             so.FindProperty("Background").objectReferenceValue = bg.GetComponent<Image>();
             BuildSlots(rt, so);
@@ -204,6 +209,34 @@ namespace Arcanum.Editor.UI
             field.characterLimit = 23;
             Bind("SaveName", field);
             page.SetActive(false);
+        }
+
+        // The window size (not in the original game): a drop-down of the sizes the screen offers, a
+        // fullscreen box and Back.
+        private static DisplayPage BuildDisplayPage(RectTransform root, out Button back)
+        {
+            var page = Child("DisplayPage", root, typeof(RectTransform));
+            Place((RectTransform)page.transform, 0, 0, 800, 600);
+            TMP_Text title = Label("Title", page.transform, 410, 120, 300, 34, 28);
+            title.alignment = TextAlignmentOptions.Center;
+            title.text = "Display";
+            title.color = Gold;
+
+            TMP_Text sizeLabel = Label("ResolutionLabel", page.transform, 410, 190, 300, 20, 16);
+            sizeLabel.alignment = TextAlignmentOptions.Center;
+            sizeLabel.text = "Resolution";
+            TMP_Dropdown size = Dropdown("Resolution", page.transform, 410 - 100, 216, 200, 24, 6);
+            Toggle fullscreen = LabeledToggle(page.transform, "Fullscreen", 262);
+
+            (back, _) = TextButton("Back", page.transform, 410, 444, "Back", 22, 90);
+
+            var display = page.AddComponent<DisplayPage>();
+            var so = new SerializedObject(display);
+            so.FindProperty("ResolutionChoice").objectReferenceValue = size;
+            so.FindProperty("FullscreenToggle").objectReferenceValue = fullscreen;
+            so.ApplyModifiedProperties();
+            page.SetActive(false);
+            return display;
         }
 
         // The key list (not in the original game): the touch screen's choice on top, a scrolled column
