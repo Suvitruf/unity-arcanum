@@ -177,7 +177,7 @@ namespace Arcanum.Runtime.World
         {
             transform.localPosition = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
             int gx = Mathf.RoundToInt(_pos.x), gy = Mathf.RoundToInt(_pos.y);
-            if (_self.View) _self.View.sortingOrder = (gx + gy) * 2 + 1;
+            _self.SortAt((gx + gy) * 2 + 1);
         }
     }
 }

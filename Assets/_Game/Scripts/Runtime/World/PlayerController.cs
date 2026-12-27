@@ -24,6 +24,7 @@ namespace Arcanum.Runtime.World
         private System.Func<int, int, bool> _isWalkable;
         private Camera _cam;
         private SpriteRenderer _sr;
+        private WorldObject _body;
         private SpriteFrameAnimator _anim;
         private float _ppu;
         private uint _baseArtId;
@@ -70,6 +71,7 @@ namespace Arcanum.Runtime.World
             _world = world; _cam = cam; _ppu = ppu; _baseArtId = baseArtId;
             _pos = startTile; _prevTile = startTile;
             _sr = GetComponent<SpriteRenderer>();
+            _body = GetComponent<WorldObject>();
             _anim = gameObject.AddComponent<SpriteFrameAnimator>();
             SetClip(AnimStand);
             Reposition();
@@ -1039,7 +1041,9 @@ namespace Arcanum.Runtime.World
             Vector3 p = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
             transform.localPosition = p;
             int gx = Mathf.RoundToInt(_pos.x), gy = Mathf.RoundToInt(_pos.y);
-            _sr.sortingOrder = (gx + gy) * 2 + 2; // +2: sort in front of static objects on the same depth line
+            int order = (gx + gy) * 2 + 2; // +2: sort in front of static objects on the same depth line
+            if (_body) _body.SortAt(order);
+            else _sr.sortingOrder = order;
         }
     }
 }

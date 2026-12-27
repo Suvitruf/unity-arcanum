@@ -56,6 +56,35 @@ namespace Arcanum.Formats.Tests
             }
         }
 
+        [TestCase(true, 0u)]
+        [TestCase(false, 0x4u)]
+        public void DeadAndFlatObjectsSortUnderStandingOnesUntilTheyRise(bool dead, uint flags)
+        {
+            var obj = new GameObject("body").AddComponent<WorldObject>();
+            obj.View = obj.gameObject.AddComponent<SpriteRenderer>();
+            try
+            {
+                obj.IsDead = dead;
+                obj.ObjectFlags = flags;
+                obj.SortAt(42);
+                obj.RefreshSortBand();
+                Assert.That(obj.View.sortingOrder, Is.EqualTo(42 - 10000));
+                Assert.That(obj.PickDepth, Is.EqualTo(42));
+
+                obj.SortAt(44);
+                Assert.That(obj.View.sortingOrder, Is.EqualTo(44 - 10000));
+
+                obj.IsDead = false;
+                obj.ObjectFlags = 0;
+                obj.RefreshSortBand();
+                Assert.That(obj.View.sortingOrder, Is.EqualTo(44));
+            }
+            finally
+            {
+                Object.DestroyImmediate(obj.gameObject);
+            }
+        }
+
         [Test]
         public void BatchedDeparturePreservesOrderAcrossTransfersAndReentry()
         {

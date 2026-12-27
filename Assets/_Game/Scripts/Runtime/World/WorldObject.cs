@@ -63,6 +63,33 @@ namespace Arcanum.Runtime.World
         public int DescriptionIndex;     // OBJ_F_DESCRIPTION — distinct from the script-facing name index
         public int PrototypeNumber;
         public SpriteRenderer View;
+
+        private const uint OfFlat = 0x4;
+        private const int FlatSortOffset = 10000;
+
+        private bool _sortedFlat;
+
+        // object.c object_draw: every OF_FLAT object is drawn before the standing ones.
+        private bool LiesFlat => IsDead || (ObjectFlags & OfFlat) != 0;
+
+        internal void SortAt(int order)
+        {
+            if (!View) return;
+            View.sortingOrder = order;
+            _sortedFlat = false;
+            RefreshSortBand();
+        }
+
+        internal void RefreshSortBand()
+        {
+            if (!View || _sortedFlat == LiesFlat) return;
+            _sortedFlat = LiesFlat;
+            View.sortingOrder += _sortedFlat ? -FlatSortOffset : FlatSortOffset;
+        }
+
+        // Picking ignores the band: a body keeps its click priority over the scenery around it.
+        internal int PickDepth => View.sortingOrder + (_sortedFlat ? FlatSortOffset : 0);
+
         private Sprite _icon;
         private string _iconPath;
         private Art.ArtCache _iconArt;
