@@ -10,6 +10,9 @@ namespace Arcanum.Runtime.World
     {
         public const int Walk = 1, StealthWalk = 3, Run = 6;
 
+        /// <summary>Tiles in a second, for a clip that does not say.</summary>
+        internal const float WalkSpeed = 4f, RunSpeed = 7f;
+
         // sub_42B940 (anim.c:8450) and the other run gates: from the "significant" load on — 60% of the
         // carry weight — a critter only walks.
         public static bool CanRun(WorldObject actor, Critter critter)

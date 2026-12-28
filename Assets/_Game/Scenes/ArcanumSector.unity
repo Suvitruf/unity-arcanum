@@ -526,7 +526,6 @@ MonoBehaviour:
   ShadowStrength: 0.6
   SceneryBrightness: 0.6
   HideProjectiles: 1
-  RoofScreenOffset: {x: -120, y: -200}
   BackgroundColor: {r: 0.04, g: 0.04, b: 0.06, a: 1}
   LogPortals: 0
   FloatTextHeight: 1.5

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Arcanum.Runtime.Art;
 using Unity.Profiling;
 using UnityEngine;
 
@@ -12,18 +13,37 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public sealed class WorldState
     {
+        /// <summary>What its objects know of it.</summary>
+        internal System.WeakReference<WorldState> Link { get; }
+
+        public WorldState() => Link = new System.WeakReference<WorldState>(this);
+
         private static readonly ProfilerMarker HoverMarker = new ProfilerMarker("Arcanum.Sector.Hover");
         private readonly Dictionary<Vector2Int, List<WorldObject>> _pickBuckets = new Dictionary<Vector2Int, List<WorldObject>>();
         private long _nextPickOrder;
         private static readonly ProfilerMarker RemoveObjectMarker = new ProfilerMarker("Arcanum.Sector.RemoveObject");
 
         internal System.Func<WorldObject, int, int> StatAdjustment;
+
+        /// <summary>Which points of a picture are drawn. Unknown, its whole rectangle is.</summary>
+        internal SpriteShapes Shapes { get; set; }
+
+        /// <summary>Whether a roof is drawn at a point of the world: the pointer picks nothing under one.</summary>
+        internal System.Func<Vector3, bool> IsRoofAt;
+
+        /// <summary>An object has come to a tile, into the world or from another one.</summary>
+        internal event PlacedHandler Placed;
+
+        /// <param name="isAsStored">It comes with its sector, as the map or the save has it.</param>
+        internal delegate void PlacedHandler(WorldObject body, Vector2Int tile, bool isAsStored);
+
         private readonly List<WorldObject> _objects = new List<WorldObject>();
         private readonly List<WorldObject> _groundItems = new List<WorldObject>();
         internal IReadOnlyList<WorldObject> GroundItems => _groundItems;
         private readonly List<WorldObject> _lightEmitters = new List<WorldObject>();
         internal IReadOnlyList<WorldObject> LightEmitters => _lightEmitters;
         internal int LightRevision { get; private set; }
+        private readonly Dictionary<Vector2Int, int> _fixtureRevisions = new Dictionary<Vector2Int, int>();
         private readonly Dictionary<Vector2Int, List<WorldObject>> _byTile = new Dictionary<Vector2Int, List<WorldObject>>();
         private readonly Dictionary<Vector2Int, List<WorldObject>> _sectorCritters = new Dictionary<Vector2Int, List<WorldObject>>();
         private WorldObject _sectorPlayer;
@@ -90,7 +110,7 @@ namespace Arcanum.Runtime.World
         private void CompactObjects()
         {
             if (!_needsCompaction) return;
-            using (RemoveObjectMarker.Auto()) _objects.RemoveAll(o => o.IndexedWorld != this);
+            using (RemoveObjectMarker.Auto()) _objects.RemoveAll(o => !o.IsIndexedBy(this));
             _needsCompaction = false;
         }
 
@@ -100,9 +120,10 @@ namespace Arcanum.Runtime.World
         public int MaxX => _maxX;
         public int MaxY => _maxY;
 
-        public void Register(WorldObject o)
+        /// <param name="isAsStored">See <see cref="PlacedHandler"/>.</param>
+        public void Register(WorldObject o, bool isAsStored = false)
         {
-            if (o.IndexedWorld == this) return;
+            if (o.IsIndexedBy(this)) return;
             o.IndexedWorld?.Deregister(o);
             CompactObjects();
             o.IndexedWorld = this;
@@ -116,14 +137,45 @@ namespace Arcanum.Runtime.World
                 LightRevision++;
             }
             AddToIndex(o, o.Tile);
+            NoteFixture(o);
             if (IsCritter(o)) AttachCritter(o, SectorOf(o.Tile.x, o.Tile.y));
+            Placed?.Invoke(o, o.Tile, isAsStored);
+        }
+
+        // Walls, doors, scenery and containers: they stand where they were put.
+        internal static bool IsFixture(WorldObject obj)
+            => obj.Type is Formats.Objects.ObjectType.Wall or Formats.Objects.ObjectType.Portal or Formats.Objects.ObjectType.Scenery
+                or Formats.Objects.ObjectType.Container;
+
+        /// <summary>Grows with every change among the fixtures of a sector: one came, went or moved, was hidden or
+        /// shown, or looks different.</summary>
+        internal int FixtureRevision(Vector2Int sector) => _fixtureRevisions.TryGetValue(sector, out int revision) ? revision : 0;
+
+        /// <summary>To be told when an object changes its looks. Of interest for fixtures only.</summary>
+        internal void NoteFixture(WorldObject obj)
+        {
+            if (obj.IsIndexedBy(this) && IsFixture(obj)) NoteFixtures(SectorOf(obj.Tile.x, obj.Tile.y));
+        }
+
+        private void NoteFixtures(Vector2Int sector) => _fixtureRevisions[sector] = FixtureRevision(sector) + 1;
+
+        internal void CollectFixtures(Vector2Int sector, List<WorldObject> result)
+        {
+            const int side = SectorSize / 8; // of the buckets
+            for (int y = sector.y * side; y < (sector.y + 1) * side; y++)
+                for (int x = sector.x * side; x < (sector.x + 1) * side; x++)
+                {
+                    if (!_pickBuckets.TryGetValue(new Vector2Int(x, y), out List<WorldObject> bucket)) continue;
+                    foreach (WorldObject obj in bucket)
+                        if (IsFixture(obj)) result.Add(obj);
+                }
         }
 
         internal static bool IsGroundItemOrPile(WorldObject obj)
-            => ArcanumSectorDemo.IsItem(obj.Type)
-               || (obj.Type == Formats.Objects.ObjectType.Container && obj.PrototypeNumber == ArcanumSectorDemo.JunkPilePrototype);
+            => Interaction.IsItemType(obj.Type)
+               || (obj.Type == Formats.Objects.ObjectType.Container && obj.PrototypeNumber == WorldObject.JunkPilePrototype);
 
-        private static bool IsCritter(WorldObject obj) => obj.Type == Formats.Objects.ObjectType.Pc || obj.Type == Formats.Objects.ObjectType.Npc;
+        internal static bool IsCritter(WorldObject obj) => obj.Type == Formats.Objects.ObjectType.Pc || obj.Type == Formats.Objects.ObjectType.Npc;
 
         private void AttachCritter(WorldObject obj, Vector2Int sector)
         {
@@ -199,7 +251,16 @@ namespace Arcanum.Runtime.World
         private void AddToIndex(WorldObject o, Vector2Int tile)
         {
             if (!_byTile.TryGetValue(tile, out var list)) { list = new List<WorldObject>(); _byTile[tile] = list; }
-            list.Add(o);
+            DrawOrder.Insert(list, o, tile);
+        }
+
+        /// <summary>To be told when a body lies down or gets up again (<c>object_toggle_flat</c>, 0x4430B0): what lies on
+        /// a tile comes before what stands there.</summary>
+        internal void Relist(WorldObject o)
+        {
+            if (!o.IsIndexedBy(this)) return;
+            RemoveFromIndex(o, o.Tile);
+            AddToIndex(o, o.Tile);
         }
 
         private void RemoveFromIndex(WorldObject o, Vector2Int tile)
@@ -220,8 +281,17 @@ namespace Arcanum.Runtime.World
             }
             RemoveFromIndex(o, from);
             AddToIndex(o, to);
-            if (!IsCritter(o)) return;
+            Placed?.Invoke(o, to, false);
+            bool isFixture = IsFixture(o);
+            if (!isFixture && !IsCritter(o)) return;
             Vector2Int oldSector = SectorOf(from.x, from.y), newSector = SectorOf(to.x, to.y);
+            if (isFixture)
+            {
+                NoteFixtures(oldSector);
+                NoteFixtures(newSector);
+                return;
+            }
+
             if (oldSector == newSector) return;
             DetachCritter(o, oldSector);
             AttachCritter(o, newSector);
@@ -230,8 +300,9 @@ namespace Arcanum.Runtime.World
         /// <summary>Remove an object (sector unload). Reverses <see cref="Register"/> + <see cref="RegisterByOid"/>.</summary>
         public void Deregister(WorldObject o)
         {
-            if (o.IndexedWorld == this)
+            if (o.IsIndexedBy(this))
             {
+                NoteFixture(o);
                 RemovePick(o, Bucket(o.Tile));
                 o.IndexedWorld = null;
                 if (_removalDepth > 0) _needsCompaction = true;
@@ -266,7 +337,8 @@ namespace Arcanum.Runtime.World
             return _sightTile;
         }
 
-        /// <summary>Objects whose tile is exactly <paramref name="tile"/> (null if none).</summary>
+        /// <summary>Objects whose tile is exactly <paramref name="tile"/> (null if none), in the order of the original's
+        /// list of a tile, the one they are drawn in.</summary>
         public List<WorldObject> ObjectsAt(Vector2Int tile) => _byTile.TryGetValue(tile, out var l) ? l : null;
 
         /// <summary>Index any object (map or inventory) by its OID, for parent/inventory linking.</summary>
@@ -283,13 +355,81 @@ namespace Arcanum.Runtime.World
         // hotspot and extend mostly upward, so the window is wider above (Up) than below (Down).
         private const float CullHalfW = 4f, CullUp = 6f, CullDown = 3f;
 
-        /// <summary>Top-most object whose sprite bounds contain <paramref name="world"/> (for hover/click), or null.
-        /// <paramref name="passesThrough"/> names more objects the pointer goes through for this pick, the
-        /// way the engine's picker sets <c>OF_CLICK_THROUGH</c> for the length of one (target.c
-        /// <c>sub_4F28A0</c>): what is behind them is picked.</summary>
-        public WorldObject ObjectUnder(Vector3 world, System.Func<WorldObject, bool> passesThrough = null)
+        /// <summary>What the pointer is on, or null. The top-most thing drawn there counts (<c>sub_43D9F0</c>), unless a roof is.
+        /// Where there is none, or one that is no target, it is the first that is one of those that stand on the tile, which
+        /// need not be the tile of the thing (<c>sub_4F28A0</c>, 0x4F28A0). The player is among them.</summary>
+        /// <param name="passesThrough">What the pointer goes through, to the thing behind it: OF_CLICK_THROUGH, which the
+        /// original sets for the length of one pick.</param>
+        /// <param name="isTarget">What counts. Something else hides what is behind it all the same, as a wall does.</param>
+        /// <param name="isFinger">For one the whole rectangle of a picture will do when nothing is drawn at the point.</param>
+        public WorldObject ObjectUnder(Vector3 world, System.Func<WorldObject, bool> passesThrough = null,
+            System.Func<WorldObject, bool> isTarget = null, bool isFinger = false)
         {
             using var sample = HoverMarker.Auto();
+            WorldObject drawn = IsRoofAt != null && IsRoofAt(world) ? null : TopmostAt(world, passesThrough, isFinger ? Hit.Rectangle : Hit.Near);
+            return drawn && (isTarget == null || isTarget(drawn))
+                ? drawn
+                : StandingOn(IsoProjection.WorldToTile(world, PixelsPerUnit), passesThrough, isTarget);
+        }
+
+        // sub_43D9F0 begins with the nearest row, with the last tile of it and with the end of the tile's list. OF_FLAT counts
+        // only in the list: a corpse is found under the bush of a farther tile, though the bush is drawn over it.
+        private static bool IsFartherThan(WorldObject body, WorldObject other)
+        {
+            Vector2Int at = body.DrawnOn, otherAt = other.DrawnOn;
+            if (at.y != otherAt.y) return at.y < otherAt.y;
+            if (at.x != otherAt.x) return at.x < otherAt.x;
+            if (body.IsFlat != other.IsFlat) return body.IsFlat;
+            return body.TilePlace == other.TilePlace ? body.PickOrder < other.PickOrder : body.TilePlace < other.TilePlace;
+        }
+
+        private static bool CanPick(WorldObject body, System.Func<WorldObject, bool> passesThrough)
+            => body && !body.ClickThrough && !body.IsSeenThrough && body.IsThereToPick && !body.View.forceRenderingOff
+                && body.gameObject.activeInHierarchy && (passesThrough == null || !passesThrough(body));
+
+        private WorldObject StandingOn(Vector2Int tile, System.Func<WorldObject, bool> passesThrough, System.Func<WorldObject, bool> isTarget)
+        {
+            if (ObjectsAt(tile) is List<WorldObject> here)
+                foreach (WorldObject body in here)
+                    if (body.Type != Formats.Objects.ObjectType.Wall && CanPick(body, passesThrough) && (isTarget == null || isTarget(body))) return body;
+            bool isPlayer = tile == _sectorPlayerTile && CanPick(_sectorPlayer, passesThrough) && (isTarget == null || isTarget(_sectorPlayer));
+            return isPlayer ? _sectorPlayer : null;
+        }
+
+        // How well the pointer meets a picture. A better hit counts before a picture that is drawn over it.
+        private enum Hit { None, Rectangle, Near, Drawn }
+
+        // sub_43D9F0 asks around the point too when nothing is drawn right there. In retail it never does: the argument that
+        // says so is overwritten with the flags of the first object (0x43DBB5).
+        private const int Reach = 2;
+
+        private Hit HitOf(WorldObject body, Vector3 point)
+        {
+            Bounds bounds = body.PictureBounds;
+            float reach = Reach / PixelsPerUnit;
+            if (point.x < bounds.min.x - reach || point.x > bounds.max.x + reach ||
+                point.y < bounds.min.y - reach || point.y > bounds.max.y + reach) return Hit.None;
+            Sprite picture = body.View.sprite;
+            if (!picture) return Hit.None;
+
+            // The pixel of the picture, counted from its upper left corner.
+            Vector3 at = body.View.transform.InverseTransformPoint(point - body.PictureShift) * picture.pixelsPerUnit;
+            Vector2 size = picture.rect.size, pivot = picture.pivot;
+            float x = (body.View.flipX ? -at.x : at.x) + pivot.x, y = size.y - pivot.y - at.y;
+            float step = 1f / body.DrawnScale; // of a small creature one point of the screen takes several of the picture
+            bool IsDrawn(float px, float py)
+                => Shapes != null ? Shapes.IsDrawn(picture, Mathf.FloorToInt(px), Mathf.FloorToInt(py)) : px >= 0 && py >= 0 && px < size.x && py < size.y;
+
+            if (IsDrawn(x, y)) return Hit.Drawn;
+            if (body.Type == Formats.Objects.ObjectType.Wall) return Hit.None;
+            for (int dy = -Reach; dy <= Reach; dy++)
+                for (int dx = -Reach; dx <= Reach; dx++)
+                    if (IsDrawn(x + dx * step, y + dy * step)) return Hit.Near;
+            return x >= 0 && y >= 0 && x < size.x && y < size.y ? Hit.Rectangle : Hit.None;
+        }
+
+        private WorldObject TopmostAt(Vector3 world, System.Func<WorldObject, bool> passesThrough, Hit least)
+        {
             // The inverse projection is affine. The four corners bound every tile origin
             // that can pass the original screen-space cull, including the asymmetric Y range.
             float left = world.x - CullHalfW, right = world.x + CullHalfW;
@@ -298,7 +438,15 @@ namespace Arcanum.Runtime.World
             Vector2Int first = Bucket(new Vector2Int(Tile(right, top).x - 1, Tile(left, top).y - 1));
             Vector2Int last = Bucket(new Vector2Int(Tile(left, bottom).x + 1, Tile(right, bottom).y + 1));
             WorldObject best = null;
-            int bestOrder = int.MinValue;
+            Hit bestHit = Hit.None;
+            void Consider(WorldObject o, Hit enough)
+            {
+                Hit hit = HitOf(o, world);
+                if (hit < enough || hit < bestHit || (best && hit == bestHit && !IsFartherThan(best, o))) return;
+                best = o;
+                bestHit = hit;
+            }
+
             for (int y = first.y; y <= last.y; y++)
                 for (int x = first.x; x <= last.x; x++)
                 {
@@ -309,16 +457,11 @@ namespace Arcanum.Runtime.World
                         Vector3 at = IsoProjection.TileToWorld(o.Tile.x, o.Tile.y, PixelsPerUnit);
                         if (world.x < at.x - CullHalfW || world.x > at.x + CullHalfW ||
                             world.y < at.y - CullDown || world.y > at.y + CullUp) continue;
-                        if (!o || o.ClickThrough || !o.View || !o.View.enabled || !o.gameObject.activeInHierarchy) continue;
-                        if (passesThrough != null && passesThrough(o)) continue;
-                        Bounds b = o.View.bounds;
-                        if (world.x < b.min.x || world.x > b.max.x || world.y < b.min.y || world.y > b.max.y) continue;
-                        int order = o.PickDepth;
-                        if (order < bestOrder || (order == bestOrder && best && best.PickOrder > o.PickOrder)) continue;
-                        bestOrder = order;
-                        best = o;
+                        if (CanPick(o, passesThrough)) Consider(o, least);
                     }
                 }
+            // A finger beside the player means the ground there.
+            if (CanPick(_sectorPlayer, passesThrough)) Consider(_sectorPlayer, Hit.Near);
             return best;
         }
 

@@ -10,18 +10,10 @@ namespace Arcanum.Runtime.World
     public sealed partial class ArcanumSectorDemo
     {
         public ActorTraversal MovementFor(WorldObject actor, bool ignoreCritters)
-        {
-            if (!actor) return new ActorTraversal(this, actor, ignoreCritters);
-            ActorTraversal traversal = ignoreCritters ? actor.IgnoringTraversal : actor.BlockingTraversal;
-            if (traversal != null && traversal.World == this) return traversal;
-            traversal = new ActorTraversal(this, actor, ignoreCritters);
-            if (ignoreCritters) actor.IgnoringTraversal = traversal;
-            else actor.BlockingTraversal = traversal;
-            return traversal;
-        }
+            => _controllers.TraversalOf(this, actor, ignoreCritters);
 
         // ai_attempt_open_portal, including SAP_UNLOCK before ordinary lock and key checks.
-        internal bool MayUnlockPortal(WorldObject actor, WorldObject door, int direction)
+        public bool MayUnlockPortal(WorldObject actor, WorldObject door, int direction)
         {
             if (!door || door.Type != ObjectType.Portal) return false;
             if (ObjectBreakage.IsBusted(door)) return true;
@@ -102,7 +94,7 @@ namespace Arcanum.Runtime.World
         private bool TryTerrainType(Vector2Int tile, out int type)
         {
             type = 0;
-            if (!_terrainTiles.TryGetValue(WorldState.SectorOf(tile.x, tile.y), out uint[] tiles)) return false;
+            if (!_map.Ground.TryGetValue(WorldState.SectorOf(tile.x, tile.y), out uint[] tiles)) return false;
             Vector2Int offset = WorldState.OffsetInSector(tile.x, tile.y);
             type = TileArtId.TileType(tiles[offset.y * WorldState.SectorSize + offset.x]);
             return true;

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
-using UnityEngine;
+using Arcanum.Formats.Art;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
+using Arcanum.Runtime.Combat;
+using UnityEngine;
 
 namespace Arcanum.Runtime.World
 {
@@ -17,33 +19,157 @@ namespace Arcanum.Runtime.World
         [SerializeField] private Vector2Int RenderTile;
         private static long _nextCreationOrder;
         internal long CreationOrder { get; } = System.Threading.Interlocked.Increment(ref _nextCreationOrder);
-        internal FollowerController FollowerMovement { get; set; }
-        internal Combat.NpcCombatant ActiveCombatant { get; set; }
-        internal WorldState StatWorld { get; set; }
-        internal WorldState IndexedWorld { get; set; }
+        // Of the worlds it only knows where to find them: whoever keeps one object does not keep all the others.
+        private System.WeakReference<WorldState> _index, _statIndex;
+
+        /// <summary>The world it is listed in, by its tile. Null for the player and for what is carried.</summary>
+        internal WorldState IndexedWorld
+        {
+            get => _index != null && _index.TryGetTarget(out WorldState world) ? world : null;
+            set => _index = value?.Link;
+        }
+
+        internal bool IsIndexedBy(WorldState world) => ReferenceEquals(_index, world.Link);
+
+        /// <summary>The world whose light and weather its stats follow. The player has one too.</summary>
+        internal WorldState StatWorld
+        {
+            get => _statIndex != null && _statIndex.TryGetTarget(out WorldState world) ? world : null;
+            set => _statIndex = value?.Link;
+        }
+
         internal long PickOrder { get; set; }
         internal int PickIndex { get; set; }
-        internal ScriptedMoveController ScriptedMovement { get; set; }
-        internal ActorTraversal BlockingTraversal { get; set; }
-        internal ActorTraversal IgnoringTraversal { get; set; }
         internal uint LightArtId, LightFlags;
         internal int LightColor;
         internal float LightStartTime;
+        internal uint ShadowArtId = 0x90300001; // OBJ_F_SHADOW: med_critter in the prototype of every creature but one
+
+        // How the picture is laid over what is behind it (OBJ_F_BLIT_FLAGS, TIG_ART_BLT_BLEND_*), how much is left of one that
+        // is seen through (OBJ_F_BLIT_ALPHA, of 255), and its size in percent (OBJ_F_BLIT_SCALE).
+        internal const uint Shines = 0x10, Darkens = 0x40, SeenThrough = 0x100;
+        public uint BlitFlags;
+        public int BlitAlpha = 255, BlitScale = 100;
+
         public Vector2Int Tile
         {
             get => RenderTile;
             set
             {
                 if (RenderTile == value) return;
+                TileKey = 0;
                 IndexedWorld?.MoveIndex(this, RenderTile, value);
                 RenderTile = value;
             }
         }
+
+        /// <summary>Which part of its tile the data puts it on (<see cref="DrawOrder.KeyOf"/>). What moves or is moved
+        /// stands in the middle, that is 0.</summary>
+        internal int TileKey { get; set; }
+
+        /// <summary>The same for whoever walks, but of this moment: how far over the tile they are.</summary>
+        internal int WalkKey { get; set; }
+
+        /// <summary>The tile it has its place in the order of: for whoever walks the one it is over.</summary>
+        internal Vector2Int DrawnOn { get; set; }
+
+        /// <summary>Its number among the things on the tile, which is the order they are drawn in: less than 0 behind the
+        /// middle, more before it.</summary>
+        internal float TilePlace { get; set; }
         internal uint? OriginalShapeArt;
         internal long LastFireTurn = -1;
         internal float FireFrame;
         public uint ArtId;               // current art id (mutable — drives the sprite)
-        public uint PortalFlags, ContainerFlags, SceneryFlags, TrapFlags, CritterFlags2;
+
+        /// <summary>The way a critter looks (0–7). It lives in the current art id, as in the engine
+        /// (<c>OBJ_F_CURRENT_AID</c>): sight, the backstab and the save read it there, so whatever turns a critter
+        /// writes it here. The player's own is <c>PlayerController.Facing</c>.</summary>
+        internal int Facing
+        {
+            get => CritterArtResolver.RotationOf(ArtId);
+            set => ArtId = CritterArtResolver.WithRotation(ArtId, value);
+        }
+
+        internal const uint Flat = 0x4, NoBlock = 0x400; // OF_FLAT, OF_NO_BLOCK
+
+        internal const uint NoSlip = 0x1000; // OCF2_NO_SLIP, in CritterFlags2: ice does not matter to it
+
+        // OF_PROVIDES_COVER, OF_SHOOT_THROUGH, OF_SEE_THROUGH: every PC and NPC is made with them (obj.c:2744).
+        internal const uint CreatureFlags = 0x4030;
+
+        /// <summary>OF_FLAT: drawn under everything that stands (<see cref="DrawOrder"/>), without a shadow.</summary>
+        internal bool IsFlat => (ObjectFlags & Flat) != 0;
+
+        // OF_WADING: it is in shallow water, which shows unless it walks on it (OF_WATER_WALKING). OF_DISALLOW_WADING.
+        internal const uint Wading = 0x20000, WaterWalking = 0x40000, NeverWades = 0x4000000;
+
+        internal const float WadingDepth = 15f; // in pixels
+
+        internal bool IsWading => (ObjectFlags & Wading) != 0;
+
+        private const uint HardlySeen = 0x240, Shrunk = 0x80, Stoned = 0x80000, Frozen = 0x10000000, AnimatedDead = 0x20000000; // OF_*, the first is OF_TRANSLUCENT and OF_INVISIBLE
+        private const uint SpellShrunk = 0x80000; // OSF_SHRUNK
+
+        /// <summary>OF_INVISIBLE, OSF_INVISIBLE. Only who detects the invisible sees it.</summary>
+        internal bool IsInvisible => (ObjectFlags & 0x200) != 0 || (SpellFlags & 1) != 0;
+
+        /// <summary>The pointer may meet it. It finds the invisible as well: <c>sub_43D9F0</c> asks for OF_OFF alone, and the
+        /// question whether it is a target for OF_DONTDRAW.</summary>
+        internal bool IsThereToPick => View && (View.enabled || (IsInvisible && !Off && (ObjectFlags & 0x100) == 0));
+
+        /// <summary>OF_STONED: all the colours are gone.</summary>
+        internal bool IsStone => (ObjectFlags & Stoned) != 0;
+
+        internal bool IsFrozen => (ObjectFlags & Frozen) != 0;
+
+        /// <summary>Its colours are added to what is behind it, or multiplied with it. Such a picture is drawn whole
+        /// (<c>object_setup_blit</c> 0x443170 asks for nothing else then).</summary>
+        internal bool IsBlended => IsFrozen || (BlitFlags & (Shines | Darkens)) != 0;
+
+        /// <summary>The size of the picture and of all that hangs on it: its own, and half of that for who was shrunk.</summary>
+        internal float DrawnScale => BlitScale / 100f * ((ObjectFlags & Shrunk) != 0 || (SpellFlags & SpellShrunk) != 0 ? 0.5f : 1f);
+
+        /// <summary>What its state leaves of the colours, on top of the light (sub_442520, retail 0x442A05): blue for the
+        /// frozen, green for the dead that walk. Half of it for what is hardly seen.</summary>
+        internal Color StateTint
+        {
+            get
+            {
+                if (IsBlended) return IsFrozen ? new Color32(0, 128, 255, 255) : Color.white;
+                if ((BlitFlags & SeenThrough) != 0) return new Color(1f, 1f, 1f, BlitAlpha / 255f);
+                Color tint = (ObjectFlags & AnimatedDead) != 0 ? new Color32(0, 255, 0, 255) : Color.white;
+                if ((ObjectFlags & HardlySeen) != 0 || (SpellFlags & 1) != 0) tint.a = 0.5f;
+                return tint;
+            }
+        }
+
+        /// <summary>Drawn lower than it stands (<c>ShallowWater</c>).</summary>
+        internal bool IsSunk => (ObjectFlags & (Wading | WaterWalking)) == Wading;
+
+        /// <summary>How far from its place the picture is drawn, and with it all that hangs on it.</summary>
+        internal Vector3 PictureShift
+            => IsSunk && View && View.sprite ? Vector3.down * (WadingDepth / View.sprite.pixelsPerUnit) : Vector3.zero;
+
+        /// <summary>Where the picture is seen.</summary>
+        internal Bounds PictureBounds
+        {
+            get
+            {
+                Bounds bounds = View.bounds;
+                bounds.center += PictureShift;
+                return bounds;
+            }
+        }
+
+        /// <summary>Scenery the clock switches on and off (OSCF_NOCTURNAL, not while it is gone and waits to come back:
+        /// light.c:sub_4DDD90): see <c>NocturnalController</c>.</summary>
+        internal bool FollowsTheHour => Type == ObjectType.Scenery && (SceneryFlags & 0x404) == 4;
+
+        /// <summary>A wall before the player: the pointer goes through it (<c>HouseView</c>).</summary>
+        internal bool IsSeenThrough { get; set; }
+
+        public uint WallFlags, PortalFlags, ContainerFlags, SceneryFlags, TrapFlags, CritterFlags2;
+        public int CritHitChart; // OBJ_F_CRITTER_CRIT_HIT_CHART (CRIT_BODY_TYPE_*)
         public uint DestroyedArtId = uint.MaxValue;
         public int SceneryRespawnDelay;
         public long RespawnAtMs;
@@ -63,48 +189,16 @@ namespace Arcanum.Runtime.World
         public int DescriptionIndex;     // OBJ_F_DESCRIPTION — distinct from the script-facing name index
         public int PrototypeNumber;
         public SpriteRenderer View;
-
-        private const uint OfFlat = 0x4;
-        private const int FlatSortOffset = 10000;
-        private int _sortShift;
-
-        // object.c object_draw: every OF_FLAT object is drawn before the standing ones. Blood is also
-        // OSCF_UNDER_ALL, matched by prototype because that flag may come from a missing proto file.
-        private bool IsPoolOfBlood => PrototypeNumber == ArcanumSectorDemo.PoolOfBloodPrototype;
-        private bool LiesFlat => IsDead || (ObjectFlags & OfFlat) != 0;
-
-        internal void SortAt(int order)
-        {
-            if (!View) return;
-            View.sortingOrder = order;
-            _sortShift = 0;
-            RefreshSortBand();
-        }
-
-        internal void RefreshSortBand()
-        {
-            if (!View) return;
-            int order = View.sortingOrder - _sortShift;
-            // Flat objects take the odd orders, leaving each tile the even one below them for its blood.
-            int shift = IsPoolOfBlood ? (Tile.x + Tile.y) * 2 - FlatSortOffset - order
-                : LiesFlat ? ((order - 1) | 1) - order - FlatSortOffset : 0;
-            View.sortingOrder += shift - _sortShift;
-            _sortShift = shift;
-        }
-
-        // Picking ignores the band: a body keeps its click priority over the scenery around it.
-        internal int PickDepth => View.sortingOrder - _sortShift;
-
         private Sprite _icon;
         private string _iconPath;
-        private Art.ArtCache _iconArt;
+        private System.WeakReference<Art.ArtCache> _iconArt;
 
         // Inventory layout, skills and UI all need the exact same sprite on first use.
         public Sprite Icon
         {
             get
             {
-                if (_iconPath != null) Icon = _iconArt.Simple(_iconPath, new Vector2(0.5f, 0.5f));
+                if (_iconPath != null) Icon = _iconArt.TryGetTarget(out Art.ArtCache art) ? art.Icon(_iconPath) : null;
                 return _icon;
             }
             set
@@ -117,7 +211,7 @@ namespace Arcanum.Runtime.World
 
         internal void DeferIcon(Art.ArtCache art, string path)
         {
-            _iconArt = art;
+            _iconArt = art?.Link;
             _iconPath = art != null ? path : null;
         }
 
@@ -132,6 +226,7 @@ namespace Arcanum.Runtime.World
         // Interaction state (extend per type as features land).
         public bool IsOpen;              // portals/doors
         internal bool PortalAnimating { get; set; }
+        internal bool ClosesItself { get; set; } // an open door that is going to shut, or is on its way (DoorCloser)
         public int KeyId;
         public int[] KeyRingIds;
         public bool PortalOpenable = true; // portals: false for single-frame art ("Non Opening Window")
@@ -327,6 +422,7 @@ namespace Arcanum.Runtime.World
         public WorldObject GoldPurse;
         public int NotifyNpc;             // name of the NPC guarding this portal/container; zero disables notification
         public int LockDifficulty;
+        public int TrapDifficulty;        // OBJ_F_TRAP_DIFFICULTY: what a trap on the ground adds to disarming it
         public int NpcWait;
         public string LeaderOid;
         // Ordered native direct follower array; null permits reconstruction for older save records.
@@ -371,6 +467,7 @@ namespace Arcanum.Runtime.World
         public bool IsSummoned;
 
         // OBJ_F_CRITTER_FLAGS bits (obj_flags.h).
+        internal const int JunkPilePrototype = 3023 + 20; // BP_JUNK_PILE, a basic prototype (ArcanumSectorDemo.BasicPrototypeOffset)
         public const int OcfUndead = 0x04;           // OCF_UNDEAD — no fatigue knockout; undead-only spell filters
         public const int OcfConcealed = 0x01;        // OCF_IS_CONCEALED: what sight asks
         public const int OcfMovingSilently = 0x02;   // OCF_MOVING_SILENTLY: what hearing asks; set and cleared with the first
@@ -380,6 +477,13 @@ namespace Arcanum.Runtime.World
         public const int OcfFleeing = 0x10;
         public const int OcfSurrendered = 0x4000;
         public string FleeingFromOid;
+
+        /// <summary>It has given up (<c>ai_surrendered</c>). Whoever flees has not.</summary>
+        public bool HasSurrendered => Type == ObjectType.Npc && (CritterFlags & (OcfFleeing | OcfSurrendered)) == OcfSurrendered;
+
+        /// <summary>It has taken up its stance.</summary>
+        public bool IsInCombat => Interaction.IsCreature(this) && (CritterFlags & CombatScriptCallbacks.CombatModeFlag) != 0;
+
         public Saves.NpcCombatMemory CombatMemory;
         public int CritterFlags;         // critters: OBJ_F_CRITTER_FLAGS (OCF_* — undead/animal/monster/mechanical …)
         public int AiPacket;             // NPCs: OBJ_F_NPC_AI_DATA — rules/ai_params.mes row (KOS/flee thresholds)
@@ -417,6 +521,8 @@ namespace Arcanum.Runtime.World
         public int[] ArmorMagicResist;
         public int? ArmorAc;             // items: OBJ_F_ARMOR_AC_ADJ — armour's AC bonus
         public int? UnarmedBonusDamage;   // OBJ_F_ARMOR_UNARMED_BONUS_DAMAGE, when worn in the gauntlet slot
+        public int UnidentifiedDescription; // items: OBJ_F_ITEM_DESCRIPTION_UNKNOWN, the name until the item is identified
+        public int EffectsLine;             // items: OBJ_F_ITEM_DESCRIPTION_EFFECTS, a line of item_effect.mes
         public int ItemDiscipline = -1;   // OBJ_F_ITEM_DISCIPLINE: the TECH_* a technological item belongs to
         public int ArmorSilentMove;       // OBJ_F_ARMOR_SILENT_MOVE_ADJ: negative for armour that is heard
         public int ArmorMagicSilentMove;  // OBJ_F_ARMOR_MAGIC_SILENT_MOVE_ADJ, scaled by the wearer's aptitude
@@ -458,10 +564,6 @@ namespace Arcanum.Runtime.World
             return Critter;
         }
 
-        /// <summary>Makes an effect of the authored list from its <c>rules/effect.mes</c> number and its
-        /// cause; set by the world once the file is read. Null (in tests, in a gallery) lays nothing on.</summary>
-        public static System.Func<int, int, Character.Effect> AuthoredEffectFactory;
-
         private const int EffectCauseRace = 0, EffectCauseBackground = 1, EffectCauseClass = 2, EffectCauseGender = 9;
 
         // An NPC is made with an effect list of its own (OBJ_F_CRITTER_EFFECTS_IDX and its causes, on
@@ -474,7 +576,7 @@ namespace Arcanum.Runtime.World
         // and are laid on at every build instead of being saved.
         private void LayAuthoredEffects(Character.Critter critter, bool identityOnly = false)
         {
-            if (AuthoredEffects == null || AuthoredEffectFactory == null) return;
+            if (AuthoredEffects == null) return;
             using Character.CritterEffects.RebuildScope building = critter.Effects.Rebuilding(); // the list is read, not added to
             for (int i = 0; i < AuthoredEffects.Length; i++)
             {
@@ -482,7 +584,7 @@ namespace Arcanum.Runtime.World
                 bool isIdentity = cause == EffectCauseRace || cause == EffectCauseBackground
                     || cause == EffectCauseClass || cause == EffectCauseGender;
                 if (identityOnly && !isIdentity) continue;
-                Character.Effect effect = AuthoredEffectFactory(AuthoredEffects[i], cause);
+                Character.Effect effect = Character.Casting.World.BuildAuthoredEffect(AuthoredEffects[i], cause);
                 if (effect == null) continue; // an entry with nothing to change (the human race)
                 effect.IsAuthored = isIdentity;
                 critter.Effects.Add(effect);
@@ -579,7 +681,7 @@ namespace Arcanum.Runtime.World
             int rank = SpellCollegeLevel(college);
             Critter.Spells.RemoveAboveRank(college, rank);
             for (int i = 0; i < rank; i++)
-                Critter.Spells.Learn(Character.Casting.SpellResolver?.Invoke(5 * college + i));
+                Critter.Spells.Learn(Character.Casting.World.FindSpell(5 * college + i));
         }
 
         internal void BindKnownSpells()
@@ -656,21 +758,27 @@ namespace Arcanum.Runtime.World
         // Identity + inventory: holders (containers/critters/player) own a list of item WorldObjects.
         public string Oid;               // this object's ObjectID key
         public string ParentOid;         // holder's OID key (items only), else null
+        internal Saves.WorldDeltas.Baseline SaveBaseline; // what the map data said of it (WorldDeltas)
+        internal Saves.WorldItemRecord Placement; // an item as the map data lays it out, until there is a record of it (WorldItemStore)
         public List<WorldObject> Inventory;  // lazily created when this object holds items
 
         public List<WorldObject> EnsureInventory() => Inventory ??= new List<WorldObject>();
 
-        /// <summary>Supplied by the loader: produces the sprite for this object's current state.</summary>
-        public Func<WorldObject, Sprite> ReRender;
+        /// <summary>Who draws it anew when its art changes, supplied by the loader. A weak reference like that to its world.</summary>
+        public System.WeakReference<IObjectPictures> Pictures;
+
+        /// <summary>Its picture for the art it has now. Null where there is none.</summary>
+        internal Sprite Redraw() => Pictures != null && Pictures.TryGetTarget(out IObjectPictures pictures) ? pictures.PictureOf(this) : null;
 
         /// <summary>Swap the art id and refresh the sprite (used when a door opens, etc.).</summary>
         public void SetArt(uint artId)
         {
             ArtId = artId;
-            if (ReRender != null && View != null)
+            if (Pictures != null && View != null)
             {
-                Sprite s = ReRender(this);
+                Sprite s = Redraw();
                 if (s != null) View.sprite = s;
+                IndexedWorld?.NoteFixture(this);
             }
         }
     }

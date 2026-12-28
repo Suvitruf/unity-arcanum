@@ -16,6 +16,7 @@ namespace Arcanum.Formats.Tests
         private WorldState _state;
         private WorldObject _actor;
         private ActorTraversal _movement;
+        private const uint DoorArt = (3u << 28) | (1u << 11) | (1u << 10);
         private static readonly Vector2Int Origin = new Vector2Int(10, 10);
         private static readonly Vector2Int East = Origin + Vector2Int.right;
 
@@ -24,9 +25,9 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("movement test");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
             _state = new WorldState();
-            typeof(ArcanumSectorDemo).GetField("_worldState", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(_world, _state);
+            _world.Map = new LoadedMap(null, _state);
             _state.MarkSectorLoaded(Vector2Int.zero);
             _actor = Place(ObjectType.Pc, Origin, (uint)ArtId.TypeCritter << 28);
             _movement = _world.MovementFor(_actor, false);
@@ -102,13 +103,14 @@ namespace Arcanum.Formats.Tests
             _actor.Tile = Vector2Int.zero;
             Place(ObjectType.Npc, Vector2Int.right).IsDead = true;
             Place(ObjectType.Npc, Vector2Int.right * 2).Off = true;
-            Assert.That(_world.EncounterPath(5)[0], Is.EqualTo(Vector2Int.right * 2));
+            var meetings = new RandomEncounters(_world, null, null, null, null, null);
+            Assert.That(meetings.FreeTiles(5)[0], Is.EqualTo(Vector2Int.right * 2));
             _state.BlockTerrain(Vector2Int.right * 6);
-            Assert.That(_world.EncounterPath(5), Is.Empty);
-            Assert.That(_world.EncounterPath(8), Is.Empty);
+            Assert.That(meetings.FreeTiles(5), Is.Empty);
+            Assert.That(meetings.FreeTiles(8), Is.Empty);
             _actor.Off = true;
-            Assert.That(_world.EncounterPath(8), Is.EqualTo(new[] { Vector2Int.zero }));
-            Assert.That(_world.EncounterPath(5), Is.EqualTo(new[] { Vector2Int.zero }));
+            Assert.That(meetings.FreeTiles(8), Is.EqualTo(new[] { Vector2Int.zero }));
+            Assert.That(meetings.FreeTiles(5), Is.EqualTo(new[] { Vector2Int.zero }));
         }
 
         [Test]
@@ -184,7 +186,7 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void AReachabilityProbeDoesNotOpenOrUnlockPortals()
         {
-            WorldObject door = Place(ObjectType.Portal, East, (3u << 28) | (1u << 11));
+            WorldObject door = Place(ObjectType.Portal, East, DoorArt);
             door.PortalFlags = 3;
             Assert.IsFalse(_movement.TryStep(Origin, East, out _));
             Assert.IsTrue(_movement.MayApproach(Origin, East));
@@ -221,6 +223,30 @@ namespace Arcanum.Formats.Tests
             _state.BlockTerrain(East);
             Assert.IsTrue(_movement.TryStep(Origin, East + Vector2Int.up, out _));
             Assert.IsFalse(_movement.TryStep(Origin, East, out _));
+        }
+
+        [TestCase(ObjectType.Scenery)]
+        [TestCase(ObjectType.Container)]
+        [TestCase(ObjectType.Portal)]
+        public void AThingBehindAWallIsReachedByAShortWayRoundOnly(ObjectType type)
+        {
+            WorldObject thing = Place(type, East);
+            thing.IsOpen = true;
+            Assert.IsFalse(_movement.WallCutsOff(Origin, thing));
+            WorldObject wall = Place(ObjectType.Wall, East, (1u << 28) | (1u << 11));
+            Assert.IsTrue(_movement.WallCutsOff(Origin, thing));
+            Assert.IsFalse(_movement.WallCutsOff(East + Vector2Int.right, thing));
+
+            List<Vector2Int> round = Pathfinding.FindPathToUse(Origin, thing, _movement);
+            Assert.IsNotEmpty(round);
+            Assert.IsFalse(_movement.WallCutsOff(round[round.Count - 1], thing));
+
+            // A long wall leaves no way of nine steps or less.
+            for (int y = 1; y < 24; y++)
+                if (y != East.y) _state.BlockTerrain(new Vector2Int(East.x, y));
+            Assert.IsEmpty(Pathfinding.FindPathToUse(Origin, thing, _movement));
+            wall.SpellFlags = 0x100000; // Passwall
+            Assert.IsFalse(_movement.WallCutsOff(Origin, thing));
         }
 
         [Test]
@@ -295,16 +321,17 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
-        public void TraversingOpensAnAllowedDoorAndWaitsWithoutTogglingItAgain()
+        public void TraversingOpensAnAllowedDoorAndGoesOnWhileItSwings()
         {
-            WorldObject door = Place(ObjectType.Portal, East, (3u << 28) | (1u << 11));
+            WorldObject door = Place(ObjectType.Portal, East, DoorArt);
             door.View = door.gameObject.AddComponent<SpriteRenderer>();
             Assert.IsTrue(_movement.TryStep(Origin, East, out _));
             Assert.Zero((door.ArtId >> 14) & 31);
             Assert.AreEqual(MovementStep.Waiting, _movement.PrepareStep(Origin, East));
             uint openingFrame = door.ArtId;
             Assert.AreNotEqual(0u, (openingFrame >> 14) & 31);
-            Assert.AreEqual(MovementStep.Waiting, _movement.PrepareStep(Origin, East));
+            Assert.IsTrue(door.IsOpen && door.PortalAnimating && door.ClosesItself);
+            Assert.AreEqual(MovementStep.Ready, _movement.PrepareStep(Origin, East));
             Assert.AreEqual(openingFrame, door.ArtId);
         }
 
@@ -312,49 +339,48 @@ namespace Arcanum.Formats.Tests
         public void DoorChecksJamAndMagicBeforeNpcPrivilegeAndSharesKeysWithFollowers()
         {
             WorldObject npc = Place(ObjectType.Npc, Origin);
-            WorldObject door = Place(ObjectType.Portal, East, (3u << 28) | (1u << 11));
+            WorldObject door = Place(ObjectType.Portal, East, DoorArt);
             door.KeyId = 42;
             door.PortalFlags = 1;
-            Assert.IsTrue(_world.CanOpenPortal(npc, door, 5));
-            Assert.IsFalse(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(npc, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
             door.PortalFlags = 3;
-            Assert.IsFalse(_world.CanOpenPortal(npc, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(npc, door, 5));
             door.PortalFlags = 5;
-            Assert.IsFalse(_world.CanOpenPortal(npc, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(npc, door, 5));
             door.PortalFlags = 0x11;
-            Assert.IsFalse(_world.CanOpenPortal(npc, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(npc, door, 5));
             npc.Oid = "follower";
             _state.RegisterByOid(npc);
             _actor.FollowerOids = new List<string> { npc.Oid };
             WorldObject ring = Place(ObjectType.KeyRing, Origin);
             ring.KeyRingIds = new[] { 0, 7, 42 };
             npc.EnsureInventory().Add(ring);
-            Assert.IsTrue(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
             ItemRecord saved = ItemSaveMapper.Capture(ring);
             ring.KeyRingIds = null;
-            Assert.IsFalse(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
             ItemSaveMapper.Apply(saved.Clone(), ring);
-            Assert.IsTrue(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
             ring.KeyRingIds = new[] { 1 };
-            Assert.IsTrue(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
             door.KeyId = 0;
-            Assert.IsFalse(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
         }
 
         [Test]
         public void OrdinaryLockPermitsLeavingAnIndoorTileInTheDirectionOfTravel()
         {
-            WorldObject door = Place(ObjectType.Portal, East, (3u << 28) | (1u << 11));
+            WorldObject door = Place(ObjectType.Portal, East, DoorArt);
             door.PortalFlags = 1;
-            var terrain = (Dictionary<Vector2Int, uint[]>)typeof(ArcanumSectorDemo)
-                .GetField("_terrainTiles", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(_world);
+            Dictionary<Vector2Int, uint[]> terrain = _world.Map.Ground;
             var tiles = new uint[WorldState.SectorSize * WorldState.SectorSize];
             terrain[Vector2Int.zero] = tiles;
             tiles[East.y * WorldState.SectorSize + East.x] = 1u << 8; // outdoor tile
-            Assert.IsTrue(_world.CanOpenPortal(_actor, door, 5));
-            Assert.IsFalse(_world.CanOpenPortal(_actor, door, 1));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 1));
             door.PortalFlags |= 0x10;
-            Assert.IsFalse(_world.CanOpenPortal(_actor, door, 5));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(_world).CanOpenPortal(_actor, door, 5));
         }
     }
 }

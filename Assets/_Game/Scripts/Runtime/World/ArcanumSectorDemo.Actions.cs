@@ -1,6 +1,5 @@
 using System;
 using Arcanum.Formats.Objects;
-using Arcanum.Formats.Script;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 
@@ -52,11 +51,20 @@ namespace Arcanum.Runtime.World
 
         private void TickWaitingFollowers()
         {
-            if (_worldState == null || !_timeOfDay) return;
+            if (_map.State == null || !_timeOfDay) return;
             long now = _timeOfDay.Calendar.TotalMs;
-            foreach (WorldObject body in _worldState.Objects)
-                if (body && body.Type == ObjectType.Npc && body.WaitUntilMs >= 0 && body.WaitUntilMs <= now)
+            foreach (WorldObject body in _map.State.Objects)
+            {
+                if (!body || body.Type != ObjectType.Npc || body.WaitUntilMs < 0 || body.WaitUntilMs > now) continue;
+                try
+                {
                     FollowerWaitRules.Expire(body, FindNpcLeader(body)?.EnsureCritter(), now);
+                }
+                catch (Exception e)
+                {
+                    ReportFault("The end of the wait", body, e);
+                }
+            }
         }
 
         public void ActionUseItem(object source, object item, object target, int skill, int modifier)
@@ -88,80 +96,18 @@ namespace Arcanum.Runtime.World
             WorldObject actor = thief as WorldObject;
             WorldObject target = victim as WorldObject;
             if (!actor || !target || !CombatStats.CanAct(actor.EnsureCritter()) || target.EnsureCritter() == null) return;
-            WorldObject purse = EnsureGoldPurse(target.Critter);
+            WorldObject purse = _packs.PurseOf(target.Critter);
             if (!purse || purse.GoldQuantity < 100) return; // script.c:2580 admission before approach
             QueueSkillAction(actor, target, () =>
             {
                 if (!actor || !target || !purse || (purse.ObjectFlags & 1u) != 0) return false;
-                EnsureInventoryIcon(purse);
+                _itemPictures.InPack(purse);
                 if (!Combat.TrySpend(actor.Critter, 4)) return false; // ordinary USE_SKILL_ON goal
                 // The pick-pocket animation is the fumble: it plays after a failed roll only.
                 SkillActionResult result = SkillActions.Invoke(actor.Critter, target, purse, (int)BasicSkill.PickPocket,
                     0, CreateSkillEnvironment(), _skillRandom);
                 return result.Processed && !result.Success;
             }, true);
-        }
-
-        public WorldObject EnsureGoldPurse(Critter actor) => GoldPurses.Ensure(actor,
-            () => CreateItemFromBasicPrototype(GoldPurses.GoldPrototype, $"GOLD_{Guid.NewGuid():N}"),
-            NotifyItemMoved, TryConsumeSkillItem);
-
-        private bool TryConsumeSkillItem(WorldObject item)
-        {
-            NotifyObjectConsumed(item);
-            return !item || (item.ObjectFlags & 1u) != 0;
-        }
-
-        public void AbsorbGoldPiles(WorldObject holder, Critter into)
-        {
-            if (!holder || holder.Inventory == null || into == null) return;
-            WorldObject purse = EnsureGoldPurse(into);
-            if (!purse) return;
-            foreach (WorldObject pile in new System.Collections.Generic.List<WorldObject>(holder.Inventory))
-                if (pile && pile != purse && pile.Type == ObjectType.Gold)
-                    GoldPurses.Transfer(pile, purse, pile.GoldQuantity,
-                        item => RunAttachedScript(into.Body, item, Sap.InsertItem), TryConsumeSkillItem,
-                        () => EnsureGoldPurse(into));
-            purse = into.Body ? into.Body.GoldPurse : null;
-            if (purse && (purse.ObjectFlags & 1u) == 0) CaptureItemLocation(purse, FindSpellObject(purse.ParentOid));
-        }
-
-        private bool TransferSkillGold(Critter from, Critter to, WorldObject source, int quantity)
-        {
-            WorldObject destination = EnsureGoldPurse(to);
-            bool moved = GoldPurses.Transfer(source, destination, quantity,
-                item => RunAttachedScript(to.Body, item, Sap.InsertItem), TryConsumeSkillItem,
-                () => EnsureGoldPurse(to));
-            destination = to.Body ? to.Body.GoldPurse : null;
-            if (source && (source.ObjectFlags & 1u) == 0) CaptureItemLocation(source, FindSpellObject(source.ParentOid));
-            if (destination && (destination.ObjectFlags & 1u) == 0) CaptureItemLocation(destination, FindSpellObject(destination.ParentOid));
-            return moved;
-        }
-
-        private bool TransferSkillAmmo(Critter from, Critter to, WorldObject source, int quantity)
-        {
-            if (!source || !to?.Body || quantity <= 0 || source.AmmoQuantity < quantity) return false;
-            int type = source.AmmoItemType;
-            if (type < 0 || type > 3) return false;
-            WorldObject destination = to.Body.EnsureInventory().Find(item => item && item.Type == ObjectType.Ammo && item.AmmoItemType == type);
-            bool created = !destination;
-            // item_ammo_create uses BP_ARROW/BULLET/BATTERY/FUEL, independent of the source instance.
-            if (created) destination = CreateItemFromBasicPrototype(7038 + type, $"AMMO_{Guid.NewGuid():N}");
-            if (!destination) return false;
-            RunAttachedScript(to.Body, source, Sap.InsertItem); // notification, no transfer admission/veto
-            if (!source || (source.ObjectFlags & 1u) != 0 || source.AmmoQuantity < quantity)
-            {
-                if (created) TryConsumeSkillItem(destination);
-                return false;
-            }
-            if (source.AmmoQuantity == quantity)
-            {
-                if (!TryConsumeSkillItem(source)) { if (created) TryConsumeSkillItem(destination); return false; }
-            }
-            else { source.AmmoQuantity -= quantity; CaptureItemLocation(source, FindSpellObject(source.ParentOid)); }
-            if (created) { destination.AmmoQuantity = quantity; InsertCreatedItem(destination, to.Body); }
-            else { destination.AmmoQuantity += quantity; CaptureItemLocation(destination, FindSpellObject(destination.ParentOid)); }
-            return true;
         }
 
         // The goal runs `execute` beside the target; with `animateAfter`, a true from it is followed by
@@ -182,13 +128,13 @@ namespace Arcanum.Runtime.World
             GamblingState = _localPlayer?.Character?.Story,
             Luminance = obj => SkillLuminance?.Invoke(obj) ?? ObjectSkillLuminance(obj),
             TargetUnaware = (actor, target) => SkillTargetUnaware?.Invoke(actor, target) ?? IsUnawareOf(target.Body, actor.Body),
-            CoverPenalty = (actor, target) => _worldState == null ? (int?)null
+            CoverPenalty = (actor, target) => _map.State == null ? (int?)null
                 : CombatGeometry.LineOfSight(actor.Body.Tile, target.Tile, IsWalkable) ? 0 : 1000000,
             HasDarkSight = HasDarkSight,
             IsMagicalTrap = obj => ((GetScript(obj.UseScriptNum)?.Flags ?? 0) & 2) != 0,
-            TransferItem = (item, holder) => TryTransferItem(item, holder),
-            TransferGold = TransferSkillGold,
-            TransferAmmo = TransferSkillAmmo,
+            TransferItem = (item, holder) => _packs.Transfer(item, holder),
+            TransferGold = (from, to, source, quantity) => _packs.TransferGold(to, source, quantity),
+            TransferAmmo = (from, to, source, quantity) => _packs.TransferAmmo(to, source, quantity),
             ConsumeItem = NotifyObjectConsumed,
             SetLocked = (target, locked) => SetLocked(target, locked),
             IsLocked = IsLocked,
@@ -206,11 +152,11 @@ namespace Arcanum.Runtime.World
         private void RefreshSkillItem(WorldObject target)
         {
             if (!target) return;
-            if (target.View && _vfs != null) target.View.sprite = ReRenderObject(target);
-            if (IsItem(target.Type))
+            if (target.View && _vfs != null) target.View.sprite = _objects.PictureOf(target);
+            if (Interaction.IsItemType(target.Type))
             {
                 target.Icon = null;
-                if (_vfs != null) EnsureInventoryIcon(target);
+                _itemPictures.InPack(target);
                 CaptureItemLocation(target, FindSpellObject(target.ParentOid));
             }
         }

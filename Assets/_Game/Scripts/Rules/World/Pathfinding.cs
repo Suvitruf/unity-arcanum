@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using Arcanum.Formats.Objects;
 using UnityEngine;
 
 namespace Arcanum.Runtime.World
@@ -59,7 +60,7 @@ namespace Arcanum.Runtime.World
             private readonly ActorTraversal _actor;
             public ActorTraversal Movement => _actor;
             public bool HasActor => _actor != null;
-            public RouteCosts CaptureCosts() => HasActor ? _actor.World.RouteCostsFor(_actor.Actor) : default;
+            public RouteCosts CaptureCosts() => HasActor ? _actor.CaptureCosts() : default;
 
             public Grid(Func<int, int, bool> walkable) { _walkable = walkable; _actor = null; }
             public Grid(ActorTraversal actor) { _walkable = null; _actor = actor; }
@@ -202,6 +203,29 @@ namespace Arcanum.Runtime.World
         public static List<Vector2Int> FindPathAdjacent(Vector2Int start, Vector2Int goal, ActorTraversal movement, int maxExpansions = 8000)
             => Find(start, goal, new Grid(movement), Goal.Adjacent, maxExpansions);
 
+        /// <summary>The walk up to an object that is to be used (<c>sub_427990</c>, anim.c:5943, retail 0x427990): the way
+        /// leads onto its tile, so a wall right before it counts, and ends one step short. It is no longer than four
+        /// steps for each tile of distance and five more. Only a door or a thing without a body may be approached
+        /// from behind a wall.</summary>
+        public static List<Vector2Int> FindPathToUse(Vector2Int start, WorldObject target, ActorTraversal movement)
+        {
+            Vector2Int goal = target.Tile;
+            bool hasBody = target.Type == ObjectType.Container || target.Type == ObjectType.Scenery
+                || target.Type == ObjectType.Pc || target.Type == ObjectType.Npc;
+            List<Vector2Int> path;
+            movement.Disregard(hasBody ? target : null);
+            try { path = FindPath(start, goal, movement); }
+            finally { movement.Disregard(null); }
+            if (path.Count > 0 && path.Count <= 4 * Distance(start, goal) + 5)
+            {
+                path.RemoveAt(path.Count - 1);
+                return path;
+            }
+            if (!hasBody) return FindPathAdjacent(start, goal, movement);
+            path.Clear();
+            return path;
+        }
+
         private static readonly Unity.Profiling.ProfilerMarker TowardMarker = new Unity.Profiling.ProfilerMarker("Arcanum.Sector.Toward");
 
         public static List<Vector2Int> FindPathToward(Vector2Int start, Vector2Int goal, ActorTraversal movement, int maxExpansions = 8000)
@@ -222,7 +246,7 @@ namespace Arcanum.Runtime.World
             if (steps <= 0 || steps > CombatWindowSize / 2) return path;
             int facing = IsoProjection.LocationRot(danger.x - start.x, danger.y - start.y);
             // The AI passes only flag 0x0800. Known traps and windows interrupt the direct probe.
-            RouteCosts costs = movement.World.RouteCostsFor(movement.Actor, useMovementFlags: false);
+            RouteCosts costs = movement.CaptureCosts(useMovementFlags: false);
             foreach (int offset in BackoffDirections)
             {
                 Vector2Int tile = start, direction = IsoProjection.DirDelta[(facing + offset) % 8];

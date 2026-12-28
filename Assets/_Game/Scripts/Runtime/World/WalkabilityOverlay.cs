@@ -1,4 +1,5 @@
 using System;
+using ApanasikDI;
 using UnityEngine;
 
 namespace Arcanum.Runtime.World
@@ -11,6 +12,8 @@ namespace Arcanum.Runtime.World
     [RequireComponent(typeof(MeshRenderer), typeof(MeshFilter))]
     public sealed class WalkabilityOverlay : MonoBehaviour
     {
+        [Inject] private Controls.InputMap _keys;
+
         private MeshRenderer _renderer;
         private Mesh _mesh;
         private Material _material;
@@ -33,7 +36,7 @@ namespace Arcanum.Runtime.World
 
         private void Update()
         {
-            if (Controls.InputMap.Instance.DownGlobal(Controls.GameAction.ToggleWalkability))
+            if (_keys.DownGlobal(Controls.GameAction.ToggleWalkability))
                 DebugFlags.ShowWalkabilityOverlay = !DebugFlags.ShowWalkabilityOverlay;
 
             bool visible = DebugFlags.ShowWalkabilityOverlay;

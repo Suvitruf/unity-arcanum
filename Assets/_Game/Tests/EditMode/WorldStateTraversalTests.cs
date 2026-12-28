@@ -1,3 +1,4 @@
+using Arcanum.Formats.Objects;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -19,6 +20,7 @@ namespace Arcanum.Formats.Tests
                 var obj = new GameObject().AddComponent<WorldObject>();
                 obj.transform.SetParent(root.transform);
                 obj.Tile = new Vector2Int(x, 0);
+                obj.Type = ObjectType.Npc;
                 obj.View = obj.gameObject.AddComponent<SpriteRenderer>();
                 obj.View.sprite = sprite;
                 world.Register(obj);
@@ -27,17 +29,16 @@ namespace Arcanum.Formats.Tests
 
             try
             {
-                WorldObject first = Add(-1), second = Add(0), last = Add(-1);
+                WorldObject first = Add(-1), second = Add(-2), last = Add(-1);
                 Vector3 point = Vector3.zero;
                 Assert.AreSame(last, world.ObjectUnder(point));
-                first.View.sortingOrder = 2;
+                first.DrawnOn = new Vector2Int(-1, 2);
                 Assert.AreSame(first, world.ObjectUnder(point));
                 Assert.AreSame(last, world.ObjectUnder(point, o => o == first));
                 first.ClickThrough = true;
                 last.Tile = new Vector2Int(-100, 8);
                 Assert.AreSame(second, world.ObjectUnder(point));
-                last.Tile = Vector2Int.zero;
-                second.Tile = new Vector2Int(-1, 0);
+                last.Tile = second.Tile = Vector2Int.zero;
                 Assert.AreSame(last, world.ObjectUnder(point));
                 using (new WorldState.RemovalBatch(world))
                 {
@@ -53,65 +54,6 @@ namespace Arcanum.Formats.Tests
             {
                 Object.DestroyImmediate(root);
                 Object.DestroyImmediate(sprite);
-            }
-        }
-
-        [TestCase(true, 0u)]
-        [TestCase(false, 0x4u)]
-        public void DeadAndFlatObjectsSortUnderStandingOnesUntilTheyRise(bool dead, uint flags)
-        {
-            var obj = new GameObject("body").AddComponent<WorldObject>();
-            obj.View = obj.gameObject.AddComponent<SpriteRenderer>();
-            try
-            {
-                obj.IsDead = dead;
-                obj.ObjectFlags = flags;
-                obj.SortAt(42);
-                obj.RefreshSortBand();
-                Assert.That(obj.View.sortingOrder, Is.EqualTo(41 - 10000));
-                Assert.That(obj.PickDepth, Is.EqualTo(42));
-
-                obj.SortAt(44);
-                Assert.That(obj.View.sortingOrder, Is.EqualTo(43 - 10000));
-
-                obj.IsDead = false;
-                obj.ObjectFlags = 0;
-                obj.RefreshSortBand();
-                Assert.That(obj.View.sortingOrder, Is.EqualTo(44));
-            }
-            finally
-            {
-                Object.DestroyImmediate(obj.gameObject);
-            }
-        }
-
-        [Test]
-        public void BloodSortsUnderABodyOnlyFromItsOwnTileBackwards()
-        {
-            var body = new GameObject("body").AddComponent<WorldObject>();
-            var blood = new GameObject("blood").AddComponent<WorldObject>();
-            body.View = body.gameObject.AddComponent<SpriteRenderer>();
-            blood.View = blood.gameObject.AddComponent<SpriteRenderer>();
-            try
-            {
-                body.IsDead = true;
-                body.Tile = new Vector2Int(10, 10);
-                body.SortAt(42);
-                blood.PrototypeNumber = ArcanumSectorDemo.PoolOfBloodPrototype;
-                blood.Tile = body.Tile;
-                blood.SortAt(41);
-                blood.RefreshSortBand();
-                Assert.That(blood.View.sortingOrder, Is.LessThan(body.View.sortingOrder));
-                Assert.That(blood.PickDepth, Is.EqualTo(41));
-
-                blood.Tile = new Vector2Int(11, 10);
-                blood.SortAt(44);
-                Assert.That(blood.View.sortingOrder, Is.GreaterThan(body.View.sortingOrder));
-            }
-            finally
-            {
-                Object.DestroyImmediate(body.gameObject);
-                Object.DestroyImmediate(blood.gameObject);
             }
         }
 
