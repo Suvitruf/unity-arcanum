@@ -37,10 +37,11 @@ namespace Arcanum.Runtime.Saves
         /// the continent view.</summary>
         [JsonProperty] public bool WorldMapZoom;
 
-        /// <summary>The mouse wheel zooms the view of the world in whole steps: half size, actual size, two
-        /// and three times (<see cref="Formats.World.ViewZoom"/>). Retail (off): the world is always one
-        /// pixel of its art per screen pixel.</summary>
-        [JsonProperty] public bool WorldViewZoom;
+        /// <summary>The mouse wheel, a trackpad and the keys + and - zoom the view of the world in whole steps: half
+        /// size, actual size, two and three times (<see cref="Formats.World.ViewZoom"/>). Retail (off): the world is
+        /// always one pixel of its art per screen pixel. On by default all the same, for at 1:1 it is small on a
+        /// display of 2000 lines. A profile saved before 2026-12-29 keeps the value it stored.</summary>
+        [JsonProperty] public bool WorldViewZoom = true;
 
         /// <summary>Widen the two map lenses and smooth the overland picture at scaled resolutions.</summary>
         [JsonProperty] public bool WideMapLens;

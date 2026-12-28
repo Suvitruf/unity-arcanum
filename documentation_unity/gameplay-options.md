@@ -19,7 +19,7 @@ The title screen uses the selected options for a new character. Loading an exist
 | `QuestNotices` | Off | Show floating quest, experience and recruitment notices. |
 | `PlayerMapNotes` | Off | Allow writing and editing map notes. |
 | `WorldMapZoom` | Off | Enable mouse wheel zoom on the world map. |
-| `WorldViewZoom` | Off | Zoom the view of the world in whole steps with the wheel, a swipe or the keys `=` and `-`. |
+| `WorldViewZoom` | On | Zoom the view of the world in whole steps with the wheel, a swipe or the keys `=` and `-`. Off gives the one scale of the original. A profile saved while the default was off keeps it off. |
 | `WideMapLens` | Off | Widen the map lenses and smooth the overland image when scaled. |
 | `ProjectedShadows` | Off | Creatures, houses, trees and posts cast shadows by the sun, creatures also by lamps. See [lighting](lighting.md). |
 | `SmoothDaylight` | Off | Change the daylight by the minute in place of once an hour. |

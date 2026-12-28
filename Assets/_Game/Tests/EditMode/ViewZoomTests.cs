@@ -1,4 +1,6 @@
 using Arcanum.Formats.World;
+using Arcanum.Runtime.Saves;
+using Newtonsoft.Json;
 using NUnit.Framework;
 
 namespace Arcanum.Formats.Tests
@@ -14,6 +16,14 @@ namespace Arcanum.Formats.Tests
         {
             Assert.AreEqual(scale, ViewZoom.Scale(level), 1e-6f);
             Assert.AreEqual(level, ViewZoom.LevelOf(scale));
+        }
+
+        [Test]
+        public void TheZoomIsOnUntilThePlayerSwitchesItOff()
+        {
+            Assert.IsTrue(JsonConvert.DeserializeObject<GameplaySettings>("{}").WorldViewZoom);
+            string json = JsonConvert.SerializeObject(new GameplaySettings { WorldViewZoom = false });
+            Assert.IsFalse(JsonConvert.DeserializeObject<GameplaySettings>(json).WorldViewZoom);
         }
 
         [TestCase(1.004f, 0)] // 1084 lines shown at the size of 1080
