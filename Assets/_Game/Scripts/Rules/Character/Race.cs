@@ -54,5 +54,9 @@ namespace Arcanum.Runtime.Character
             Race.HalfOgre => 3, // HALF_OGRE
             _ => 0,
         };
+
+        /// <summary>The size of armour that fits a race (<c>item_armor_size</c>), as the bit of <c>OBJ_F_ARMOR_FLAGS</c>:
+        /// 1 small, 2 medium, 4 large.</summary>
+        public static int ArmorSize(int race) => race switch { 1 or 4 or 5 => 1, 7 or 9 => 4, _ => 2 };
     }
 }

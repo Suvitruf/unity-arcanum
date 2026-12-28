@@ -1,7 +1,5 @@
 using System.Collections.Generic;
 using ApanasikDI;
-using Arcanum.Formats.Database;
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using TMPro;
 using UnityEngine;
@@ -38,18 +36,22 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text[] _derivedValues = new TMP_Text[7]; // stat.c block, retail order
         [SerializeField] private Button _doneBtn, _backBtn;
 
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
-        [Inject(true)] private LocalPlayer _localPlayer;
-        [Inject(true)] private DatVirtualFileSystem _vfs;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.CharacterCreation _creation;
+        [Inject] private HeroIdentity _hero;
+        [Inject] private PortraitGallery _gallery;
+        [Inject] private LocalPlayer _localPlayer;
+        [Inject] private World.GameTexts _texts;
+        [Inject] private World.GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
 
-        private MesFile _mainMenuMes;                       // 500 name hint, 720+race, 740+gender, 770+desc
         private readonly List<int> _portraits = new List<int>();
         private int _portraitIdx;
         private Description _description;
         private string _previousName;
-        private string NameHint => _mainMenuMes?.Get(500)?.Trim() ?? "Choose Name";
+        private string NameHint => _texts.Menu(500).Trim();
 
         protected override void OnInit()
         {
@@ -97,14 +99,8 @@ namespace Arcanum.Runtime.UI
         protected override void OnShow()
         {
             if (_sprites != null) UiSpriteBinder.BindAll(gameObject, _sprites);
-            if (_mainMenuMes == null && _vfs != null && _vfs.Exists("mes/mainmenu.mes"))
-                _mainMenuMes = MesReader.Read(_vfs.ReadAllBytes("mes/mainmenu.mes"));
-            if (StatLabels != null && _vfs != null && _vfs.Exists("mes/stat.mes"))
-            {
-                MesFile stats = MesReader.Read(_vfs.ReadAllBytes("mes/stat.mes"));
-                for (int i = 0; i < StatLabels.Length; i++)
-                    if (StatLabels[i]) StatLabels[i].text = stats.Get(500 + i) + ":";
-            }
+            for (int i = 0; StatLabels != null && i < StatLabels.Length; i++)
+                if (StatLabels[i]) StatLabels[i].text = _texts.Stat(500 + i) + ":";
 
             CustomArt.SetActive(!Preview);
             PregenArt.SetActive(Preview);
@@ -113,8 +109,8 @@ namespace Arcanum.Runtime.UI
             _racePrev.gameObject.SetActive(!Preview);
             _bgNext.gameObject.SetActive(!Preview);
             _bgPrev.gameObject.SetActive(!Preview);
-            _genderNext.gameObject.SetActive(!Preview && _demo.CanSelectGender);
-            _genderPrev.gameObject.SetActive(!Preview && _demo.CanSelectGender);
+            _genderNext.gameObject.SetActive(!Preview && _creation.CanChooseGender);
+            _genderPrev.gameObject.SetActive(!Preview && _creation.CanChooseGender);
             _description = Description.Background;
             if (Preview)
             {
@@ -124,7 +120,7 @@ namespace Arcanum.Runtime.UI
             _doneBtn.interactable = true;
             if (_nameInput != null)
             {
-                string name = _demo != null ? _demo.PlayerName : null;
+                string name = _hero.Name;
                 _nameInput.text = string.IsNullOrEmpty(name) ? NameHint : name;
             }
             RefilterPortraits();
@@ -141,10 +137,10 @@ namespace Arcanum.Runtime.UI
         private void ShowPregen(int index)
         {
             _previewIndex = index;
-            bool available = _demo.PreviewPregen(index);
+            bool available = _creation.ShowPregen(index);
             _doneBtn.interactable = available;
-            _nameInput.SetTextWithoutNotify(available ? _demo.PlayerName : "");
-            _portrait.sprite = available ? _demo.PortraitSprite(_demo.PlayerPortrait, large: true) : null;
+            _nameInput.SetTextWithoutNotify(available ? _hero.Name : "");
+            _portrait.sprite = available ? _gallery.Find(_hero.Portrait, isLarge: true) : null;
             _portrait.enabled = _portrait.sprite;
             if (available) Refresh();
             else
@@ -157,26 +153,26 @@ namespace Arcanum.Runtime.UI
 
         private void CycleGender()
         {
-            if (Preview || !_demo.CanSelectGender) return;
+            if (Preview || !_creation.CanChooseGender) return;
             _events?.Ui.Raise(UiSound.ButtonClick);
-            Apply(_demo.PlayerRace, !_demo.PlayerFemale);
+            Apply(_hero.Race, !_hero.IsFemale);
         }
 
         private void CycleRace(int dir)
         {
             if (Preview) return;
             _events?.Ui.Raise(UiSound.ButtonClick);
-            Apply(CharacterIdentity.Cycle(_demo.PlayerRace, _demo.PlayerFemale, dir), _demo.PlayerFemale);
+            Apply(CharacterIdentity.Cycle(_hero.Race, _hero.IsFemale, dir), _hero.IsFemale);
         }
 
         private void Apply(Race race, bool female)
         {
             // mainmenu_ui_new_char_next_gender clears the biography even on a refused toggle.
-            _demo.SetPlayerBackground(_demo.Backgrounds?.Find(0));
+            _hero.SetBackground(_tables.Backgrounds?.Find(0));
             if (CharacterIdentity.Available(race, female))
             {
-                _demo.SetPlayerRaceGender(race, female);
-                _demo.SetPlayerPortrait(-1);
+                _hero.SetRaceAndGender(race, female);
+                _hero.Portrait = -1;
             }
             RefilterPortraits();
             Refresh();
@@ -186,24 +182,24 @@ namespace Arcanum.Runtime.UI
         {
             if (Preview) return;
             _events?.Ui.Raise(UiSound.ButtonClick);
-            IReadOnlyList<BackgroundLibrary.Background> all = _demo?.Backgrounds?.All;
+            IReadOnlyList<BackgroundLibrary.Background> all = _tables.Backgrounds?.All;
             if (all == null || all.Count == 0) return;
 
             var legal = new List<BackgroundLibrary.Background>();
             foreach (BackgroundLibrary.Background b in all)
-                if (b.IsLegalFor(_demo.PlayerRace, _demo.PlayerFemale)) legal.Add(b);
+                if (b.IsLegalFor(_hero.Race, _hero.IsFemale)) legal.Add(b);
             if (legal.Count == 0) return;
 
-            int cur = _demo.PlayerBackground != null ? legal.IndexOf(_demo.PlayerBackground) : -1;
+            int cur = _hero.Background != null ? legal.IndexOf(_hero.Background) : -1;
             int next = cur < 0 ? 0 : (cur + dir + legal.Count) % legal.Count;
-            _demo.SetPlayerBackground(legal[next]);
+            _hero.SetBackground(legal[next]);
             Refresh();
         }
 
         private void RefilterPortraits()
         {
-            _demo.Portraits.Select(_demo.PlayerRace, _demo.PlayerFemale, _portraits);
-            _portraitIdx = Mathf.Max(0, _portraits.IndexOf(_demo.PlayerPortrait));
+            _gallery.Select(_hero.Race, _hero.IsFemale, _portraits);
+            _portraitIdx = Mathf.Max(0, _portraits.IndexOf(_hero.Portrait));
             CommitPortrait();
         }
 
@@ -212,7 +208,7 @@ namespace Arcanum.Runtime.UI
             if (Preview)
             {
                 _events?.Ui.Raise(UiSound.ButtonClick);
-                ShowPregen(1 + (_previewIndex - 1 + dir + _demo.PregenCount) % _demo.PregenCount);
+                ShowPregen(1 + (_previewIndex - 1 + dir + _creation.PregenCount) % _creation.PregenCount);
                 return;
             }
             if (_portraits.Count == 0) return;
@@ -224,9 +220,9 @@ namespace Arcanum.Runtime.UI
         private void CommitPortrait()
         {
             int id = _portraits.Count == 0 ? -1 : _portraits[_portraitIdx];
-            _demo.SetPlayerPortrait(id);
+            _hero.Portrait = id;
             if (!_portrait) return;
-            _portrait.sprite = id < 0 ? null : _demo.PortraitSprite(id, large: true);
+            _portrait.sprite = id < 0 ? null : _gallery.Find(id, isLarge: true);
             _portrait.enabled = _portrait.sprite;
         }
 
@@ -235,15 +231,13 @@ namespace Arcanum.Runtime.UI
         private void Refresh()
         {
             if (_demo == null) return;
-            if (_statsTitle != null) _statsTitle.text = _mainMenuMes?.Get(739)?.Trim() ?? "Initial Stats";
+            if (_statsTitle != null) _statsTitle.text = _texts.Menu(739).Trim();
             if (_genderText != null)
-                _genderText.text = _mainMenuMes?.Get(740 + (_demo.PlayerFemale ? 0 : 1))?.Trim()
-                                   ?? (_demo.PlayerFemale ? "Female" : "Male");
+                _genderText.text = _texts.Menu(740 + (_hero.IsFemale ? 0 : 1)).Trim();
             if (_raceText != null)
-                _raceText.text = _mainMenuMes?.Get(720 + (int)_demo.PlayerRace)?.Trim()
-                                 ?? _demo.PlayerRace.ToString();
+                _raceText.text = _texts.Menu(720 + (int)_hero.Race).Trim();
 
-            BackgroundLibrary.Background bg = _demo.PlayerBackground;
+            BackgroundLibrary.Background bg = _hero.Background;
             if (_bgText != null) _bgText.text = bg?.Name ?? "None";
 
             RefreshDescription();
@@ -254,19 +248,19 @@ namespace Arcanum.Runtime.UI
                 if (_statValues[i] != null)
                     _statValues[i].text = pc.Stats.Effective((Stat)i).ToString();
             for (int i = 0; i < _derivedValues.Length; i++)
-                if (_derivedValues[i]) _derivedValues[i].text = _demo.StatLevel(pc.Body, 8 + i).ToString();
+                if (_derivedValues[i]) _derivedValues[i].text = StatLevels.Of(pc.Body, 8 + i).ToString();
         }
 
         private void RefreshDescription()
         {
             if (!_demo || !_descTitle || !_descBody) return;
-            int gender = _demo.PlayerFemale ? 0 : 1;
-            BackgroundLibrary.Background bg = _demo.PlayerBackground;
+            int gender = _hero.IsFemale ? 0 : 1;
+            BackgroundLibrary.Background bg = _hero.Background;
             bool race = _description != Description.Gender
                         && (_description == Description.Race || bg == null || bg.DescriptionId <= 1000);
-            _descTitle.text = race ? _mainMenuMes?.Get(745)?.Trim() : "";
-            _descBody.text = race ? _mainMenuMes?.Get(770 + 2 * (int)_demo.PlayerRace + gender)?.Trim()
-                : _description == Description.Gender ? _mainMenuMes?.Get(742 + gender)?.Trim() : bg.Body;
+            _descTitle.text = race ? _texts.Menu(745).Trim() : "";
+            _descBody.text = race ? _texts.Menu(770 + 2 * (int)_hero.Race + gender).Trim()
+                : _description == Description.Gender ? _texts.Menu(742 + gender).Trim() : bg.Body;
             RectTransform panel = _descBody.rectTransform;
             panel.anchoredPosition = new Vector2(358, race ? -190 : -166);
             panel.sizeDelta = new Vector2(404, race ? 178 : 202);
@@ -277,25 +271,25 @@ namespace Arcanum.Runtime.UI
             _events?.Ui.Raise(UiSound.ButtonClick);
             if (Preview)
             {
-                if (_demo.PregenIndex > 0) _demo.NavigateCreation(true);
+                if (_creation.PregenIndex > 0) _creation.Navigate(true);
                 return;
             }
             string name = _nameInput ? _nameInput.text.Trim() : "";
             if (name.Length == 0 || name == NameHint)
             {
                 if (_nameInput) _nameInput.text = NameHint;
-                _demo.ShowHudText(_mainMenuMes?.Get(506) ?? "You must choose a name.");
+                _messages.ShowText(_texts.Menu(506));
                 return;
             }
-            _demo.ClearHudMessage();
-            _demo.SetPlayerName(name);
-            _demo.NavigateCreation(true);
+            _messages.Clear();
+            _hero.SetName(name);
+            _creation.Navigate(true);
         }
 
         private void Back()
         {
             _events?.Ui.Raise(UiSound.WindowClose);
-            _demo.NavigateCreation(false);
+            _creation.Navigate(false);
         }
     }
 }

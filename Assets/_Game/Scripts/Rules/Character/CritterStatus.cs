@@ -4,14 +4,18 @@ namespace Arcanum.Runtime.Character
     /// Transient combat conditions a critter can be under (engine <c>OCF_*</c> flags: stunned, knocked down,
     /// crippled, blinded). Stun/knockdown are timed; cripple/blind persist until healed. These feed
     /// the to-hit math and gate actions. Spell stun advances centrally in real time or consumes
-    /// animation cycles on the affected actor's turn; remaining conditions tick with the combatant.
+    /// animation cycles on the affected actor's turn; the world ticks the rest for everybody.
     /// </summary>
     public sealed class CritterStatus
     {
         public float StunTime;       // seconds of stun remaining
         public int StunCycles;
         public float StunCycleSeconds, StunCycleRemaining;
-        public float ProneTime;      // seconds knocked down remaining
+        public float ProneTime;      // seconds knocked down remaining, standing up included
+        internal float RiseTime;     // how many of them the clip of standing up takes
+        internal bool SeenStanding;  // false until the world has seen it on its feet: a loaded body lies already
+        internal bool HeldDown;      // laid down by a script (anim_goal_make_knockdown): a pose until it moves
+        internal int DeathClip;      // the clip the killing blow asked for, 0 = the ordinary fall
         public bool Blind;
         public bool CrippledArm;
         public bool CrippledLeg;

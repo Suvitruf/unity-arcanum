@@ -17,8 +17,6 @@ namespace Arcanum.Runtime.Character
     /// </summary>
     public static class Advancement
     {
-        /// <summary>stat_base_set re-wields equipment when either native aptitude-point base stat is set.</summary>
-        public static System.Action<Critter> AptitudePointsChanged;
         public const int MaxStat = 20;   // stat_cost clamps value to 1..20
         public const int SkillCost = 1;  // basic_skill_cost_inc
 

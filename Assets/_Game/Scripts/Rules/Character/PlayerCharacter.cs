@@ -31,14 +31,27 @@ namespace Arcanum.Runtime.Character
         internal event System.Action TrainingAccepted;
         internal void NotifyTrainingAccepted() => TrainingAccepted?.Invoke();
 
+        /// <summary>An armed fate was used (<c>fate_ui_handle_fate_resolved</c>): the window lets its button up. Nothing
+        /// else tells the player.</summary>
+        public event System.Action<Fate> FateResolved;
+        internal void NotifyFateResolved(Fate fate) => FateResolved?.Invoke(fate);
+
+        /// <summary>Where this character reads the game's difficulty from (the profile's gameplay
+        /// settings in the game). Unset means Normal.</summary>
+        public System.Func<GameDifficulty> DifficultySource;
+
+        /// <summary>The difficulty this character plays at (engine <c>gamelib_game_difficulty_get</c>).</summary>
+        public GameDifficulty Difficulty => DifficultySource?.Invoke() ?? GameDifficulty.Normal;
+
         /// <summary>Engine <c>critter_give_xp</c> (critter.c:1837) — the one way a PC gains experience,
         /// whatever the source (a kill, a quest, a script).</summary>
         public void GiveExperience(int xp)
         {
             if (xp <= 0 || Stats.Hp <= 0 || (Body && Body.IsDead)) return;
 
-            // The engine first scales the award by the game difficulty (easy +50 %, hard −50 %); this port
-            // has no difficulty setting yet, which is the engine's "normal".
+            // The difficulty scales the award first (retail 0x45F143: easy adds a half, hard takes a
+            // quarter away; arcanum-ce takes a half on hard).
+            xp = GameDifficultyRules.Scale(xp, Difficulty);
             // effect_adjust_xp_gain: effects carrying "xpgain" (effect.mes 339, +10 %) scale every award.
             xp = Effects.Adjust("xpgain", xp);
             Xp = (int)System.Math.Min(2000000000L, (long)Xp + xp); // STAT_EXPERIENCE_POINTS maximum
@@ -140,8 +153,17 @@ namespace Arcanum.Runtime.Character
         }
 
         /// <summary>The interface's map button is lit: an area was learned since the map was last opened
-        /// (engine <c>intgame_ui_primary_button_highlighted_icons</c>, which is not part of a save).</summary>
+        /// (engine <c>intgame_ui_primary_button_highlighted_icons</c>). Saved with the game, as the engine
+        /// saves the art of its primary buttons (<c>intgame_save</c>, 0x54A1A0).</summary>
         public bool MapButtonLit { get; set; }
+
+        /// <summary>The interface's character button is lit: the character gained a level since the sheet
+        /// was last opened (level.c:527). Saved like the others.</summary>
+        public bool CharacterButtonLit { get; set; }
+
+        /// <summary>The interface's inventory button is lit: an item entered or left the character's
+        /// inventory since the inventory was last opened (item.c:3764, 4383). Saved like the others.</summary>
+        public bool InventoryButtonLit { get; set; }
 
         public IEnumerable<int> KnownAreas => _knownAreas;
 
@@ -157,13 +179,11 @@ namespace Arcanum.Runtime.Character
 
         public List<int> JournalRumors()
         {
-            // rumor_get_logbook_data starts from an ascending id scan and sorts by timestamp.
+            // rumor_get_logbook_data (0x4C5A40) scans the ids upwards and sorts by time alone with the
+            // runtime's qsort, which is not stable: rumors of one time come out as that routine leaves them.
             var entries = new List<int>(_rumors.Keys);
-            entries.Sort((a, b) =>
-            {
-                int cmp = _rumors[a].CompareTo(_rumors[b]);
-                return cmp != 0 ? cmp : a.CompareTo(b);
-            });
+            entries.Sort();
+            Arcanum.Formats.Text.RetailSort.Sort(entries, (a, b) => _rumors[a].CompareTo(_rumors[b]));
             return entries;
         }
 

@@ -1,4 +1,3 @@
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 
@@ -13,10 +12,6 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public sealed partial class ArcanumSectorDemo
     {
-        private MesFile _fateUiMes;
-
-        /// <summary>The label of a fate (<c>mes/fate_ui.mes</c> 0…11).</summary>
-        public string FateName(Fate fate) => MesLine(ref _fateUiMes, "mes/fate_ui.mes", (int)fate);
 
         /// <summary><c>fate_ui_toggle</c>: not for a dead player.</summary>
         public bool MayOpenFate()
@@ -34,14 +29,5 @@ namespace Arcanum.Runtime.World
             if (FateRules.Resolve(LocalCritter, Fate.ForceGoodReaction)) talker.Reaction = 100;
         }
 
-        /// <summary>For the developer tools: the points and the armed fates, by number.</summary>
-        public string DescribeFate()
-        {
-            if (!(LocalCritter is PlayerCharacter pc)) return "no player";
-            var armed = new System.Text.StringBuilder();
-            for (int i = 0; i < FateRules.Count; i++)
-                if (FateRules.IsArmed(pc, (Fate)i)) armed.Append(i).Append(',');
-            return $"points={pc.Story.FatePoints} armed=[{armed.ToString().TrimEnd(',')}]";
-        }
     }
 }

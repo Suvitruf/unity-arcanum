@@ -93,7 +93,7 @@ namespace Arcanum.Runtime.Character
         public static SkillTraining Training(Critter actor, int skill) => skill < 12
             ? Advancement.Training(actor, (BasicSkill)skill) : actor.Skills.TechTraining((TechSkill)(skill - 12));
 
-        public static int Effectiveness(Critter actor, int skill, Critter target, int difficulty = 1)
+        public static int Effectiveness(Critter actor, int skill, Critter target)
         {
             if (actor == null || skill < 0 || skill >= Flags.Length) return 0;
             int level = Level(actor, skill), value;
@@ -120,32 +120,29 @@ namespace Arcanum.Runtime.Character
             }
             if (skill == 13 && target?.Body && (target.Body.SpellFlags & 0x00400000u) != 0) value -= 20;
             if (actor.Stats.Effective(Stat.Intelligence) >= 20) value += 10;
-            if (actor is PlayerCharacter pc && pc.IsLocal)
-            {
-                if (difficulty == 0) value += value / 2;
-                else if (difficulty == 2) value -= value / 4;
-            }
+            // skill.c:825 and 1316 — only the local player's character, before the cap at 95.
+            if (actor is PlayerCharacter pc && pc.IsLocal) value = GameDifficultyRules.Scale(value, pc.Difficulty);
             if ((Flags[skill] & Clamp95) != 0) value = Math.Min(95, value);
             return Math.Max(0, value);
         }
 
         // skill.c:2091-2174. Apply the weapon contribution before adjusting the
         // complete chance through the actor's effects. Only failures have a floor.
-        internal static int CriticalHitChance(Critter source, WorldObject item, int chance)
+        internal static int CriticalHitChance(Critter source, WorldObject item, int chance, bool noMagic = false)
         {
-            if (item && item.Type == ObjectType.Weapon && item.WeaponData != null)
+            if (!noMagic && item && item.Type == ObjectType.Weapon && item.WeaponData != null)
                 chance += ItemPower.AdjustMagic(item.WeaponData.MagicCritHitChance, item.ItemComplexity, source?.MagickAptitude);
             return source?.Effects.Adjust("crithitchance", chance) ?? chance;
         }
 
-        internal static int FumbleChance(Critter source, WorldObject item, int effective, int divisor)
+        internal static int FumbleChance(Critter source, WorldObject item, int effective, int divisor, bool noMagic = false)
         {
             int chance = (100 - effective) / divisor;
             if (item)
             {
                 int maximum = MaxHp(item);
                 if (maximum > 0) chance += 100 * Math.Max(0, item.HpDamage) / (maximum * divisor);
-                if (item.Type == ObjectType.Weapon && item.WeaponData != null)
+                if (!noMagic && item.Type == ObjectType.Weapon && item.WeaponData != null)
                     chance += ItemPower.AdjustMagic(item.WeaponData.MagicCritMissChance, item.ItemComplexity, source?.MagickAptitude);
             }
             return Math.Max(2, source?.Effects.Adjust("critfailchance", chance) ?? chance);
@@ -380,6 +377,7 @@ namespace Arcanum.Runtime.Character
                 else difficulty += training >= SkillTraining.Master && target.LockDifficulty > 0
                     ? target.LockDifficulty / 2 : target.LockDifficulty;
             }
+            if (skill == 15 && target && target.Type == ObjectType.Trap) difficulty += target.TrapDifficulty;
             return true;
         }
 
@@ -535,24 +533,25 @@ namespace Arcanum.Runtime.Character
             int loss = Math.Abs(other) / 20;
             if (!kill) loss /= 2;
             if (loss == 0) return;
-            int current = Alignment(source);
+            int current = BaseAlignment(source);
             int limit = -100 - Math.Abs(other);
             if (current <= limit) return;
-            int result = Math.Max(current - loss, limit);
-            if (source is PlayerCharacter pc) pc.Story.Alignment = result;
-            else if (source.Body)
-            {
-                int[] stats = source.Body.StatBase != null ? (int[])source.Body.StatBase.Clone() : new int[20];
-                if (stats.Length < 20) Array.Resize(ref stats, 20);
-                stats[19] = result;
-                source.Body.StatBase = stats;
-            }
+            SetBaseAlignment(source, Math.Max(current - loss, limit));
+        }
+
+        /// <summary><c>stat_base_set</c> for the alignment: within its limits (stat.c:63, :99). The followers of a player look at
+        /// their leader again (<see cref="CharacterStory.AlignmentChanged"/>).</summary>
+        internal static void SetBaseAlignment(Critter actor, int value)
+        {
+            if (actor is PlayerCharacter pc) pc.Story.Alignment = value;
+            else if (actor?.Body) actor.Body.SetBaseAlignment(Mathf.Clamp(value, CharacterStory.MinAlignment, CharacterStory.MaxAlignment));
         }
 
         internal static int EffectiveAlignment(Critter actor)
-            => Mathf.Clamp(actor.Effects.Adjust("alignment", Alignment(actor)), -1000, 1000);
+            => Mathf.Clamp(actor.Effects.Adjust("alignment", BaseAlignment(actor)), -1000, 1000);
 
-        private static int Alignment(Critter actor) => actor is PlayerCharacter pc ? pc.Story.Alignment
+        /// <summary><c>stat_base_get</c>: without what effects add.</summary>
+        internal static int BaseAlignment(Critter actor) => actor is PlayerCharacter pc ? pc.Story.Alignment
             : actor?.Body && actor.Body.StatBase != null && actor.Body.StatBase.Length > 19 ? actor.Body.StatBase[19] : 0;
     }
 }

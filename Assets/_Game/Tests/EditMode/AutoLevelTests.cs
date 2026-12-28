@@ -107,6 +107,73 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(table.Threshold(level + 1) - retained, table.Remaining(level, retained));
         }
 
+        // The stock file's last rows: 49, 50 and the row the engine never awards.
+        private static LevelTable StockEnd()
+        {
+            var mes = new System.Text.StringBuilder();
+            for (int level = 1; level <= 48; level++) mes.Append($"{{{level}}}{{{(level == 48 ? 1161100 : level)}}}\n");
+            return new LevelTable(MesReader.Read(mes.Append("{49}{1229000}\n{50}{1300000}\n{51}{1380000}").ToString()));
+        }
+
+        [TestCase(2100, 2600)] // the file has 2500 for level 3
+        [TestCase(14700, 15700)] // 15800 for 21
+        [TestCase(26800, 28300)] // 28300 for 31
+        [TestCase(44600, 46800)] // 46900 for 41
+        [TestCase(67900, 71000)] // 71000 for 50
+        [TestCase(80000, 83600)]
+        public void TheNextLevelCostsFourPercentMoreAndFourHundredTwelve(int cost, int next)
+            => Assert.AreEqual(next, LevelTable.NextCost(cost));
+
+        [Test]
+        public void TheTableGoesOnPastItsLastRow()
+        {
+            LevelTable table = StockEnd();
+            Assert.AreEqual(1300000, table.Threshold(50));
+            Assert.AreEqual(1380000, table.Threshold(51), "a row of the file stays as it is");
+            Assert.AreEqual(1463600, table.Threshold(52));
+            Assert.AreEqual(1551000, table.Threshold(53));
+            Assert.AreEqual(2281600, table.Threshold(60));
+            Assert.AreEqual(14572800, table.Threshold(100));
+            for (int level = 51; level <= table.LastLevel; level++)
+                Assert.Greater(table.Threshold(level), table.Threshold(level - 1));
+            Assert.AreEqual(223, table.LastLevel, "the last total the experience stat can hold");
+            Assert.LessOrEqual(table.Threshold(table.LastLevel), 2000000000);
+            Assert.AreEqual(50, table.MaxLevel);
+        }
+
+        [TestCase(1379999, 50, 2)]
+        [TestCase(1380000, 51, 3)]
+        [TestCase(1737700, 55, 8)] // 51 to 55 and the extra point of the 55th
+        [TestCase(2000000000, 223, 0)]
+        public void WithoutTheLimitLevelsGoOnAndNoExperienceIsLost(int xp, int level, int points)
+        {
+            LevelTable table = StockEnd();
+            var pc = new PlayerCharacter(null, CritterStats.Default()) { Level = 49, Xp = xp, UnspentPoints = 0 };
+            Assert.AreEqual(level - 49, table.LevelUp(pc, out int followerLevel, null, true));
+            Assert.AreEqual(level, pc.Level);
+            Assert.AreEqual(xp, pc.Xp);
+            Assert.AreEqual(level, followerLevel);
+            if (points > 0) Assert.AreEqual(points, pc.UnspentPoints);
+            Assert.AreEqual(level == table.LastLevel ? 999999 : table.Threshold(level + 1) - xp, table.Remaining(level, xp, true));
+        }
+
+        [Test]
+        public void ALevelPastTheLimitStaysWhenTheLimitComesBack()
+        {
+            LevelTable table = StockEnd();
+            var pc = new PlayerCharacter(null, CritterStats.Default()) { Level = 53, Xp = 5000000, UnspentPoints = 0 };
+            Assert.AreEqual(0, table.LevelUp(pc, out int followerLevel));
+            Assert.AreEqual((53, 5000000, 53), (pc.Level, pc.Xp, followerLevel));
+            Assert.AreEqual(999999, table.Remaining(53, 5000000));
+        }
+
+        [Test]
+        public void ATableWithoutRowsHasNoSecondLevel()
+        {
+            Assert.AreEqual(1, new LevelTable(null).LastLevel);
+            Assert.AreEqual(1, new LevelTable(MesReader.Read("{1}{0}")).LastLevel);
+        }
+
         [Test]
         public void PlayerSpendsEachLevelsPointsBeforeReceivingTheNext()
         {
@@ -156,6 +223,15 @@ namespace Arcanum.Formats.Tests
         {
             Assert.AreEqual(50, AutoLevel.FollowerLevel(49, 49, 51));
             Assert.AreEqual(51, AutoLevel.FollowerLevel(51, 10, 11), "already at the maximum: untouched");
+        }
+
+        [Test]
+        public void WithoutTheLimitAFollowerGoesOnWithThePlayer()
+        {
+            Assert.AreEqual(51, AutoLevel.FollowerLevel(49, 49, 51, true));
+            Assert.AreEqual(58, AutoLevel.FollowerLevel(55, 57, 60, true), "the gap is kept");
+            Assert.AreEqual(60, AutoLevel.FollowerLevel(59, 57, 60, true), "overtaken: set equal to the player");
+            Assert.AreEqual(62, AutoLevel.FollowerLevel(62, 57, 60, true), "still above the player: no change");
         }
 
         [Test]

@@ -116,6 +116,43 @@ namespace Arcanum.Formats.Tests
             Assert.AreSame(pc, SkillActions.PickBestFollower(pc, new[] { better, alsoBetter }, chest, null, 15, environment));
         }
 
+        // skill.c:825 and 1316 (retail 0x4C6389, 0x4C6A82): the local player's effectiveness gains a half
+        // on easy and loses a quarter on hard, in whole numbers, before the cap at 95.
+        [TestCase(GameDifficulty.Easy, 2, 60)]    // heal: 5 x 8 = 40
+        [TestCase(GameDifficulty.Normal, 2, 40)]
+        [TestCase(GameDifficulty.Hard, 2, 30)]
+        [TestCase(GameDifficulty.Easy, 4, 95)]    // 80 becomes 120, capped
+        [TestCase(GameDifficulty.Hard, 4, 60)]    // 80 loses 20
+        public void DifficultyScalesTheLocalPlayersEffectiveness(GameDifficulty difficulty, int points, int expected)
+        {
+            WorldObject body = Body(ObjectType.Pc);
+            var pc = new PlayerCharacter(body, CritterStats.Default()) { DifficultySource = () => difficulty };
+            body.Critter = pc;
+            for (int i = 0; i < 8; i++) pc.Stats.SetBase((Stat)i, 18);
+            pc.Skills.SetBasic(BasicSkill.Heal, points);
+            pc.Skills.SetTech(TechSkill.PickLocks, points);
+
+            Assert.AreEqual(expected, SkillActions.Effectiveness(pc, 10, null));
+            // A technological skill takes the same step: 6 x level, pick locks.
+            int level = SkillActions.Level(pc, 14);
+            Assert.AreEqual(Math.Min(95, GameDifficultyRules.Scale(6 * level, difficulty)), SkillActions.Effectiveness(pc, 14, null));
+        }
+
+        [Test]
+        public void DifficultyLeavesOtherCharactersAlone()
+        {
+            Critter npc = Body().Critter;
+            WorldObject body = Body(ObjectType.Pc);
+            var remote = new PlayerCharacter(body, CritterStats.Default(), isLocal: false) { DifficultySource = () => GameDifficulty.Easy };
+            body.Critter = remote;
+            for (int i = 0; i < 8; i++) remote.Stats.SetBase((Stat)i, 18);
+            npc.Skills.SetBasic(BasicSkill.Heal, 2);
+            remote.Skills.SetBasic(BasicSkill.Heal, 2);
+
+            Assert.AreEqual(40, SkillActions.Effectiveness(npc, 10, null));
+            Assert.AreEqual(40, SkillActions.Effectiveness(remote, 10, null));
+        }
+
         [Test]
         public void MissingLightOmitsOnlyUnavailableContributionAndStillExecutes()
         {
@@ -146,6 +183,16 @@ namespace Arcanum.Formats.Tests
             door.LockDifficulty = 31; tool.GenericFlags = 2; tool.GenericUsageBonus = 12;
             SkillActions.TryDifficulty(source, door, tool, 14, 4, null, out int difficulty);
             Assert.AreEqual(7, difficulty); // modifier4 + lock15 - tool12
+        }
+
+        [Test]
+        public void ATrapOnTheGroundIsAsHardToDisarmAsItsDataSay()
+        {
+            Critter source = Body().Critter; WorldObject trap = Body(ObjectType.Trap), chest = Body(ObjectType.Container);
+            trap.TrapDifficulty = chest.TrapDifficulty = 25;
+            SkillActions.TryDifficulty(source, trap, null, 15, 4, null, out int onTheGround);
+            SkillActions.TryDifficulty(source, chest, null, 15, 4, null, out int onAChest);
+            Assert.AreEqual(new[] { 29, 4 }, new[] { onTheGround, onAChest });
         }
 
         [Test]

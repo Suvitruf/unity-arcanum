@@ -36,10 +36,6 @@ namespace Arcanum.Runtime.Character
         // fate_flags (retail 0x5BC48C): the bit of each fate in OBJ_F_PC_FLAGS_FATE; the full heal has none.
         private static readonly int[] Bits = { 0, 0x001, 0x002, 0x004, 0x008, 0x010, 0x020, 0x040, 0x080, 0x100, 0x200, 0x400 };
 
-        /// <summary>An armed fate was used (<c>fate_ui_handle_fate_resolved</c>): the window lets its
-        /// button up. Nothing else tells the player.</summary>
-        public static event Action<PlayerCharacter, Fate> Resolved;
-
         public static bool IsArmed(PlayerCharacter pc, Fate fate)
             => pc != null && Bits[(int)fate] != 0 && (pc.Story.ArmedFates & Bits[(int)fate]) != 0;
 
@@ -60,7 +56,7 @@ namespace Arcanum.Runtime.Character
             pc.Stats.HpDamage = 0;
             pc.Stats.FatigueDamage = 0;
             pc.Stats.PoisonLevel = 0;
-            Resolved?.Invoke(pc, fate);
+            pc.NotifyFateResolved(fate);
             return true;
         }
 
@@ -79,7 +75,7 @@ namespace Arcanum.Runtime.Character
         {
             if (!(critter is PlayerCharacter pc) || !IsArmed(pc, fate)) return false;
             pc.Story.ArmedFates &= ~Bits[(int)fate];
-            Resolved?.Invoke(pc, fate);
+            pc.NotifyFateResolved(fate);
             return true;
         }
 

@@ -40,7 +40,7 @@ namespace Arcanum.Runtime.Character
         public float EncumbranceDamageSeconds = -1f;
         public float EncumbranceWaitedSeconds;
 
-        /// <summary>The effective strength the load was last weighed against (−1: not looked at yet).</summary>
+        /// <summary>The <see cref="LastingStrength"/> the load was last weighed against (−1: not looked at yet).</summary>
         public int WeighedStrength = -1;
 
         /// <summary>Native STAT_POISON_LEVEL, clamped to 0..1000. Poison damages on its own timers.</summary>
@@ -76,7 +76,7 @@ namespace Arcanum.Runtime.Character
                 if (wasConscious && value >= MaxFatigue && Combat.CombatStats.IsUnconscious(Owner))
                 {
                     Casting.Maintenance?.EndAll(Owner);
-                    if (Owner.Body) Combat.CombatScriptCallbacks.EquipmentEvent?.Invoke(Owner.Body, null,
+                    if (Owner.Body) Combat.CombatScriptCallbacks.World.EquipmentEvent(Owner.Body, null,
                         Combat.CombatScriptCallbacks.ParentGoingUnconscious);
                 }
             }
@@ -113,6 +113,10 @@ namespace Arcanum.Runtime.Character
         /// 20 for most, so a guard of strength 20 with a class effect of +2 still reads 20.</summary>
         public int Effective(Stat s) => EffectiveAtBase(s, _base[(int)s]);
 
+        /// <summary>Strength without what comes and goes by itself — poison, light, water, the hour. A load is
+        /// weighed anew only when the base value or an effect changes (stat.c:720, effect.c:517, :709).</summary>
+        public int LastingStrength => WithEffects(Stat.Strength, _base[(int)Stat.Strength]);
+
         internal int EffectiveAtBase(Stat s, int proposed)
         {
             int value = proposed + ContextAdjustment((int)s);
@@ -121,6 +125,11 @@ namespace Arcanum.Runtime.Character
                 int poison = EffectSource != null ? EffectSource.Adjust("poisonlevel", _poisonLevel) : _poisonLevel;
                 value -= System.Math.Max(0, System.Math.Min(3, poison / 100));
             }
+            return WithEffects(s, value);
+        }
+
+        private int WithEffects(Stat s, int value)
+        {
             int v = EffectSource != null
                 ? EffectSource.Adjust(StatCodes[(int)s], value, _adjust[(int)s])
                 : value + _adjust[(int)s];

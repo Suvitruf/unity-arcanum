@@ -35,7 +35,8 @@ namespace Arcanum.Runtime.Character
     /// </summary>
     public static class AutoLevel
     {
-        /// <summary><c>stat_level_max(STAT_LEVEL)</c>; a critter never actually reaches it (the cap is 50).</summary>
+        /// <summary><c>stat_level_max(STAT_LEVEL)</c>; under retail's limit a critter never reaches it (the
+        /// last level awarded is 50).</summary>
         public const int MaxLevel = 51;
 
         private const int SpellMinIntelligence = 5; // magictech_min_intelligence: the same for every spell
@@ -47,12 +48,13 @@ namespace Arcanum.Runtime.Character
         /// <paramref name="newPcLevel"/>. A follower at or below the player's old level gains the same number
         /// of levels (the gap is kept); one above it is only pulled up when the player overtakes it. Never
         /// lowers: a result not above <paramref name="current"/> means "no change".
+        /// <paramref name="isUnlimited"/> lifts retail's limit (<c>GameplaySettings.NoLevelLimit</c>).
         /// </summary>
-        public static int FollowerLevel(int current, int oldPcLevel, int newPcLevel)
+        public static int FollowerLevel(int current, int oldPcLevel, int newPcLevel, bool isUnlimited = false)
         {
-            if (current >= MaxLevel) return current;
+            if (!isUnlimited && current >= MaxLevel) return current;
             int next = current <= oldPcLevel ? newPcLevel + current - oldPcLevel : newPcLevel;
-            if (next >= MaxLevel) next = MaxLevel - 1;
+            if (!isUnlimited && next >= MaxLevel) next = MaxLevel - 1;
             return next > current ? next : current;
         }
 
@@ -61,11 +63,11 @@ namespace Arcanum.Runtime.Character
         /// True when the follower gained at least one level.
         /// </summary>
         public static bool LevelFollower(Critter follower, int oldPcLevel, int newPcLevel, int scheme,
-            AutoLevelSchemes schemes, AutoLevelSpells spells)
+            AutoLevelSchemes schemes, AutoLevelSpells spells, bool isUnlimited = false)
         {
             if (follower == null) return false;
             int current = follower.Level;
-            int next = FollowerLevel(current, oldPcLevel, newPcLevel);
+            int next = FollowerLevel(current, oldPcLevel, newPcLevel, isUnlimited);
             if (next <= current) return false;
             follower.Level = next;
             follower.Stats.RecalculateDerived(next);

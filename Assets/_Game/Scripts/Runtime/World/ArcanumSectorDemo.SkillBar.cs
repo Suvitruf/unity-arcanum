@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 using UnityEngine;
@@ -24,7 +23,6 @@ namespace Arcanum.Runtime.World
 
         private const int SkillButtonDisarm = 2, SkillButtonRepair = 3;
         private const int SkillDisarmTraps = 15;          // SKILL_DISARM_TRAPS = 12 + TECH_SKILL_DISARM_TRAPS
-        private const int SkillButtonNameLine = 100;      // skill_ui.mes 100–103
         private const int DisarmedLine = 560, DisarmFailedLine = 561; // skill_ui.mes
         private const int SucceedLine = 500, FailLine = 501, NoRepairLine = 505; // skill_ui.mes
         private const int LetMeHandleRange = 4700;        // dialog_copy_npc_let_me_handle_msg: "I will handle that."
@@ -35,50 +33,9 @@ namespace Arcanum.Runtime.World
         // trap script 30000…30006 (magical: nothing).
         private static readonly int[] TrapParts = { 0, 6047, 7038, 7039, 7041, 7040, 10065 };
 
-        private static readonly Color SkillFailedColor = new Color(1f, 0.25f, 0.25f);
-
-        private MesFile _skillUiMes;
-        private int _aimedSkillButton = -1;
-        private bool _isRepairAimed;
-
-        /// <summary>A skill of the bar waits for its target (the interface's skill mode).</summary>
-        public bool IsTargetingSkill
-        {
-            get
-            {
-                // The interface has one mode: a spell or a throw aimed since has taken this one's place.
-                if (_aimedSkillButton >= 0 && (IsTargetingSpell || IsTargetingThrow)) _aimedSkillButton = -1;
-                return _aimedSkillButton >= 0;
-            }
-        }
-
-        /// <summary>The caption of a button of the skill bar.</summary>
-        public string SkillButtonName(int index)
-            => index >= 0 && index < SkillButtonCount ? MesLine(ref _skillUiMes, "mes/skill_ui.mes", SkillButtonNameLine + index) : "";
-
-        /// <summary>Repair waits for an item of the inventory window to be clicked. It is the skill mode
-        /// as well, but its target is in a window, so it lives through <see cref="IsUiOpen"/>; the
-        /// inventory closes when it ends (<c>intgame_mode_set</c> leaves the skill mode in two steps,
-        /// retail 0x551A80).</summary>
-        public bool IsAimingRepair
-        {
-            get
-            {
-                if (_isRepairAimed && (IsTargetingSpell || IsTargetingThrow)) _isRepairAimed = false;
-                return _isRepairAimed;
-            }
-        }
-
-        /// <summary>The right button, or anything that takes the interface elsewhere, ends the targeting
-        /// (<c>skill_ui_cancel</c>).</summary>
-        public void CancelSkillTargeting()
-        {
-            _aimedSkillButton = -1;
-            _isRepairAimed = false;
-        }
-
         /// <summary>A button of the skill bar (<c>sub_579FA0</c> → <c>skill_ui_preprocess</c>): nothing
-        /// for a dead or unconscious PC; a skill already being aimed is dropped first.</summary>
+        /// for a dead or unconscious PC. All but Repair put the interface back in its main mode first (0x57A03A):
+        /// what was being aimed is dropped, and whatever window is up closes.</summary>
         public void PressSkillButton(int index)
         {
             Critter pc = LocalCritter;
@@ -89,30 +46,19 @@ namespace Arcanum.Runtime.World
             if (index == SkillButtonRepair)
             {
                 // A second press while the aim is on only gives it up (and the inventory goes with it).
-                bool wasAimed = _isRepairAimed;
-                CancelSkillTargeting();
-                if (!wasAimed) AimRepair();
+                if (_targeting.Mode == AimMode.Repair) _targeting.Cancel();
+                else AimRepair();
                 return;
             }
 
-            if (IsTargetingSkill || _isRepairAimed) CancelSkillTargeting();
-            if (index == SkillButtonProwling)
-            {
-                ToggleProwling();
-                return;
-            }
-
-            CancelSpellTargeting();
-            CancelFollowerOrder();
-            CancelItemTargeting();
-            // The target is in the world: the interface goes back to its main mode first (0x57A03A),
-            // which closes whatever window is up — the inventory, the book, the sheet, the map.
-            UI.BigWindows.CloseAll(_windows);
-            _aimedSkillButton = index; // Disarm: TGT_TILE | TGT_OBJECT; Pick Pocket: a creature, not an animal
+            ReturnToMainMode();
+            if (index == SkillButtonProwling) ToggleProwling();
+            else _targeting.AimSkill(index); // Disarm: TGT_TILE | TGT_OBJECT; Pick Pocket: a creature, not an animal
         }
 
         // skill_ui_preprocess, case 3 (retail 0x57A11F): the plain inventory is opened unless an inventory
-        // window is up already, and the skill mode is put over it with items as its targets.
+        // window is up already, and the skill mode is put over it with items as its targets. The window closes when the
+        // aim ends (intgame_mode_set leaves the skill mode in two steps, retail 0x551A80).
         private void AimRepair()
         {
             if (_windows == null) return;
@@ -123,10 +69,7 @@ namespace Arcanum.Runtime.World
                 inventory.OpenInventory();
             }
 
-            CancelSpellTargeting();
-            CancelFollowerOrder();
-            CancelItemTargeting();
-            _isRepairAimed = true;
+            _targeting.AimRepair();
         }
 
         /// <summary>The click on an item while Repair is aimed (<c>skill_ui_apply</c> →
@@ -134,8 +77,8 @@ namespace Arcanum.Runtime.World
         /// no walk, and no follower takes its place — and the aim always ends.</summary>
         public void ApplyRepairTo(WorldObject item)
         {
-            if (!_isRepairAimed) return;
-            CancelSkillTargeting();
+            if (_targeting.Mode != AimMode.Repair) return;
+            _targeting.Cancel();
             Critter pc = LocalCritter;
             if (!item || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return;
             SkillActions.Invoke(pc, item, null, SkillRepair, 0, CreateSkillEnvironment(), _skillRandom);
@@ -156,9 +99,9 @@ namespace Arcanum.Runtime.World
         public bool ApplySkillAt(WorldObject target, Vector2Int tile, bool controlHeld)
         {
             Critter pc = LocalCritter;
-            if (!IsTargetingSkill || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return false;
-            if (_aimedSkillButton == SkillButtonPickPocket) return ApplyPickPocketAt(target, tile);
-            if (_aimedSkillButton != SkillButtonDisarm) return false;
+            if (_targeting.Mode != AimMode.Skill || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return false;
+            if (_targeting.SkillButton == SkillButtonPickPocket) return ApplyPickPocketAt(target, tile);
+            if (_targeting.SkillButton != SkillButtonDisarm) return false;
             if (!target) target = FirstObjectOn(tile);
             if (!target) return false;
             if (!Combat.TrySpend(pc, SkillActionPoints)) return false;
@@ -170,35 +113,10 @@ namespace Arcanum.Runtime.World
             return true; // the mode stays: the next trap can be clicked at once
         }
 
-        /// <summary>For the developer console: puts a built-in trap (script 30000–30006, with the damage
-        /// the shipped traps use left at nothing) on the nearest chest or door and marks it as spotted by
-        /// the party, so that there is something to disarm. Returns the object.</summary>
-        public WorldObject ArmNearestForTest(int trapScript)
-        {
-            if (_worldState == null || !_playerObject || trapScript < MagicTrap || trapScript > PoisonTrap) return null;
-            WorldObject nearest = null;
-            int best = int.MaxValue;
-            foreach (WorldObject obj in _worldState.Objects)
-            {
-                if (!obj || obj.Off || obj.ParentOid != null || obj.UseScriptNum > 0) continue;
-                if (obj.Type != ObjectType.Container && obj.Type != ObjectType.Portal) continue;
-                int distance = TileDistance(PlayerTile, LiveTileOf(obj));
-                if (distance >= best) continue;
-                best = distance;
-                nearest = obj;
-            }
-
-            if (!nearest) return null;
-            SetScriptSlot(nearest, Sap.Use, trapScript);
-            WriteSpellObjectFlags(nearest, "obj_f_flags", nearest.ObjectFlags | SpottedTrapFlag);
-            ShowTrapMarker(nearest);
-            return nearest;
-        }
-
         // target.c:325: with nothing under the pixel, the first object standing on the tile.
         private WorldObject FirstObjectOn(Vector2Int tile)
         {
-            List<WorldObject> objects = _worldState?.ObjectsAt(tile);
+            List<WorldObject> objects = _map.State?.ObjectsAt(tile);
             if (objects == null) return null;
             WorldObject first = null;
             for (int i = 0; i < objects.Count; i++)
@@ -235,7 +153,7 @@ namespace Arcanum.Runtime.World
         {
             ScriptFile file = trap && trap.UseScriptNum > 0 ? GetScript(trap.UseScriptNum) : null;
             bool isTrap = file != null && (file.Flags & TrapScriptFlags) != 0; // trap_type != TRAP_TYPE_INVALID
-            if (!isTrap || source?.Body == null || !KnowsTrap(UsesPartyTrapKnowledge(source.Body), trap.ObjectFlags))
+            if (!isTrap || source?.Body == null || !RouteCosts.KnowsTrap(UsesPartyTrapKnowledge(source.Body), trap.ObjectFlags))
             {
                 success = critical = false; // not a trap, or one nobody of the party has spotted
                 return;
@@ -251,7 +169,7 @@ namespace Arcanum.Runtime.World
             {
                 int part = TrapPart(trap);
                 WorldObject salvaged = part > 0 ? CreateItemFromBasicPrototype(part) : null;
-                if (salvaged) InsertCreatedItem(salvaged, source.Body);
+                if (salvaged) _packs.Insert(salvaged, source.Body);
             }
 
             // trap_remove_internal: a trap object goes; anything else keeps standing without its trap.
@@ -283,10 +201,10 @@ namespace Arcanum.Runtime.World
         {
             WorldObject body = source?.Body;
             if (!body || (body != _playerObject && FollowerRules.PcLeader(body, FindNpcLeader) != _playerObject)) return;
-            string text = MesLine(ref _skillUiMes, "mes/skill_ui.mes", line);
+            string text = _texts.SkillBar(line);
             if (string.IsNullOrEmpty(text)) return;
-            ShowHudMessage(UI.UiMessageKind.Feedback, text); // skill_ui.c:403-620
-            UI.FloatingText.Spawn(body.transform.position + Vector3.up * FloatTextHeight, text, success ? Color.white : SkillFailedColor);
+            _messages.Hint(text); // skill_ui.c:403-620
+            FloatOver(body, text, success ? Color.white : UI.FloatingLines.Red);
         }
     }
 }

@@ -14,7 +14,7 @@ namespace Arcanum.Runtime.UI
     /// (art 293, two frames) at x 223, y 4 + 18·row. Pressing a button down buys the fate with a point;
     /// letting it up gives the point back. The first row, the full heal, happens at once and never stays
     /// down. When an armed fate is used, its button comes up — the only sign the player gets.
-    /// <para>The window does not stop the game. Space closes it. Built by <c>FateWindowBuilder</c>.</para>
+    /// <para>The window does not stop the game. Space closes it, and Esc as every window. Built by <c>FateWindowBuilder</c>.</para>
     /// </summary>
     public sealed class FateWindow : BaseWindow
     {
@@ -22,10 +22,13 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button[] Buttons = new Button[FateRules.Count];
         [SerializeField] private UiSpriteRef[] ButtonArts = new UiSpriteRef[FateRules.Count];
 
-        [Inject(true)] private LocalPlayer _localPlayer;
-        [Inject(true)] private ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private LocalPlayer _localPlayer;
+        private PlayerCharacter _watched;
+        [Inject] private GameTexts _texts;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private GameInput _input;
+        [Inject] private InputMap _keys;
 
         private bool _isBound;
 
@@ -47,21 +50,27 @@ namespace Arcanum.Runtime.UI
             }
 
             for (int i = 0; i < Labels.Length; i++)
-                if (Labels[i] && _demo) Labels[i].text = _demo.FateName((Fate)i);
-            FateRules.Resolved -= OnResolved;
-            FateRules.Resolved += OnResolved;
+                if (Labels[i]) Labels[i].text = _texts.Fate(i);
+            Watch(_localPlayer?.Character);
             Redraw();
         }
 
-        protected override void OnHide() => FateRules.Resolved -= OnResolved;
+        protected override void OnHide() => Watch(null);
 
-        protected override void OnDestroyed() => FateRules.Resolved -= OnResolved;
+        protected override void OnDestroyed() => Watch(null);
 
-        private void OnResolved(PlayerCharacter pc, Fate fate) => Redraw();
+        private void Watch(PlayerCharacter pc)
+        {
+            if (_watched != null) _watched.FateResolved -= OnResolved;
+            _watched = pc;
+            if (_watched != null) _watched.FateResolved += OnResolved;
+        }
+
+        private void OnResolved(Fate fate) => Redraw();
 
         protected override void OnUpdate()
         {
-            if (IsShown && InputMap.Instance.TopContext != InputContext.TextEntry && GameInput.Instance.KeyDown(KeyCode.Space)) Close();
+            if (_keys.TopContext != InputContext.TextEntry && _input.KeyDown(KeyCode.Space)) Close();
         }
 
         /// <summary>A row's button: down buys the fate, up returns it (retail 0x56FE70). A press that

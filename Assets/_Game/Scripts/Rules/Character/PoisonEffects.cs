@@ -31,7 +31,7 @@ namespace Arcanum.Runtime.Character
                 stats.PoisonDamageSeconds = -1f;
                 if (stats.PoisonLevel > 0)
                 {
-                    if (!inactive) damage += CombatStats.ApplyDamage(critter, new[] { DamagePerTick(stats.PoisonLevel), 0, 0, 0, 0 });
+                    if (!inactive) damage += Bite(critter);
                     stats.PoisonDamageSeconds = 15f;
                 }
             }
@@ -48,6 +48,14 @@ namespace Arcanum.Runtime.Character
             }
 
             return damage;
+        }
+
+        // stat.c:1042: the hit points it takes show the splash of poison.
+        private static int Bite(Critter critter)
+        {
+            int taken = CombatStats.ApplyDamage(critter, new[] { DamagePerTick(critter.Stats.PoisonLevel), 0, 0, 0, 0 });
+            if (taken > 0) SpellHitRules.Wound(critter, null, DamageType.Poison, taken);
+            return taken;
         }
 
         /// <summary>Advances both timers in chronological order. Returns HP damage actually dealt;
@@ -74,11 +82,7 @@ namespace Arcanum.Runtime.Character
                     stats.PoisonDamageSeconds = -1f;
                     if (stats.PoisonLevel > 0)
                     {
-                        if (!inactive)
-                        {
-                            int amount = DamagePerTick(stats.PoisonLevel);
-                            damage += CombatStats.ApplyDamage(critter, new[] { amount, 0, 0, 0, 0 });
-                        }
+                        if (!inactive) damage += Bite(critter);
                         stats.PoisonDamageSeconds = 15f;
                     }
                 }

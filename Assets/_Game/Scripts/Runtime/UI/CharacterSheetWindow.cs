@@ -1,6 +1,4 @@
 using ApanasikDI;
-using Arcanum.Formats.Database;
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 using TMPro;
@@ -92,17 +90,23 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Image[] _degreeIcons = new Image[7];         // held degrees' icons
         [SerializeField] private Button[] _degreeLearn = new Button[7];       // art 647 buy buttons
 
-        [Inject(true)] private DatVirtualFileSystem _vfs; // tech.mes names/blurbs
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.GameTexts _texts;
+        [Inject] private World.GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.Hotkeys _hotkeys;
+        [Inject] private Controls.GameInput _input;
+        [Inject] private PortraitGallery _gallery;
 
         private int _skillGroup; // 0 Combat, 1 Thieving, 2 Social (BasicSkill 4-blocks), 3 = the tech skills
         private int _college;    // spells page: the selected MagickCollege
         private int _tech;       // tech page: the selected TechDiscipline
-        private MesFile _techMes; // mes/tech.mes: disciplines 0–7, degrees 8–15, degree blurbs 24 + tech·8 + degree
         public CharacterSheetMode Mode { get; private set; }
         public Critter Subject { get; private set; }
         private bool CanEdit => Mode != CharacterSheetMode.Passive && Subject is PlayerCharacter;
+        // Retail hides the buttons of the rows on every sheet opened for reading (charedit_ui.c:1066).
+        private bool CanChooseScheme => CanEdit || Mode == CharacterSheetMode.Passive && _demo && _demo.CanChooseScheme(Subject);
 
         internal static CharacterSheetWindow Open(WindowsManager windows, Critter subject,
             CharacterSheetMode mode, AdvancementSnapshot opening = null)
@@ -159,7 +163,7 @@ namespace Arcanum.Runtime.UI
 
         private void ClearHint()
         {
-            if (_showingHint && _demo) _demo.ClearHudMessage();
+            if (_showingHint) _messages?.Clear();
             _showingHint = false;
         }
 
@@ -170,14 +174,14 @@ namespace Arcanum.Runtime.UI
             target.gameObject.AddComponent<UiHover>().Changed += show =>
             {
                 if (!show) ClearHint();
-                else if (Subject != null && _demo) _showingHint = _demo.ShowHudMessage(message());
+                else if (Subject != null) _showingHint = _messages.Show(message());
             };
         }
 
         private void Deny(int line)
         {
             _showingHint = false;
-            _demo.ShowHudWarning(_demo.SheetLine(line));
+            _messages.Warn(_texts.Sheet(line));
         }
 
         protected override void OnInit()
@@ -188,21 +192,21 @@ namespace Arcanum.Runtime.UI
             for (int i = 0; i < Hints.Length; i++)
             {
                 int line = 100 + i;
-                BindHint(Hints[i], () => _demo.SheetHint(line));
+                BindHint(Hints[i], () => _messages.SheetHint(line));
             }
             for (int i = 0; i < _statPlus.Length; i++)
             {
                 int stat = i;
-                BindHint(_statPlus[i].image, () => _demo.SheetHint(StatHints[stat]));
-                BindHint(StatMinus[i].image, () => _demo.SheetHint(StatHints[stat]));
+                BindHint(_statPlus[i].image, () => _messages.SheetHint(StatHints[stat]));
+                BindHint(StatMinus[i].image, () => _messages.SheetHint(StatHints[stat]));
                 if (_statPlus[i]) _statPlus[i].onClick.AddListener(() => ChangeStat((Stat)stat, true));
                 if (StatMinus[i]) StatMinus[i].onClick.AddListener(() => ChangeStat((Stat)stat, false));
             }
             for (int i = 0; i < PoolPlus.Length; i++)
             {
                 bool fatigue = i == 1;
-                BindHint(PoolPlus[i].image, () => _demo.SheetHint(fatigue ? 107 : 106));
-                BindHint(PoolMinus[i].image, () => _demo.SheetHint(fatigue ? 107 : 106));
+                BindHint(PoolPlus[i].image, () => _messages.SheetHint(fatigue ? 107 : 106));
+                BindHint(PoolMinus[i].image, () => _messages.SheetHint(fatigue ? 107 : 106));
                 if (PoolPlus[i]) PoolPlus[i].onClick.AddListener(() => ChangePool(fatigue, true));
                 if (PoolMinus[i]) PoolMinus[i].onClick.AddListener(() => ChangePool(fatigue, false));
             }
@@ -214,7 +218,7 @@ namespace Arcanum.Runtime.UI
             for (int i = 0; i < _skillPlus.Length; i++)
             {
                 int row = i;
-                HudMessage SkillHelp() => _demo.SkillHint(Subject, _skillGroup * 4 + row);
+                HudMessage SkillHelp() => _messages.SkillHint(Subject, _skillGroup * 4 + row);
                 BindHint(_skillNames[row], SkillHelp);
                 BindHint(_skillGauges[row], SkillHelp);
                 BindHint(_skillPlus[row].image, SkillHelp);
@@ -234,16 +238,13 @@ namespace Arcanum.Runtime.UI
                 int row = i;
                 SchemeRows[i].onClick.AddListener(() => SelectScheme(row));
                 SchemeRows[i].gameObject.AddComponent<UiHover>().Changed += show =>
-                    SchemeLabels[row].color = show ? new Color(0.55f, 0.8f, 1f) : Color.white;
+                    SchemeLabels[row].color = show && CanChooseScheme ? new Color(0.55f, 0.8f, 1f) : Color.white;
             }
             for (int i = 0; i < _collegeBtns.Length; i++)
             {
                 int college = i;
                 if (!_collegeBtns[i]) continue;
-                _collegeBtns[i].gameObject.AddComponent<UiHover>().Changed += show =>
-                {
-                    if (_demo) _demo.HoverCollege(college, show);
-                };
+                _collegeBtns[i].gameObject.AddComponent<UiHover>().Changed += show => _messages.HoverCollege(college, show);
                 _collegeBtns[i].onClick.AddListener(() => { _college = college; Refresh(); });
             }
             for (int i = 0; i < _spellLearn.Length; i++)
@@ -257,13 +258,13 @@ namespace Arcanum.Runtime.UI
             for (int i = 0; i < _disciplineBtns.Length; i++)
             {
                 int tech = i;
-                BindHint(_disciplineBtns[i].image, () => _demo.TechMessage(tech));
+                BindHint(_disciplineBtns[i].image, () => _messages.Discipline(tech));
                 if (_disciplineBtns[i] != null) _disciplineBtns[i].onClick.AddListener(() => { _tech = tech; Refresh(); });
             }
             for (int i = 0; i < _degreeLearn.Length; i++)
             {
                 int row = i;
-                HudMessage DegreeHelp() => _demo.DegreeMessage(_tech, row + 1);
+                HudMessage DegreeHelp() => _messages.Degree(_tech, row + 1);
                 BindHint(_degreeTexts[i], DegreeHelp);
                 BindHint(_degreeIcons[i], DegreeHelp);
                 BindHint(_degreeLearn[i].image, DegreeHelp);
@@ -304,8 +305,6 @@ namespace Arcanum.Runtime.UI
             SizeToArt(PageScheme);
             SizeToArt(SchemeUp);
             SizeToArt(SchemeDown);
-            if (_techMes == null && _vfs != null && _vfs.Exists("mes/tech.mes"))
-                _techMes = MesReader.Read(_vfs.ReadAllBytes("mes/tech.mes"));
             SizeToArt(PreviousFollower);
             SizeToArt(NextFollower);
             ShowSubject();
@@ -330,13 +329,13 @@ namespace Arcanum.Runtime.UI
             bool player = Subject is PlayerCharacter;
             bool details = player || body && !AiKos.IsMonstrous(body);
             _nameText.text = body ? body.DisplayName : "";
-            _raceText.text = details ? $"{_demo.SheetLine(4)}: {_demo.StatLine(30 + _demo.StatLevel(body, 27))}" : "";
-            string gender = _demo.StatLine(28 + _demo.StatLevel(body, 26));
-            _genderText.text = details ? $"{_demo.SheetLine(5)}: {gender}" : "";
-            DerivedTitle.text = _demo.SheetLine(7);
-            ResistanceTitle.text = _demo.SheetLine(8);
-            Age.text = player ? $"{_demo.SheetLine(6)}: {_demo.StatLevel(body, 25)}" : "";
-            Sprite portrait = _demo.ExaminePortrait(body, out int art);
+            _raceText.text = details ? $"{_texts.Sheet(4)}: {_texts.Stat(30 + StatLevels.Of(body, 27))}" : "";
+            string gender = _texts.Stat(28 + StatLevels.Of(body, 26));
+            _genderText.text = details ? $"{_texts.Sheet(5)}: {gender}" : "";
+            DerivedTitle.text = _texts.Sheet(7);
+            ResistanceTitle.text = _texts.Sheet(8);
+            Age.text = player ? $"{_texts.Sheet(6)}: {StatLevels.Of(body, 25)}" : "";
+            Sprite portrait = _gallery.Examine(body, _demo.FollowsPlayer(body), out int art);
             _portrait.sprite = portrait ? portrait : _sprites?.GetInterfaceSprite(art);
             _portrait.enabled = _portrait.sprite;
         }
@@ -357,9 +356,9 @@ namespace Arcanum.Runtime.UI
             if (pc == null) return;
             CritterStats s = pc.Stats;
 
-            _levelValue.text = $"{_demo.SheetLine(1)}: {pc.Level}";
-            _xpValue.text = $"{_demo.SheetLine(2)}: {_demo.RemainingExperience(pc)}";
-            _unspentValue.text = $"{_demo.SheetLine(0)}: {pc.UnspentPoints}";
+            _levelValue.text = $"{_texts.Sheet(1)}: {pc.Level}";
+            _xpValue.text = $"{_texts.Sheet(2)}: {_demo.RemainingExperience(pc)}";
+            _unspentValue.text = $"{_texts.Sheet(0)}: {pc.UnspentPoints}";
             _unspentValue.color = pc.UnspentPoints > 0 ? new Color(1f, 0.85f, 0f) : Color.white;
             for (int i = 0; i < 8; i++)
             {
@@ -386,17 +385,17 @@ namespace Arcanum.Runtime.UI
             if (_fatigueValue) _fatigueValue.text = s.MaxFatigue.ToString();
 
             for (int i = 0; i < _derivedValues.Length; i++)
-                SetDerived(i, _demo.StatLine(8 + i), _demo.StatLevel(pc.Body, 8 + i));
+                SetDerived(i, _texts.Stat(8 + i), StatLevels.Of(pc.Body, 8 + i));
 
             // Resistances in the engine's display order: Normal, Magic, Fire, Poison, Electrical.
             int[] resistTypes = { 0, 4, 1, 3, 2 }; // RESISTANCE_TYPE_* per row
             for (int i = 0; i < _resistValues.Length; i++)
                 if (_resistValues[i] != null)
-                    _resistValues[i].text = $"{_demo.SheetLine(12 + i)}: {CombatStats.Resistance(pc, resistTypes[i])}";
+                    _resistValues[i].text = $"{_texts.Sheet(12 + i)}: {CombatStats.Resistance(pc, resistTypes[i])}";
 
-            int alignment = _demo.StatLevel(pc.Body, 19) / 10;
+            int alignment = StatLevels.Of(pc.Body, 19) / 10;
             _alignmentValue.text = alignment.ToString();
-            int aptitude = Mathf.Clamp(_demo.StatLevel(pc.Body, 16), -100, 100);
+            int aptitude = Mathf.Clamp(StatLevels.Of(pc.Body, 16), -100, 100);
             MagicValue.text = Mathf.Max(0, aptitude).ToString();
             TechnologyValue.text = Mathf.Max(0, -aptitude).ToString();
             Gauge(AlignmentNeedle, 254, alignment / 10 + 10, 56, 181, true);
@@ -408,26 +407,26 @@ namespace Arcanum.Runtime.UI
             RefreshSchemes();
         }
 
-        private int LastSchemeTop => Mathf.Max(0, _demo.AutoLevelSchemes.Named.Count - SchemeRows.Length);
+        private int LastSchemeTop => Mathf.Max(0, _tables.AutoLevel.Named.Count - SchemeRows.Length);
 
         public void OnScroll(PointerEventData eventData)
         {
             if (!SchemePanel || !SchemePanel.activeSelf || eventData.scrollDelta.y == 0) return;
-            ScrollSchemes(_schemeTop + (eventData.scrollDelta.y < 0 ? 1 : -1));
+            ScrollSchemes(_schemeTop - _input.ScrollSteps * Controls.ScrollNotches.ListRows);
             eventData.Use();
         }
 
         private void ScrollSchemes(int index)
         {
-            if (!_demo || _demo.AutoLevelSchemes == null) return;
+            if (!_demo || _tables.AutoLevel == null) return;
             _schemeTop = Mathf.Clamp(index, 0, LastSchemeTop);
             RefreshSchemes();
         }
 
         private void SelectScheme(int row)
         {
-            if (!CanEdit || !Subject.Body || !SchemePanel.activeSelf) return;
-            var choices = _demo.AutoLevelSchemes.Named;
+            if (!CanChooseScheme || !Subject.Body || !SchemePanel.activeSelf) return;
+            var choices = _tables.AutoLevel.Named;
             if (_schemeTop + row >= choices.Count) return;
             Subject.Body.AutoLevelScheme = choices[_schemeTop + row];
             RefreshSchemes();
@@ -435,8 +434,8 @@ namespace Arcanum.Runtime.UI
 
         private void RefreshSchemes()
         {
-            if (!SchemePanel || !SchemePanel.activeSelf || Subject == null || !_demo || _demo.AutoLevelSchemes == null) return;
-            var schemes = _demo.AutoLevelSchemes;
+            if (!SchemePanel || !SchemePanel.activeSelf || Subject == null || !_demo || _tables.AutoLevel == null) return;
+            var schemes = _tables.AutoLevel;
             int last = LastSchemeTop;
             int scheme = Subject.Body ? Subject.Body.AutoLevelScheme : 0;
             SchemeHeader.text = schemes.Name(scheme) ?? "";
@@ -450,7 +449,7 @@ namespace Arcanum.Runtime.UI
                 int index = _schemeTop + row;
                 bool visible = index < schemes.Named.Count;
                 SchemeRows[row].gameObject.SetActive(visible);
-                SchemeRows[row].interactable = CanEdit;
+                SchemeRows[row].interactable = CanChooseScheme;
                 if (visible) SchemeLabels[row].text = schemes.Name(schemes.Named[index]);
             }
         }
@@ -477,8 +476,8 @@ namespace Arcanum.Runtime.UI
 
             if (_techHeader != null)
             {
-                string discipline = _techMes?.Get(_tech) ?? ((TechDiscipline)_tech).ToString();
-                string degree = _techMes?.Get(8 + held) ?? held.ToString();
+                string discipline = _texts.Tech(_tech);
+                string degree = _messages.DegreeName(held);
                 _techHeader.text = $"{discipline} {degree}";
                 Expertise.text = Advancement.TechLevelPct(pc, (TechDiscipline)_tech).ToString();
                 DisciplineGlyph.sprite = _sprites?.GetGlyphSprite(300, (char)('1' + _tech));
@@ -490,7 +489,7 @@ namespace Arcanum.Runtime.UI
                 int degree = row + 1; // row 0 = Novice .. row 6 = Doctorate
                 if (_degreeTexts[row] != null)
                 {
-                    _degreeTexts[row].text = _demo.DegreeLines(_tech, degree);
+                    _degreeTexts[row].text = _messages.DegreeSchematic(_tech, degree);
                     _degreeTexts[row].color = degree <= held ? Color.white
                         : degree == held + 1 ? new Color(1f, 0.85f, 0f)
                         : new Color(0.6f, 0.6f, 0.6f);
@@ -534,7 +533,7 @@ namespace Arcanum.Runtime.UI
         private void RefreshSpells(Critter pc)
         {
             if (_spellsPanel == null || !_spellsPanel.activeSelf) return;
-            System.Collections.Generic.IReadOnlyList<Magick.Spell> catalog = _demo != null ? _demo.SpellCatalog : null;
+            System.Collections.Generic.IReadOnlyList<Magick.Spell> catalog = _tables.LearnableSpells;
             int collegeLevel = Advancement.SpellCollegeLevel(pc, (Magick.MagickCollege)_college);
             for (int i = 0; i < _collegeArts.Length; i++)
             {
@@ -556,7 +555,7 @@ namespace Arcanum.Runtime.UI
                 }
                 if (_spellMinLevels[row])
                 {
-                    _spellMinLevels[row].text = spell != null ? _demo.SpellMinimumLine(row) : "";
+                    _spellMinLevels[row].text = spell != null ? $"{_texts.Sheet(44)}: {Advancement.SpellMinLevel[row]}" : "";
                     _spellMinLevels[row].color = ink;
                 }
                 if (_spellLearn[row]) _spellLearn[row].gameObject.SetActive(next);
@@ -579,10 +578,10 @@ namespace Arcanum.Runtime.UI
             if (!CanEdit) return;
             var pc = (PlayerCharacter)Subject;
             if (pc == null || _demo == null) return;
-            Magick.Spell spell = FindSpell(_demo.SpellCatalog, _college, row + 1);
+            Magick.Spell spell = FindSpell(_tables.LearnableSpells, _college, row + 1);
             if (spell == null) return;
-            if (!Advancement.TryLearnSpell(pc, spell)) _demo.SpellPurchaseError(pc, row);
-            else _demo.ClearHudMessage();
+            if (!Advancement.TryLearnSpell(pc, spell)) _messages.WarnOfSpellPrice(pc, row);
+            else _messages.Clear();
             Refresh();
         }
 
@@ -591,18 +590,16 @@ namespace Arcanum.Runtime.UI
             if (!text) return;
             text.raycastTarget = true;
             text.gameObject.AddComponent<UiHover>().Changed += show =>
-            {
-                if (_demo) _demo.HoverSpell(FindSpell(_demo.SpellCatalog, _college, row + 1), show);
-            };
+                _messages.HoverSpell(FindSpell(_tables.LearnableSpells, _college, row + 1), show);
         }
 
         private void UndoSpell(int row)
         {
             if (!CanEdit || !_demo) return;
-            Magick.Spell spell = FindSpell(_demo.SpellCatalog, _college, row + 1);
+            Magick.Spell spell = FindSpell(_tables.LearnableSpells, _college, row + 1);
             if (!Advancement.TryUndoSpell((PlayerCharacter)Subject, spell, _opening.Colleges[_college])) return;
-            _demo.RemoveSpellHotkeys(spell.Id);
-            _demo.ClearHudMessage();
+            _hotkeys.RemoveSpell(spell.Id);
+            _messages.Clear();
             Refresh();
         }
 
@@ -630,8 +627,8 @@ namespace Arcanum.Runtime.UI
                 int floor = basic ? _opening.BasicSkills[index] : _opening.TechSkills[row];
                 int level = basic ? Advancement.SkillLevel(pc, skill) : Advancement.SkillLevel(pc, tech);
                 SkillTraining training = basic ? Advancement.Training(pc, skill) : pc.Skills.TechTraining(tech);
-                string name = _demo.SkillLine(index);
-                if (training != SkillTraining.None) name += $" ({_demo.SkillLine(16 + (int)training)})";
+                string name = _texts.Skill(index);
+                if (training != SkillTraining.None) name += $" ({_texts.Skill(16 + (int)training)})";
                 if (SkillMinus[row]) SkillMinus[row].gameObject.SetActive(CanEdit && paid > floor);
                 if (_skillNames[row]) _skillNames[row].text = name;
                 if (_skillValues[row]) _skillValues[row].text = level.ToString();

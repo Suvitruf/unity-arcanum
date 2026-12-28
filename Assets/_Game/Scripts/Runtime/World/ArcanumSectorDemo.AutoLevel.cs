@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Arcanum.Formats.Objects;
-using Arcanum.Formats.Text;
 using Arcanum.Formats.World;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
@@ -9,29 +8,22 @@ namespace Arcanum.Runtime.World
 {
     public sealed partial class ArcanumSectorDemo
     {
-        private AutoLevelSchemes _autoLevelSchemes;
         private readonly List<WorldObject> _levelingFollowers = new List<WorldObject>();
 
-        /// <summary>The auto-level schemes (<c>rules/gamelevel.mes</c> + <c>rules/userlevel.mes</c>), read
-        /// once.</summary>
-        public AutoLevelSchemes AutoLevelSchemes
-        {
-            get
-            {
-                if (_autoLevelSchemes == null && _vfs != null)
-                    _autoLevelSchemes = new AutoLevelSchemes(ReadMes("rules/gamelevel.mes"), ReadMes("rules/userlevel.mes"),
-                        ReadMes("mes/gamelevelname.mes"), ReadMes("mes/userlevelname.mes"));
-                return _autoLevelSchemes;
-            }
-        }
+        /// <summary>Whether the player may choose this critter's scheme on its sheet: only a follower's, his
+        /// own or a follower's follower, one told to wait included, and only with
+        /// <c>GameplaySettings.FollowerSchemes</c>. These are the ones <see cref="LevelFollowers"/>
+        /// levels.</summary>
+        internal bool CanChooseScheme(Critter subject)
+            => Gameplay.FollowerSchemes && subject is NpcCharacter && subject.Body && _playerObject
+                && CombatPcLeader(subject.Body) == _playerObject;
 
-        private MesFile _levelMessages, _statNames, _skillNames;
 
         private const int EducatorBackground = 51;
 
         private void EducateFollowers()
         {
-            if (_playerBackground?.Index != EducatorBackground || LocalCritter is not PlayerCharacter teacher) return;
+            if (_hero.BackgroundNumber != EducatorBackground || LocalCritter is not PlayerCharacter teacher) return;
             foreach (WorldObject body in DirectFollowersOf(_playerObject))
             {
                 if (body.EnsureCritter() is NpcCharacter follower && Advancement.EducateFollower(teacher, follower))
@@ -42,7 +34,7 @@ namespace Arcanum.Runtime.World
         private void OnPlayerLevel(Critter pc)
         {
             int scheme = pc.Body ? pc.Body.AutoLevelScheme : 0;
-            UI.HudMessage message = LevelMessage(pc.Level, pc.UnspentPoints);
+            UI.HudMessage message = _messages.Level(pc.Level, pc.UnspentPoints);
             if (scheme != 0)
             {
                 message.Third = null;
@@ -50,26 +42,28 @@ namespace Arcanum.Runtime.World
                 message.Body = ApplyPlayerScheme(pc, scheme);
                 message.Text = message.Body;
             }
-            if (!ShowHudMessage(message)) _events?.Ui.Raise(UiSound.LevelUp);
+            if (!_messages.Show(message)) _events?.Ui.Raise(UiSound.LevelUp);
+            // level.c:527 — every level the local player gains lights the character button.
+            if (pc is PlayerCharacter player && player.IsLocal) player.Story.CharacterButtonLit = true;
         }
 
         private string ApplyPlayerScheme(Critter pc, int scheme)
         {
-            string Line(int id) => MesLine(ref _levelMessages, "mes/level.mes", id);
+            string Line(int id) => _texts.Level(id);
             string prefix = Line(2);
-            if (AutoLevelSchemes?.Rule(scheme) == null) return prefix + Line(4);
+            if (_tables.AutoLevel?.Rule(scheme) == null) return prefix + Line(4);
             var changes = new List<(string Name, string Value)>();
             void Record(AutoLevelKind kind, int index, int value)
             {
                 string name = kind switch
                 {
-                    AutoLevelKind.Stat => MesLine(ref _statNames, "mes/stat.mes", index),
-                    AutoLevelKind.BasicSkill => MesLine(ref _skillNames, "mes/skill.mes", index),
-                    AutoLevelKind.TechSkill => MesLine(ref _skillNames, "mes/skill.mes", CritterSkills.BasicCount + index),
-                    AutoLevelKind.Tech => TechDisciplineName(index),
+                    AutoLevelKind.Stat => _texts.Stat(index),
+                    AutoLevelKind.BasicSkill => _texts.Skill(index),
+                    AutoLevelKind.TechSkill => _texts.Skill(CritterSkills.BasicCount + index),
+                    AutoLevelKind.Tech => _texts.Tech(index),
                     _ => Line(5 + index)
                 };
-                string text = kind == AutoLevelKind.Tech ? _techMes?.Get(8 + value) : value.ToString();
+                string text = kind == AutoLevelKind.Tech ? _messages.DegreeName(value) : value.ToString();
                 int at = changes.FindIndex(entry => entry.Name == name);
                 if (at >= 0) changes[at] = (name, text);
                 else if (changes.Count < 10) changes.Add((name, text));
@@ -78,10 +72,10 @@ namespace Arcanum.Runtime.World
             var spells = new AutoLevelSpells
             {
                 CollegeLevel = college => Advancement.SpellCollegeLevel(pc, (MagickCollege)college),
-                ResolvePlayerSpell = FindSpell,
+                ResolvePlayerSpell = _tables.FindSpell,
                 MinWillpower = SpellMinWillpower,
             };
-            bool complete = AutoLevel.Apply(pc, scheme, AutoLevelSchemes, spells, false, Record);
+            bool complete = AutoLevel.Apply(pc, scheme, _tables.AutoLevel, spells, false, Record);
             string purchases = changes.Count == 0 ? Line(3)
                 : string.Join(", ", changes.ConvertAll(entry => entry.Name + " " + entry.Value)) + ".";
             return prefix + purchases + (complete ? " " + Line(1) : "");
@@ -95,7 +89,7 @@ namespace Arcanum.Runtime.World
         /// </summary>
         public int LevelFollowers(int oldPcLevel, int newPcLevel)
         {
-            AutoLevelSchemes schemes = AutoLevelSchemes;
+            AutoLevelSchemes schemes = _tables.AutoLevel;
             if (!_playerObject || schemes == null) return 0;
 
             _levelingFollowers.Clear();
@@ -109,9 +103,9 @@ namespace Arcanum.Runtime.World
             }
             // The engine's second pass: NPCs near the player that wait on its order (they are not in the
             // follower list while waiting). "Near" is the loaded area here.
-            if (_worldState != null)
+            if (_map.State != null)
             {
-                foreach (WorldObject body in _worldState.Objects)
+                foreach (WorldObject body in _map.State.Objects)
                 {
                     if (!body || body.Type != ObjectType.Npc || body.IsDead) continue;
                     if ((body.NpcFlags & WorldObject.OnfAiWaitHere) == 0 || FindNpcLeader(body) != _playerObject) continue;
@@ -130,7 +124,8 @@ namespace Arcanum.Runtime.World
                     SetCollegeLevel = body.SetSpellCollegeLevel,
                     MinWillpower = SpellMinWillpower,
                 };
-                if (!AutoLevel.LevelFollower(critter, oldPcLevel, newPcLevel, body.AutoLevelScheme, schemes, spells)) continue;
+                if (!AutoLevel.LevelFollower(critter, oldPcLevel, newPcLevel, body.AutoLevelScheme, schemes, spells,
+                    Gameplay.NoLevelLimit)) continue;
                 body.StoreCritterGrowth();
                 LearnNpcSpells(body);
                 leveled++;
@@ -174,19 +169,21 @@ namespace Arcanum.Runtime.World
         // maps/<map>/g_<guid>.mob for a "02-…" (GUID) object id: 8 header bytes, then the GUID.
         private ObjectInstance FindAuthoredMob(string oidKey)
         {
-            if (string.IsNullOrEmpty(oidKey) || _vfs == null || _mapList == null) return null;
+            if (string.IsNullOrEmpty(oidKey) || _vfs == null || _tables.Maps == null) return null;
             string[] b = oidKey.Split('-');
             if (b.Length != 24 || b[0] != "02") return null;
             string file = ("g_" + b[11] + b[10] + b[9] + b[8] + "_" + b[13] + b[12] + "_" + b[15] + b[14] + "_"
                 + b[16] + b[17] + "_" + b[18] + b[19] + b[20] + b[21] + b[22] + b[23] + ".mob").ToLowerInvariant();
-            foreach (MapListEntry map in _mapList.Entries)
+            foreach (MapListEntry map in _tables.Maps.Entries)
             {
                 string path = "maps/" + map.Name.ToLowerInvariant() + "/" + file;
                 if (!_vfs.Exists(path)) continue;
                 try
                 {
                     int offset = 0;
-                    return ObjectInstanceReader.Read(_vfs.ReadAllBytes(path), ref offset);
+                    ObjectInstance record = ObjectInstanceReader.Read(_vfs.ReadAllBytes(path), ref offset);
+                    PatchRecord(record);
+                    return record;
                 }
                 catch (System.Exception e)
                 {
@@ -200,9 +197,9 @@ namespace Arcanum.Runtime.World
         // spell_min_willpower: the spell's authored "IQ:" value, else the default for its rank.
         private int SpellMinWillpower(int college, int rank)
         {
-            if (_spellCatalog != null)
+            if (_tables.Spells != null)
             {
-                foreach (Spell spell in _spellCatalog)
+                foreach (Spell spell in _tables.Spells)
                 {
                     if (spell != null && !spell.IsTech && (int)spell.College == college && spell.Level == rank)
                         return spell.MinWillpower;

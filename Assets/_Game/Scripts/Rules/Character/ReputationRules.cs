@@ -78,10 +78,6 @@ namespace Arcanum.Runtime.Character
         private const int StatRace = 27;        // STAT_RACE in the object's stat array
         private const int AiFloor = -49;        // sub_4C1500 with flag 1: the floor of race + looks for the AI
 
-        /// <summary>The NPC is under this PC's mind control — set by the world, which knows who cast
-        /// what; asked only of an NPC that carries the mind-control flag.</summary>
-        public static System.Func<WorldObject, WorldObject, bool> IsMindControlledBy;
-
         // ai_shitlist_has: the PC stands on the NPC's enemy list. While it does, the reaction reads 0.
         private static bool IsOnEnemyList(WorldObject npc, WorldObject pc)
             => npc.CombatMemory?.Enemies != null && !string.IsNullOrEmpty(pc.Oid) && npc.CombatMemory.Enemies.Contains(pc.Oid);
@@ -126,7 +122,7 @@ namespace Arcanum.Runtime.Character
             int reaction = StoredWithReputations(npc, pc?.Story) + looks;
             if (pc != null) reaction = pc.Effects.Adjust("reaction", reaction);
             if (reaction < 50 && body && pcBody && (body.SpellFlags & FollowerRules.MindControlled) != 0
-                && IsMindControlledBy != null && IsMindControlledBy(body, pcBody))
+                && Casting.World.IsMindControlledBy(body, pcBody))
                 reaction = 50;
             return reaction;
         }

@@ -57,7 +57,7 @@ namespace Arcanum.Runtime.Character
             if (stat == 22) MagickPointsBaseOverride = ClampAptitudePoints(value);
             else if (stat == 23) TechPointsBaseOverride = ClampAptitudePoints(value);
             else return;
-            Advancement.AptitudePointsChanged?.Invoke(this);
+            Casting.World.AptitudeChanged(this);
         }
 
         /// <summary>Reconstruction never replays WIELD scripts; absent values keep authored/legacy state.</summary>

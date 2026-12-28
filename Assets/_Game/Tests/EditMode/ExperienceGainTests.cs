@@ -42,6 +42,57 @@ namespace Arcanum.Formats.Tests
             Assert.That(reported, Is.EqualTo(880));
         }
 
+        // Retail 0x45F143: easy adds a half of the award, hard takes a quarter of it away (arcanum-ce
+        // takes a half), in whole numbers, and before the effects.
+        [TestCase(GameDifficulty.Easy, 800, 1200)]
+        [TestCase(GameDifficulty.Normal, 800, 800)]
+        [TestCase(GameDifficulty.Hard, 800, 600)]
+        [TestCase(GameDifficulty.Easy, 3, 4)]
+        [TestCase(GameDifficulty.Hard, 3, 3)]
+        [TestCase(GameDifficulty.Hard, 7, 6)]
+        public void DifficultyScalesTheAward(GameDifficulty difficulty, int award, int expected)
+        {
+            PlayerCharacter pc = Pc();
+            pc.DifficultySource = () => difficulty;
+            pc.GiveExperience(award);
+            Assert.That(pc.Xp, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void DifficultyIsAppliedBeforeTheEffects()
+        {
+            PlayerCharacter pc = Pc();
+            pc.DifficultySource = () => GameDifficulty.Hard;
+            pc.Effects.Add(new Effect
+            {
+                Name = "effect.mes 339",
+                Modifiers = new[]
+                {
+                    new EffectModifier
+                    {
+                        Attribute = "xpgain",
+                        Operation = EffectOperation.Percent,
+                        Value = 10,
+                    },
+                },
+            });
+
+            pc.GiveExperience(7); // 7 - 7/4 = 6, then +10 % of 6 in whole numbers
+            Assert.That(pc.Xp, Is.EqualTo(pc.Effects.Adjust("xpgain", 6)));
+        }
+
+        [Test]
+        public void TheDifficultyIsReadWhenTheAwardIsGiven()
+        {
+            PlayerCharacter pc = Pc();
+            GameDifficulty difficulty = GameDifficulty.Normal;
+            pc.DifficultySource = () => difficulty;
+            pc.GiveExperience(100);
+            difficulty = GameDifficulty.Easy;
+            pc.GiveExperience(100);
+            Assert.That(pc.Xp, Is.EqualTo(250));
+        }
+
         [Test]
         public void NothingIsPaidForNothing()
         {

@@ -1,10 +1,10 @@
-using System;
 using System.Collections.Generic;
 using System.Reflection;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using Arcanum.Script;
@@ -18,13 +18,12 @@ namespace Arcanum.Formats.Tests
     public sealed class AptitudePointsTests
     {
         private readonly List<GameObject> _objects = new List<GameObject>();
-        private Action<Critter> _previousChanged;
+        private CastingWorldProbe _magick;
 
         [SetUp]
         public void SetUp()
         {
-            _previousChanged = Advancement.AptitudePointsChanged;
-            Advancement.AptitudePointsChanged = null;
+            Casting.World = _magick = new CastingWorldProbe();
         }
 
         [TearDown]
@@ -32,7 +31,7 @@ namespace Arcanum.Formats.Tests
         {
             foreach (GameObject obj in _objects) if (obj) Object.DestroyImmediate(obj);
             _objects.Clear();
-            Advancement.AptitudePointsChanged = _previousChanged;
+            Casting.World = null;
         }
 
         private WorldObject Npc(string oid, int magick = 0, int tech = 0)
@@ -79,7 +78,7 @@ namespace Arcanum.Formats.Tests
         {
             PlayerCharacter pc = Pc();
             var observed = new List<int>();
-            Advancement.AptitudePointsChanged = actor => observed.Add(stat == 22 ? actor.BaseMagickPoints : actor.BaseTechPoints);
+            _magick.AptitudeChanged = actor => observed.Add(stat == 22 ? actor.BaseMagickPoints : actor.BaseTechPoints);
             pc.SetAptitudePoints(stat, -9);
             pc.SetAptitudePoints(stat, 999);
             pc.SetAptitudePoints(stat, 210);
@@ -109,7 +108,7 @@ namespace Arcanum.Formats.Tests
             PlayerCharacter pc = Pc();
             pc.RestoreAptitudePoints(2, 1);
             int callbacks = 0;
-            Advancement.AptitudePointsChanged = _ => callbacks++;
+            _magick.AptitudeChanged = _ => callbacks++;
             var effect = new Effect { MagickPointsDelta = 3, TechPointsDelta = 1 };
             pc.Effects.Add(effect);
             Assert.AreEqual(5, pc.MagickPoints);
@@ -128,7 +127,7 @@ namespace Arcanum.Formats.Tests
             pc.UnspentPoints = 1;
             pc.RestoreAptitudePoints(10, null);
             int seenPoints = -1, seenSpells = -1;
-            Advancement.AptitudePointsChanged = actor => { seenPoints = actor.BaseMagickPoints; seenSpells = actor.Spells.Known.Count; };
+            _magick.AptitudeChanged = actor => { seenPoints = actor.BaseMagickPoints; seenSpells = actor.Spells.Known.Count; };
             Assert.IsTrue(Advancement.TryLearnSpell(pc, FirstSpell()));
             Assert.AreEqual(11, seenPoints);
             Assert.AreEqual(0, seenSpells);
@@ -165,7 +164,7 @@ namespace Arcanum.Formats.Tests
             body.Type = ObjectType.Pc;
             var pc = new PlayerCharacter(body, CritterStats.Default()) { Level = 15, UnspentPoints = 5 };
             body.Critter = pc;
-            var host = body.gameObject.AddComponent<ArcanumSectorDemo>();
+            var host = body.gameObject.AddServed<ArcanumSectorDemo>();
             Spell Resolve(int id) => new Spell { Id = id, College = (MagickCollege)(id / 5), Level = id % 5 + 1 };
             pc.Stats.SetBase(Stat.Intelligence, 4);
             Assert.IsFalse(Advancement.TryLearnSpell(pc, Resolve(college * 5)));
@@ -178,7 +177,7 @@ namespace Arcanum.Formats.Tests
             }
             Assert.AreEqual(5, body.SpellCollegeLevel(college));
             Assert.AreEqual(5, pc.BaseMagickPoints);
-            Assert.IsTrue(host.KnowsSpell(body, college * 5 + 4));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(host).KnowsSpell(body, college * 5 + 4));
             Assert.AreEqual(-1, body.SpellMastery);
             var grant = new ScriptAction { Type = (int)Sat.GiveSpellMasteryInCollege };
             grant.OpType[0] = (byte)Sfo.Triggerer;
@@ -186,8 +185,8 @@ namespace Arcanum.Formats.Tests
             grant.OpValue[1] = college;
             var file = new ScriptFile();
             file.Entries.Add(new ScriptCondition { Type = (int)Sct.True, Action = grant, Els = new ScriptAction { Type = (int)Sat.DoNothing } });
-            new ScriptVm(host).Execute(file, new ScriptContext { Triggerer = body });
-            Assert.AreEqual(college, host.GetSpellMastery(body));
+            new ScriptVm(TestServices.PartOf<ScriptHost>(host)).Execute(file, new ScriptContext { Triggerer = body });
+            Assert.AreEqual(college, TestServices.PartOf<ScriptHost>(host).GetSpellMastery(body));
             for (int i = 0; i < 2; i++)
             {
                 var save = new PlayerSaveData();
@@ -197,7 +196,7 @@ namespace Arcanum.Formats.Tests
                 pc = new PlayerCharacter(body, CritterStats.Default());
                 body.Critter = pc;
                 PlayerSaveMapper.Apply(Json(save.Clone()), pc, resolveSpell: Resolve);
-                Assert.AreEqual(college, host.GetSpellMastery(body));
+                Assert.AreEqual(college, TestServices.PartOf<ScriptHost>(host).GetSpellMastery(body));
                 Assert.AreEqual(5, body.SpellCollegeLevel(college));
                 Assert.AreEqual(5, pc.Spells.Known.Count);
                 Assert.IsTrue(pc.Spells.Knows(Resolve(college * 5)));
@@ -244,7 +243,7 @@ namespace Arcanum.Formats.Tests
             pc.UnspentPoints = 1;
             pc.RestoreAptitudePoints(null, 12);
             int seenPoints = -1, seenDegree = -1;
-            Advancement.AptitudePointsChanged = actor => { seenPoints = actor.BaseTechPoints; seenDegree = actor.TechDegrees[0]; };
+            _magick.AptitudeChanged = actor => { seenPoints = actor.BaseTechPoints; seenDegree = actor.TechDegrees[0]; };
             Assert.IsTrue(Advancement.TryRaiseTechDegree(pc, TechDiscipline.Herbology));
             Assert.AreEqual(13, seenPoints);
             Assert.AreEqual(0, seenDegree);
@@ -260,7 +259,7 @@ namespace Arcanum.Formats.Tests
             pc.RestoreAptitudePoints(null, 12);
             pc.Skills.SetTechTraining(TechSkill.Firearms, SkillTraining.Apprentice);
             int seenPoints = -1, seenSkill = -1;
-            Advancement.AptitudePointsChanged = actor => { seenPoints = actor.BaseTechPoints; seenSkill = actor.Skills.Tech(TechSkill.Firearms); };
+            _magick.AptitudeChanged = actor => { seenPoints = actor.BaseTechPoints; seenSkill = actor.Skills.Tech(TechSkill.Firearms); };
             Assert.IsTrue(Advancement.TryRaiseTechSkill(pc, TechSkill.Firearms));
             Assert.AreEqual(13, seenPoints);
             Assert.AreEqual(1, seenSkill);
@@ -281,7 +280,7 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(1, legacy.BaseMagickPoints);
             Assert.AreEqual(5, legacy.BaseTechPoints);
             int callbacks = 0;
-            Advancement.AptitudePointsChanged = _ => callbacks++;
+            _magick.AptitudeChanged = _ => callbacks++;
             legacy.RestoreAptitudePoints(0, 0);
             var saved = new PlayerSaveData();
             PlayerSaveMapper.Capture(legacy, saved);
@@ -300,7 +299,7 @@ namespace Arcanum.Formats.Tests
             var go = new GameObject("aptitude script host");
             go.SetActive(false);
             _objects.Add(go);
-            ArcanumSectorDemo host = go.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo host = go.AddServed<ArcanumSectorDemo>();
             WorldObject holder = Npc("holder", 4, 4);
             WorldObject item = Npc("equipment");
             item.Type = ObjectType.Armor;
@@ -310,22 +309,21 @@ namespace Arcanum.Formats.Tests
             var calls = new List<Sap>();
             var operations = new InventoryTransactions(null, (actor, equipped, sap, extra) =>
             {
-                Assert.IsTrue(host.ItemsAreBeingRewielded());
+                Assert.IsTrue(TestServices.PartOf<ScriptHost>(host).ItemsAreBeingRewielded());
                 Assert.AreSame(holder, actor);
                 Assert.AreSame(item, equipped);
                 calls.Add(sap);
                 return true;
             }, null, null, null, null);
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            typeof(ArcanumSectorDemo).GetField("_inventoryTransactions", flags).SetValue(host, operations);
-            Advancement.AptitudePointsChanged = (Action<Critter>)Delegate.CreateDelegate(typeof(Action<Critter>), host,
-                typeof(ArcanumSectorDemo).GetMethod("OnAptitudePointsChanged", flags));
+            typeof(Packs).GetField("_moves", flags).SetValue(TestServices.PartOf<Packs>(host), operations);
+            _magick.AptitudeChanged = ((ICastingWorld)host).AptitudeChanged;
 
             holder.EnsureCritter().Effects.Add(new Effect { MagickPointsDelta = 3, TechPointsDelta = 3 });
-            host.AdjustStat(holder, stat, -2);
-            Assert.AreEqual(5, host.GetStat(holder, stat), "writes use base points; reads include effects");
+            TestServices.PartOf<ScriptHost>(host).AdjustStat(holder, stat, -2);
+            Assert.AreEqual(5, TestServices.PartOf<ScriptHost>(host).GetStat(holder, stat), "writes use base points; reads include effects");
             CollectionAssert.AreEqual(new[] { Sap.WieldOff, Sap.WieldOn }, calls);
-            Assert.IsFalse(host.ItemsAreBeingRewielded());
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(host).ItemsAreBeingRewielded());
             Assert.AreSame(item, holder.Inventory[0]);
             Assert.AreEqual(EquipmentSlots.FirstLoc, item.InvLocation);
             calls.Clear();
@@ -343,7 +341,7 @@ namespace Arcanum.Formats.Tests
             actor.SetAptitudePoints(22, 0);
             actor.SetAptitudePoints(23, 0);
             int callbacks = 0;
-            Advancement.AptitudePointsChanged = _ => callbacks++;
+            _magick.AptitudeChanged = _ => callbacks++;
             for (int pass = 0; pass < 2; pass++)
             {
                 store.Flush(body);

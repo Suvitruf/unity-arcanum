@@ -43,14 +43,9 @@ namespace Arcanum.Formats.Tests
             PlayerCharacter pc = Pc(1);
             FateRules.Activate(pc, Fate.CritSuccessRepair);
             int told = 0;
-            void Count(PlayerCharacter who, Fate what) => told++;
-            FateRules.Resolved += Count;
-            try
-            {
-                Assert.IsTrue(FateRules.Resolve(pc, Fate.CritSuccessRepair));
-                Assert.IsFalse(FateRules.Resolve(pc, Fate.CritSuccessRepair));
-            }
-            finally { FateRules.Resolved -= Count; }
+            pc.FateResolved += _ => told++;
+            Assert.IsTrue(FateRules.Resolve(pc, Fate.CritSuccessRepair));
+            Assert.IsFalse(FateRules.Resolve(pc, Fate.CritSuccessRepair));
 
             Assert.AreEqual(0, pc.Story.FatePoints);
             Assert.AreEqual(1, told);
