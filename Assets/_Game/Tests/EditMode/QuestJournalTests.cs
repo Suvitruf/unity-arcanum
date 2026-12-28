@@ -225,6 +225,23 @@ namespace Arcanum.Formats.Tests
             Assert.That(entries[2].Time, Is.EqualTo(40));
         }
 
+        // quest_get_logbook_data sorts by time alone with the runtime's qsort (0x58A548): of two quests of
+        // one time the higher number comes first, whatever order they were written in.
+        [Test]
+        public void QuestsOfOneTimeComeOutAsTheRetailSortLeavesThem()
+        {
+            var journal = new QuestJournal();
+            var global = new QuestGlobalStates();
+            journal.Set(1005, Accepted, global, 20);
+            journal.Set(1002, Accepted, global, 20);
+            journal.Set(1009, Mentioned, global, 10);
+
+            Assert.That(journal.LogbookEntries().ConvertAll(e => e.Num), Is.EqualTo(new[] { 1009, 1005, 1002 }));
+
+            journal.Set(1007, Mentioned, global, 20);
+            Assert.That(journal.LogbookEntries().ConvertAll(e => e.Num), Is.EqualTo(new[] { 1009, 1007, 1005, 1002 }));
+        }
+
         [Test]
         public void QuestWithNoMetadataPaysTheDefaultLevel()
         {

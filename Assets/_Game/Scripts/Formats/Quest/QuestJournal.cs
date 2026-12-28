@@ -193,8 +193,9 @@ namespace Arcanum.Formats.Quest
         }
 
         /// <summary>Engine <c>quest_get_logbook_data</c>: the quests the PC knows, oldest change first. A quest
-        /// botched before the PC heard of it is not listed. Equal times keep the quest-number order (the
-        /// engine's <c>qsort</c> leaves them undefined).</summary>
+        /// botched before the PC heard of it is not listed. The engine collects them by quest number and
+        /// sorts by time alone with a sort that is not stable, so quests of one time come out in the order
+        /// that routine leaves (<see cref="Text.RetailSort"/>) — two of them the higher number first.</summary>
         public List<QuestLogEntry> LogbookEntries()
         {
             var entries = new List<QuestLogEntry>();
@@ -206,7 +207,8 @@ namespace Arcanum.Formats.Quest
                 entries.Add(new QuestLogEntry(kv.Key, kv.Value.Time, state));
             }
 
-            entries.Sort((a, b) => a.Time != b.Time ? a.Time.CompareTo(b.Time) : a.Num.CompareTo(b.Num));
+            entries.Sort((a, b) => a.Num.CompareTo(b.Num)); // the engine's scan of its 2000 slots
+            Text.RetailSort.Sort(entries, (a, b) => a.Time.CompareTo(b.Time));
             return entries;
         }
 

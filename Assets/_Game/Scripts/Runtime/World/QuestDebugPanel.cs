@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using ApanasikDI;
 using Arcanum.Formats.Quest;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.UI;
@@ -18,6 +19,8 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public sealed class QuestDebugPanel : MonoBehaviour
     {
+        [Inject] private Controls.InputMap _keys;
+
         private const int MaxQuests = 30;    // the first 30 real quests
         private const int CanvasOrder = 900; // over the game's interface, under the corner overlays
         private const float PanelWidth = 620f;
@@ -76,7 +79,7 @@ namespace Arcanum.Runtime.World
 
         private void Update()
         {
-            if (Controls.InputMap.Instance.DownGlobal(Controls.GameAction.ToggleQuestDebug)) IsOpen = !IsOpen;
+            if (_keys.DownGlobal(Controls.GameAction.ToggleQuestDebug)) IsOpen = !IsOpen;
             if (_root && _root.activeSelf != IsOpen) _root.SetActive(IsOpen);
             if (!IsOpen) return;
             if (!_root) Build();

@@ -65,6 +65,47 @@ namespace Arcanum.Formats.Tests
             Assert.IsEmpty(pc.Story.Logbook.Injuries);
         }
 
+        // intgame_save (0x54A1A0) writes the art of the primary buttons: a light that is on comes back on.
+        [Test]
+        public void ButtonLightsSurviveCloningAndJson()
+        {
+            PlayerCharacter pc = Pc();
+            pc.Story.MarkAreaKnown(12);
+            pc.Story.CharacterButtonLit = true;
+            pc.Story.InventoryButtonLit = true;
+            var saved = new PlayerSaveData();
+            PlayerSaveMapper.Capture(pc, saved);
+            PlayerCharacter loaded = Pc();
+            PlayerSaveMapper.Apply(Json(saved.Clone()), loaded);
+            Assert.IsTrue(loaded.Story.MapButtonLit);
+            Assert.IsTrue(loaded.Story.CharacterButtonLit);
+            Assert.IsTrue(loaded.Story.InventoryButtonLit);
+
+            pc.Story.MapButtonLit = pc.Story.CharacterButtonLit = pc.Story.InventoryButtonLit = false;
+            PlayerSaveMapper.Capture(pc, saved);
+            PlayerSaveMapper.Apply(Json(saved), loaded);
+            Assert.IsFalse(loaded.Story.MapButtonLit, "a known area does not light the map button again on load");
+            Assert.IsFalse(loaded.Story.CharacterButtonLit);
+            Assert.IsFalse(loaded.Story.InventoryButtonLit);
+        }
+
+        // rumor_get_logbook_data (0x4C5A40): the ids upwards, then the runtime's unstable sort by time alone.
+        [Test]
+        public void RumorsOfOneTimeComeOutAsTheRetailSortLeavesThem()
+        {
+            CharacterStory story = Pc().Story;
+            long time = 50;
+            story.BindQuestWorld(null, () => time);
+            story.SetRumorKnown(1040);
+            story.SetRumorKnown(1010);
+            Assert.AreEqual(new[] { 1040, 1010 }, story.JournalRumors(), "two of one time: the higher id first");
+            story.SetRumorKnown(1025);
+            Assert.AreEqual(new[] { 1025, 1040, 1010 }, story.JournalRumors());
+            time = 20;
+            story.SetRumorKnown(1099);
+            Assert.AreEqual(new[] { 1099, 1040, 1025, 1010 }, story.JournalRumors());
+        }
+
         [Test]
         public void FirstReceiptAndReacquisitionOrderSurviveCloningAndJson()
         {
@@ -186,8 +227,8 @@ namespace Arcanum.Formats.Tests
             Assert.That(story.Quest(1003), Is.EqualTo(Completed));
             Assert.That(story.GlobalQuests.Get(1003), Is.EqualTo(Completed));
 
-            Assert.That(story.QuestJournal.LogbookEntries().ConvertAll(e => e.Num), Is.EqualTo(new[] { 1001, 1003, 1004 }),
-                "no times: the quest-number order, the hidden botch left out");
+            Assert.That(story.QuestJournal.LogbookEntries().ConvertAll(e => e.Num), Is.EqualTo(new[] { 1003, 1004, 1001 }),
+                "no times: the order the engine's sort leaves three equal entries in, the hidden botch left out");
             Assert.That(story.QuestJournal.Time(1004), Is.EqualTo(0));
             Assert.That(story.Quest(1004), Is.EqualTo(Mentioned));
 

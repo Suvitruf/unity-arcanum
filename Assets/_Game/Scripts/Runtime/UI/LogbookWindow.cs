@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using ApanasikDI;
-using Arcanum.Formats.Database;
 using Arcanum.Formats.Quest;
 using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
@@ -40,21 +39,21 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private LocalMapView _lensView;
         [SerializeField] private UiSpriteRef[] _tabArts = new UiSpriteRef[7]; // section order; frame 1 = active
 
-        [Inject(true)] private DatVirtualFileSystem _vfs;
-        [Inject(true)] private LocalPlayer _localPlayer;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameState _gameState;          // quelled rumors (struck-through entries)
-        [Inject(true)] private GameEvents _uiEvents;           // page-turn/tab sounds
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.GameTexts _texts;
+        [Inject] private World.GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private LocalPlayer _localPlayer;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameState _gameState;          // quelled rumors (struck-through entries)
+        [Inject] private GameEvents _uiEvents;           // page-turn/tab sounds
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private GameInput _input;
+        [Inject] private Character.HeroIdentity _hero;
 
         private LogbookSection _tab = LogbookSection.RumorsNotes; // logbook_ui.c:452 — the book first opens on its first tab
-        private MesFile _uiMes;     // logbk_ui.mes labels
-        private MesFile _simpleRumors;
-        private MesFile _quotes;
         private bool _showQuotes;
         private LogbookSection? _hovered;
         private CharacterStory _story;
-        private MesFile _rumorMes;  // game_rd_npc_m2m.mes logbook rumor lines
         private readonly List<string> _entries = new List<string>();
         private readonly List<int> _spreadStarts = new List<int> { 0 }; // spread index → first entry index
         private int _spread;
@@ -68,6 +67,7 @@ namespace Arcanum.Runtime.UI
         // red = curses/failed, green-strike = completed.
         private const string InkActive = "#000096", InkBad = "#960000", InkDone = "#007800";
         private const string InkPlain = "#000000"; // the quest font's own colour (a quest only mentioned)
+        private const string QuotesFile = "mes/quotes.mes";
         private const int MonthNameBase = 6;       // logbk_ui.mes 7–18 = Jan..Dec (logbook_ui_format_timestamp)
         private const int QuestStateBase = 19;     // logbk_ui.mes 19–25 = the quest state labels
         private const int LowIntelligence = 4;     // LOW_INTELLIGENCE (stat.h)
@@ -83,24 +83,15 @@ namespace Arcanum.Runtime.UI
         protected override void OnShow()
         {
             if (_sprites != null) UiSpriteBinder.BindAll(gameObject, _sprites);
-            if (_vfs != null)
-            {
-                if (_uiMes == null && _vfs.Exists("mes/logbk_ui.mes"))
-                    _uiMes = MesReader.Read(_vfs.ReadAllBytes("mes/logbk_ui.mes"));
-                if (_rumorMes == null && _vfs.Exists("mes/game_rd_npc_m2m.mes"))
-                    _rumorMes = MesReader.Read(_vfs.ReadAllBytes("mes/game_rd_npc_m2m.mes"));
-                if (_simpleRumors == null && _vfs.Exists("mes/game_rd_npc_m2m_dumb.mes"))
-                    _simpleRumors = MesReader.Read(_vfs.ReadAllBytes("mes/game_rd_npc_m2m_dumb.mes"));
-            }
             PlayerCharacter pc = _localPlayer?.Character;
             if (_lensView) _lensView.Focus = pc?.Body ? pc.Body.transform : null;
+            // The engine's lens copies the middle of the world view, so opening the book first centres
+            // that view on the character — and leaves it there (logbook_ui_create, 0x53F27A).
+            if (_demo) _demo.CentreViewOnPlayer();
             _story = pc?.Story;
             if (_story != null) _story.QuestChanged += OnQuestChanged;
-            GameInput input = GameInput.Instance;
-            if (input.KeyHeld(KeyCode.LeftControl) && input.KeyHeld(KeyCode.LeftAlt) &&
-                _vfs != null && _vfs.Exists("mes/quotes.mes"))
+            if (_input.KeyHeld(KeyCode.LeftControl) && _input.KeyHeld(KeyCode.LeftAlt) && _texts.File(QuotesFile) != null)
             {
-                _quotes ??= MesReader.Read(_vfs.ReadAllBytes("mes/quotes.mes"));
                 _showQuotes = true;
                 _tab = LogbookSection.RumorsNotes;
                 _spread = 0;
@@ -124,14 +115,14 @@ namespace Arcanum.Runtime.UI
         internal void HoverTab(LogbookSection section)
         {
             _hovered = section;
-            if (_demo) _demo.ShowHudMessage(UiMessageKind.Feedback, TabTitle(section));
+            _messages?.Hint(TabTitle(section));
         }
 
         internal void LeaveTab(LogbookSection section)
         {
             if (_hovered != section) return;
             _hovered = null;
-            if (_demo) _demo.ClearHudMessage();
+            _messages?.Clear();
         }
 
         private void OnQuestChanged(int num, QuestSetResult result, object npc)
@@ -228,12 +219,19 @@ namespace Arcanum.Runtime.UI
                         y = 0f;
                         continue;
                     }
-                    float h = Mathf.Ceil(_entryTemplate.GetPreferredValues(_entries[i], ContentW, 0f).y);
+                    string entry = _entries[i];
+                    float h = Mathf.Ceil(_entryTemplate.GetPreferredValues(entry, ContentW, 0f).y);
                     if (y + h > ContentH && y > 0f)
                     {
                         if (page == _rightContent) break; // spread full — the rest goes to the next one
                         page = _rightContent;
                         y = 0f;
+                    }
+                    if (h > ContentH)
+                    {
+                        // Only the first entry of a page can be taller than the page.
+                        entry = FitToPage(entry);
+                        h = Mathf.Ceil(_entryTemplate.GetPreferredValues(entry, ContentW, 0f).y);
                     }
                     if (!draw)
                     {
@@ -242,7 +240,7 @@ namespace Arcanum.Runtime.UI
                     }
                     TMP_Text row = Instantiate(_entryTemplate, page);
                     row.gameObject.SetActive(true);
-                    row.text = _entries[i];
+                    row.text = entry;
                     var rowRt = (RectTransform)row.transform;
                     rowRt.anchorMin = rowRt.anchorMax = rowRt.pivot = new Vector2(0f, 1f);
                     rowRt.sizeDelta = new Vector2(ContentW, h);
@@ -252,6 +250,31 @@ namespace Arcanum.Runtime.UI
                 }
             }
             return i;
+        }
+
+        // logbook_ui_draw_text (0x53FAD0): an entry that opens a page and is taller than the page loses
+        // its end, a character at a time, until what is left fits; the rest is shown nowhere. A cut
+        // never lands inside a rich-text tag.
+        private string FitToPage(string text)
+        {
+            var cuts = new List<int>();
+            bool isInTag = false;
+            for (int length = 1; length < text.Length; length++)
+            {
+                char last = text[length - 1];
+                if (last == '<') isInTag = true;
+                else if (last == '>') isInTag = false;
+                if (!isInTag) cuts.Add(length);
+            }
+
+            int low = -1, high = cuts.Count; // the longest cut that fits lies in [low, high)
+            while (low + 1 < high)
+            {
+                int mid = (low + high) / 2;
+                if (_entryTemplate.GetPreferredValues(text.Substring(0, cuts[mid]), ContentW, 0f).y <= ContentH) low = mid;
+                else high = mid;
+            }
+            return low < 0 ? string.Empty : text.Substring(0, cuts[low]);
         }
 
         private void AddBackground(string text)
@@ -288,10 +311,10 @@ namespace Arcanum.Runtime.UI
                 case LogbookSection.RumorsNotes:
                     if (_showQuotes)
                     {
-                        for (int i = 0; i < _quotes.Count; i++) _entries.Add(_quotes.Get(i) ?? string.Empty);
+                        for (int i = 0; i < _texts.File(QuotesFile).Count; i++) _entries.Add(_texts.Line(QuotesFile, i));
                         break;
                     }
-                    MesFile rumors = isDumb ? _simpleRumors : _rumorMes;
+                    MesFile rumors = _texts.File(isDumb ? "mes/game_rd_npc_m2m_dumb.mes" : "mes/game_rd_npc_m2m.mes");
                     foreach (int id in story.JournalRumors())
                     {
                         string text = Dated(story.RumorTime(id), rumors?.Get(20 * id));
@@ -333,7 +356,7 @@ namespace Arcanum.Runtime.UI
                     break;
 
                 case LogbookSection.Background:
-                    if (_demo) AddBackground(_demo.PlayerBackground?.Body);
+                    AddBackground(_hero.Background?.Body);
                     break;
 
                 case LogbookSection.Keys:
@@ -341,9 +364,9 @@ namespace Arcanum.Runtime.UI
                     // each by its line of gamekey.mes — a key that is not on a ring is not listed.
                     World.WorldObject body = _localPlayer.Character.Body;
                     if (body && _demo)
-                        foreach (int keyId in _demo.KeysOnRing(body))
+                        foreach (int keyId in World.ItemRules.KeysOnRing(body))
                         {
-                            string name = _demo.KeyDescription(keyId);
+                            string name = _texts.Key(keyId);
                             _entries.Add(string.IsNullOrEmpty(name) ? $"Key {keyId}" : name);
                         }
 
@@ -357,8 +380,7 @@ namespace Arcanum.Runtime.UI
                         bool bless = curse >= story.Curses.Count || (blessing < story.Blessings.Count &&
                             story.Blessings[blessing].Time <= story.Curses[curse].Time);
                         BlessCurseMark mark = bless ? story.Blessings[blessing++] : story.Curses[curse++];
-                        Formats.World.BlessCurseTable table = bless ? _demo?.BlessTable : _demo?.CurseTable;
-                        string text = Dated(mark.Time, table?.Get(mark.Id)?.LogEntry);
+                        string text = Dated(mark.Time, _tables.Marks(bless)?.Get(mark.Id)?.LogEntry);
                         _entries.Add($"<color={(bless ? InkActive : InkBad)}>{text}</color>");
                     }
                     break;
@@ -396,7 +418,7 @@ namespace Arcanum.Runtime.UI
                 LogbookInjury injury = lb.Injuries[i];
                 int kind = (int)injury.Kind;
                 if ((uint)kind >= active.Length) continue;
-                string name = injury.Description != 0 && _demo ? _demo.GameDescription(injury.Description) : null;
+                string name = injury.Description != 0 ? _texts.Description(injury.Description) : null;
                 string line = $"{Ui(34 + kind)} {name ?? injury.Attacker}";
                 _entries.Add(active[kind] ? line : $"<s>{line}</s>");
                 active[kind] = false;
@@ -404,7 +426,7 @@ namespace Arcanum.Runtime.UI
             _entries.Reverse(start, _entries.Count - start);
         }
 
-        private string Ui(int key) => _uiMes?.Get(key);
+        private string Ui(int key) => _texts?.File("mes/logbk_ui.mes")?.Get(key);
 
         // logbook_ui_format_timestamp (0x5403C0): "Jan 1, 1885  10:05am    ". A record carried over from a
         // save that kept no times has none to show.
