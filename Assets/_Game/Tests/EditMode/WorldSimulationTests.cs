@@ -1,6 +1,8 @@
 using NUnit.Framework;
 using UnityEngine;
+using Arcanum.Magick;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using Newtonsoft.Json;
@@ -203,6 +205,184 @@ namespace Arcanum.Formats.Tests
             sim.Step(2f);
             Assert.AreEqual(1, deaths);
             Object.DestroyImmediate(go);
+        }
+
+        // Everybody's death takes them off the list of the simulation, and a death script can put others on it.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Poison_KillsSeveralAtOnceAndLeavesNobodyOut(bool jump)
+        {
+            var go = new GameObject("sim");
+            var sim = go.AddComponent<WorldSimulation>();
+            var poisoned = new System.Collections.Generic.List<Critter>();
+            for (int i = 0; i < 4; i++)
+            {
+                var critter = new NpcCharacter(null, CritterStats.Default(), 0);
+                critter.Stats.PoisonLevel = 50;
+                critter.Stats.HpDamage = critter.Stats.MaxHp - 1;
+                poisoned.Add(critter);
+                sim.Register(critter);
+            }
+
+            var dead = new System.Collections.Generic.List<Critter>();
+            sim.OnPoisonDeath = critter =>
+            {
+                dead.Add(critter);
+                sim.Unregister(critter);
+                sim.Register(new NpcCharacter(null, CritterStats.Default(), 0));
+            };
+            if (jump) sim.ClockJumped(3600);
+            else sim.Step(2f);
+            CollectionAssert.AreEquivalent(poisoned, dead);
+            Assert.AreEqual(4, sim.Active.Count);
+            Object.DestroyImmediate(go);
+        }
+
+        [Test]
+        public void ALoadIsWeighedAnewForTheBaseAndForEffectsButNotForPoison()
+        {
+            var go = new GameObject("sim");
+            var body = new GameObject("body").AddComponent<WorldObject>();
+            var sim = go.AddComponent<WorldSimulation>();
+            var critter = new NpcCharacter(body, CritterStats.Default(), 0);
+            sim.Register(critter);
+            var before = new System.Collections.Generic.List<int>();
+            sim.OnStrengthChanged = (_, strength) => before.Add(strength);
+            int Strength() => critter.Stats.Effective(Stat.Strength);
+            void Beat() => sim.Step(sim.HeartbeatInterval);
+            int whole = Strength();
+            Beat();
+            Assert.IsEmpty(before, "the first look only takes note");
+
+            critter.Stats.PoisonLevel = 250;
+            Assert.AreEqual(whole - 2, Strength());
+            Beat();
+            Assert.IsEmpty(before, "poison weakens, and the engine does not weigh the load for it");
+
+            critter.Effects.Add(Effect.StatMod("weak", Stat.Strength, -3, EffectCause.Spell, duration: 1000f));
+            Beat();
+            CollectionAssert.AreEqual(new[] { whole - 2 }, before, "the strength without the change, under the same poison");
+
+            critter.Stats.SetBase(Stat.Strength, critter.Stats.Base(Stat.Strength) + 2);
+            Beat();
+            CollectionAssert.AreEqual(new[] { whole - 2, whole - 5 }, before);
+            Beat();
+            Assert.AreEqual(2, before.Count);
+            Object.DestroyImmediate(body.gameObject);
+            Object.DestroyImmediate(go);
+        }
+
+        // One of the world's timers that throws takes neither its own next turns nor those of the others.
+        [Test]
+        public void AFaultOfOneTimerLeavesTheOthersTheirTurn()
+        {
+            var go = new GameObject("sim");
+            try
+            {
+                var sim = go.AddComponent<WorldSimulation>();
+                int broken = 0, tasks = 0, delays = 0, weighed = 0;
+                sim.Every(1f, () => { broken++; throw new System.InvalidOperationException("the task"); });
+                sim.Every(1f, () => tasks++);
+                sim.Delay(0.5f, () => delays++);
+                sim.Delay(0.5f, () => throw new System.InvalidOperationException("the delay"));
+                sim.Delay(0.5f, () => delays++);
+                var first = new PlayerCharacter(null, CritterStats.Default());
+                var second = new PlayerCharacter(null, CritterStats.Default());
+                sim.Register(first);
+                sim.Register(second);
+                sim.HeartbeatInterval = 1f;
+                sim.OnStrengthChanged = (critter, before) =>
+                {
+                    weighed++;
+                    if (critter == first) throw new System.InvalidOperationException("the load");
+                };
+                sim.Step(1f);
+                first.Stats.SetBase(Stat.Strength, 12);
+                second.Stats.SetBase(Stat.Strength, 12);
+                sim.Step(1f);
+                sim.Step(1f);
+                Assert.AreEqual((3, 3, 2, 2), (broken, tasks, delays, weighed));
+            }
+            finally { Object.DestroyImmediate(go); }
+            Told("the task");
+            Told("the delay");
+            Told("the load");
+        }
+
+        [Test]
+        public void ADeathByPoisonThatThrowsLeavesTheOthersTheirs()
+        {
+            var go = new GameObject("sim");
+            try
+            {
+                var sim = go.AddComponent<WorldSimulation>();
+                var dead = new System.Collections.Generic.List<Critter>();
+                sim.OnPoisonDeath = critter =>
+                {
+                    dead.Add(critter);
+                    throw new System.InvalidOperationException("the death");
+                };
+                for (int i = 0; i < 2; i++)
+                {
+                    var critter = new NpcCharacter(null, CritterStats.Default(), 0);
+                    critter.Stats.PoisonLevel = 50;
+                    critter.Stats.HpDamage = critter.Stats.MaxHp - 1;
+                    sim.Register(critter);
+                }
+
+                sim.Step(2f);
+                Assert.AreEqual(2, dead.Count);
+            }
+            finally { Object.DestroyImmediate(go); }
+            Told("the death");
+        }
+
+        [Test]
+        public void ASpellThatThrowsAtItsUpkeepLeavesTheOthersTheirs()
+        {
+            var go = new GameObject("sim");
+            SpellMaintenance previous = Casting.Maintenance;
+            try
+            {
+                var sim = go.AddComponent<WorldSimulation>();
+                Casting.Maintenance = sim.Maintenance = new SpellMaintenance();
+                var spell = new Spell { Id = 70, Name = "TestBuff", MaintainPeriod = 10, MaintainCost = 1 };
+                var weak = new PlayerCharacter(null, CritterStats.Default());
+                var strong = new PlayerCharacter(null, CritterStats.Default());
+                foreach (PlayerCharacter caster in new[] { weak, strong }) sim.Register(caster);
+                weak.Stats.FatigueDamage = weak.Stats.MaxFatigue;
+                weak.Stats.FatigueRecoverySeconds = 1000f;
+                MaintainedSpell torn = sim.Maintenance.Add(weak, weak, spell), kept = sim.Maintenance.Add(strong, strong, spell);
+                Casting.World = new CastingWorldProbe { MaintainTerminated = _ => throw new System.InvalidOperationException("the upkeep") };
+                for (int i = 0; i < 11; i++) sim.Step(1f);
+                Assert.Greater(strong.Stats.FatigueDamage, 0, "it has paid");
+                Assert.IsFalse(kept.Ended);
+                Assert.Greater(torn.Timer, 0f, "tried again at its next period, not in every frame");
+            }
+            finally
+            {
+                Casting.World = null;
+                Casting.Maintenance = previous;
+                Object.DestroyImmediate(go);
+            }
+            Told("the upkeep");
+        }
+
+        private static void Told(string fault)
+            => UnityEngine.TestTools.LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(fault));
+
+        [Test]
+        public void AFaultThatComesBackIsToldInFullOnceAndThenByItsNumber()
+        {
+            var faults = new Arcanum.Runtime.FaultLog();
+            var error = new System.InvalidOperationException("torn");
+            for (int i = 0; i < 100; i++) faults.Report("The heartbeat", error);
+            faults.Report("The heartbeat", new System.ArgumentException("other"));
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, "The heartbeat: System.InvalidOperationException: torn");
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, "The heartbeat: for the 10th time, torn");
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, "The heartbeat: for the 100th time, torn");
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Error, "The heartbeat: System.ArgumentException: other");
+            UnityEngine.TestTools.LogAssert.NoUnexpectedReceived();
         }
     }
 }

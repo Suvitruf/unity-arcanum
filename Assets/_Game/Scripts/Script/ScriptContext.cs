@@ -24,6 +24,10 @@ namespace Arcanum.Script
         /// <summary>The running script's number — used to locate its <c>.dlg</c> for <c>FLOAT_LINE</c>/<c>PRINT_LINE</c>
         /// (engine <c>state-&gt;invocation-&gt;script-&gt;num</c>); 0 means messages are skipped.</summary>
         public int ScriptNum;
+        /// <summary>The number the script has asked for in place of its own (engine <c>state-&gt;script_num</c>). It
+        /// becomes <see cref="ScriptNum"/> when the run is over (script.c:388): until then the script's lines come
+        /// from the file it was started from.</summary>
+        internal int? NextScriptNum;
         /// <summary>Set by <c>SAT_REMOVE_THIS_SCRIPT</c> (engine <c>state-&gt;script_num = 0</c>): the host should
         /// detach the running script from the object so it won't fire again.</summary>
         public bool RemoveScript;

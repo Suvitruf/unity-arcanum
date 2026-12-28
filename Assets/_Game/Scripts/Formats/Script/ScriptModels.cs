@@ -104,6 +104,7 @@ namespace Arcanum.Formats.Script
         /// <summary><c>ScriptHeader.counters</c> — 4 packed per-object counters (engine notes it should be a
         /// <c>uint8_t[4]</c>); template defaults here, seeding the VM's local counters.</summary>
         public readonly byte[] Counters = new byte[4];
+        public uint HeaderCounters => Counters[0] | ((uint)Counters[1] << 8) | ((uint)Counters[2] << 16) | ((uint)Counters[3] << 24);
 
         public string Description;
         public uint Flags;

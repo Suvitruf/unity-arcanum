@@ -23,9 +23,9 @@ namespace Arcanum.Formats.Tests
         public void SetUp()
         {
             _root = new GameObject("script-target-tests"); _root.SetActive(false);
-            _host = _root.AddComponent<ArcanumSectorDemo>();
+            _host = _root.AddServed<ArcanumSectorDemo>();
             _state = new WorldState();
-            SetField("_worldState", _state);
+            _host.Map = new LoadedMap(null, _state);
             var cameraObject = new GameObject("script-target-camera"); cameraObject.transform.SetParent(_root.transform);
             _camera = cameraObject.AddComponent<Camera>(); _camera.orthographic = true;
             _camera.orthographicSize = 3; _camera.aspect = 4f / 3f;
@@ -196,10 +196,10 @@ namespace Arcanum.Formats.Tests
             condition.OpType[0] = (byte)focus; condition.OpType[1] = (byte)Svt.Number; condition.OpValue[1] = 7;
             var file = new ScriptFile(); file.Entries.Add(condition); var globals = new ScriptGlobals();
             var context = new ScriptContext { Attachee = center };
-            new ScriptVm(_host, globals).Execute(file, context);
+            new ScriptVm(TestServices.PartOf<ScriptHost>(_host), globals).Execute(file, context);
             Assert.AreEqual(expected ? 1 : 0, globals.GetVar(0));
             first.Off = second.Off = true;
-            new ScriptVm(_host, globals).Execute(file, context);
+            new ScriptVm(TestServices.PartOf<ScriptHost>(_host), globals).Execute(file, context);
             Assert.AreEqual(0, globals.GetVar(0));
         }
 

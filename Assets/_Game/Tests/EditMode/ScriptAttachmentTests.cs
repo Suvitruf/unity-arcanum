@@ -129,7 +129,7 @@ namespace Arcanum.Formats.Tests
                 restored.SetScriptNumber(sap, 1000 + key);
             }
             ItemRecord saved = Json(ItemSaveMapper.Capture(source));
-            Assert.That(saved.ScriptNumbers.Count, Is.EqualTo(36));
+            Assert.That(saved.ScriptNumbers.Count, Is.EqualTo(18), "only what is attached is written");
             ItemSaveMapper.Apply(saved, restored);
             foreach (Sap sap in AttachmentPoints)
             {
@@ -147,7 +147,7 @@ namespace Arcanum.Formats.Tests
             ItemRecord copy = saved.Clone();
             saved.ScriptNumbers[(int)Sap.Dialog] = 123;
             ItemRecord restored = Json(copy);
-            Assert.AreEqual(AttachmentPoints.Length, restored.ScriptNumbers.Count);
+            Assert.IsEmpty(restored.ScriptNumbers);
             body.DialogNum = 456;
             ItemSaveMapper.Apply(restored, body);
             Assert.Zero(body.DialogNum);
@@ -260,8 +260,7 @@ namespace Arcanum.Formats.Tests
         private static ObjectScriptAttachment Slot(Sap sap, int number, uint flags, uint counters)
             => new ObjectScriptAttachment { AttachmentPoint = (int)sap, Number = number, Flags = flags, Counters = counters };
         private static void Initialize(WorldObject body, ObjectInstance instance, ObjectProtoInfo prototype)
-            => typeof(ArcanumSectorDemo).GetMethod("InitializeScriptAttachments", BindingFlags.Static | BindingFlags.NonPublic)
-                .Invoke(null, new object[] { body, instance, prototype });
+            => ObjectBuilder.FillScripts(body, instance, prototype);
         private static ObjectInstance Parse(byte[] record)
         {
             int offset = 0;

@@ -83,6 +83,11 @@ namespace Arcanum.Script
                     break;
                 }
             }
+            if (ctx.NextScriptNum is int number)
+            {
+                ctx.ScriptNum = number;
+                ctx.RemoveScript = number == 0;
+            }
             return runDefault;
         }
 
@@ -110,7 +115,7 @@ namespace Arcanum.Script
                 // Object state (op[0] = focus set). Resolve the set and count matches: true when ≥1 matches and
                 // either all match or op[0] is an "any-of" SFO (engine: matched != 0 && (matched == cnt || sfo_is_any)).
                 case Sct.ObjIsOpen: return EvalObjSet(c, ctx, _host.IsOpen);
-                case Sct.ObjIsDead: return EvalObjSet(c, ctx, _host.IsDead);
+                case Sct.ObjIsDead: return EvalDead(c, ctx);
                 case Sct.ObjIsSwitchedOff: return EvalObjSet(c, ctx, _host.IsSwitchedOff);
                 case Sct.ObjFollowingPc: // native compares two singular focus operands, including retained wait leaders
                     return _host.IsFollowingPc(GetObj(c.OpType[0], c.OpValue[0], ctx), GetObj(c.OpType[1], c.OpValue[1], ctx));
@@ -436,15 +441,19 @@ namespace Arcanum.Script
                 // it ends (engine dialog_ui_execute_script: response 0 → script_line+1, negative → that line).
                 // Engine returns RETURN_AND_SKIP_DEFAULT — the conversation takes over.
                 case Sat.Dialog:
+                    if (ctx.Triggerer == null || _host.GetObjectType(ctx.Triggerer) != ObjTypePc) return ReturnAndSkipDefault;
                     ctx.FlushLocals?.Invoke();
                     _host.StartDialog(GetObj((byte)Sfo.Attachee, 0, ctx), GetValue(a.OpType[0], a.OpValue[0], ctx),
                         ctx.ScriptNum, _exLine);
                     return ReturnAndSkipDefault;
 
                 // ── combat / magick (host-backed) ──
-                case Sat.Attack: // op0=attacker, op1=target
-                    _host.Attack(GetObj(a.OpType[0], a.OpValue[0], ctx), GetObj(a.OpType[1], a.OpValue[1], ctx));
+                case Sat.Attack: // op0=attackers, op1=target
+                {
+                    object target = GetObj(a.OpType[1], a.OpValue[1], ctx);
+                    foreach (object attacker in ResolveSet(a.OpType[0], a.OpValue[0], ctx)) _host.Attack(attacker, target);
                     return Next;
+                }
                 case Sat.Damage: // op0=obj, op1=amount, op2=damage type; the triggerer is whose behalf
                                  // the script acts on (kill credit — see IScriptHost.Damage)
                     _host.Damage(GetObj(a.OpType[0], a.OpValue[0], ctx),
@@ -489,9 +498,16 @@ namespace Arcanum.Script
                 // Run another object's attachment-point script (engine sub_44B170): op0=attachee, op1=SAP,
                 // op2=line, op3=triggerer. Used by tile/cutscene scripts to open a dialog (SAP_DIALOG @ line).
                 case Sat.CallScriptEx:
-                    _host.RunObjectScript(GetObj(a.OpType[3], a.OpValue[3], ctx), GetObj(a.OpType[0], a.OpValue[0], ctx),
-                        GetValue(a.OpType[1], a.OpValue[1], ctx), GetValue(a.OpType[2], a.OpValue[2], ctx));
+                {
+                    object callee = GetObj(a.OpType[0], a.OpValue[0], ctx);
+                    int point = GetValue(a.OpType[1], a.OpValue[1], ctx);
+                    // A script that gave its slot away and calls that slot means the new script (1872, lines 0-1).
+                    // Retail writes the slot only after the run, so there it calls itself for ever.
+                    if (ctx.NextScriptNum is int next && point == ctx.AttachmentPoint && ReferenceEquals(callee, ctx.Attachee))
+                        _host.SetSapScript(callee, point, next);
+                    _host.RunObjectScript(GetObj(a.OpType[3], a.OpValue[3], ctx), callee, point, GetValue(a.OpType[2], a.OpValue[2], ctx));
                     return Next;
+                }
 
                 // Delayed script calls (engine script.c:1981 → TIMEEVENT_TYPE_SCRIPT on the game clock):
                 // op0=script#, op1=line, op2=triggerer, op3=attachee, op4=seconds. IN's operand is scaled
@@ -631,13 +647,12 @@ namespace Arcanum.Script
                     _host.Kill(GetObj(a.OpType[0], a.OpValue[0], ctx));
                     return Next;
                 case Sat.RemoveThisScript: // engine state->script_num = 0 — detach this script from the object
-                    ctx.ScriptNum = 0;
-                    ctx.RemoveScript = true;
+                    ctx.NextScriptNum = 0;
                     return Next;
-                case Sat.ChangeThisScriptToScript: // engine state->script_num = op0 — swap this slot's script and
-                                                   // keep running (SAT_DIALOG below now resolves the new .dlg). The
-                                                   // crash-site duel swaps Virgil's dialog slot 1324↔1715 this way.
-                    ctx.ScriptNum = GetValue(a.OpType[0], a.OpValue[0], ctx);
+                case Sat.ChangeThisScriptToScript: // engine state->script_num = op0 — the slot's next script;
+                                                   // this run goes on with its own .dlg. The crash-site duel swaps
+                                                   // Virgil's dialog slot 1324↔1715 this way.
+                    ctx.NextScriptNum = GetValue(a.OpType[0], a.OpValue[0], ctx);
                     return Next;
                 case Sat.ChangeScript: // op0=obj, op1=SAP slot, op2=new script num (script.c:2380). Targeting
                                        // THIS invocation's own (attachee, slot) swaps the running script —
@@ -648,7 +663,7 @@ namespace Arcanum.Script
                     int sap = GetValue(a.OpType[1], a.OpValue[1], ctx);
                     int num = GetValue(a.OpType[2], a.OpValue[2], ctx);
                     if (ReferenceEquals(target, ctx.Attachee) && sap == ctx.AttachmentPoint)
-                        ctx.ScriptNum = num;
+                        ctx.NextScriptNum = num;
                     else
                         _host.SetSapScript(target, sap, num);
                     return Next;
@@ -665,8 +680,12 @@ namespace Arcanum.Script
 
                 // ── messages (host): a line of the script's own .dlg ──
                 case Sat.FloatLine: // op[0]=line, op[1]=npc focus
-                    if (ctx.ScriptNum != 0)
-                        _host.FloatLine(GetObj(a.OpType[1], a.OpValue[1], ctx), ctx.ScriptNum, GetValue(a.OpType[0], a.OpValue[0], ctx));
+                    if (ctx.ScriptNum != 0 && _host.HasNearbyPlayer(ctx.Triggerer))
+                    {
+                        int lineNumber = GetValue(a.OpType[0], a.OpValue[0], ctx);
+                        foreach (object speaker in ResolveSet(a.OpType[1], a.OpValue[1], ctx))
+                            _host.FloatLine(speaker, ctx.ScriptNum, lineNumber);
+                    }
                     return Next;
                 case Sat.PrintLine: // op[0]=line, op[1]=the message's kind; attributed to the attachee
                     if (ctx.ScriptNum != 0)
@@ -727,24 +746,32 @@ namespace Arcanum.Script
                     ScriptFile sub = _host.GetScript(subNum);
                     if (sub == null) return Next;
                     int startLine = GetValue(a.OpType[1], a.OpValue[1], ctx);
-                    object[] trigs = _host.ResolveFocus(a.OpType[2], a.OpValue[2], ctx);
-                    object[] atts = _host.ResolveFocus(a.OpType[3], a.OpValue[3], ctx);
+                    object[] trigs = ResolveCallTargets(a.OpType[2], a.OpValue[2], ctx);
+                    object[] atts = ResolveCallTargets(a.OpType[3], a.OpValue[3], ctx);
                     ScriptFile sf = _exFile; int sl = _exLine; object[] lp = _loopSet; int li = _loopIndex, lf = _loopForLine;
                     _callDepth++;
                     try
                     {
+                        // One temporary header per CALL_SCRIPT, shared by its triggerer/attachee pairs.
+                        uint flags = sub.HeaderFlags;
+                        uint counters = sub.HeaderCounters;
                         if (trigs != null && atts != null)
                             foreach (object trig in trigs)
                                 foreach (object att in atts)
                                 {
                                     _loopSet = null;
-                                    Execute(sub, new ScriptContext
+                                    var nested = new ScriptContext
                                     {
                                         Triggerer = trig,
                                         Attachee = att,
                                         AttachmentPoint = ctx.AttachmentPoint,
                                         ScriptNum = subNum,
-                                    }, startLine);
+                                        LocalFlags = flags,
+                                        LocalCounters = counters,
+                                    };
+                                    Execute(sub, nested, startLine);
+                                    flags = nested.LocalFlags;
+                                    counters = nested.LocalCounters;
                                 }
                     }
                     finally
@@ -987,6 +1014,27 @@ namespace Arcanum.Script
             return objs != null && objs.Length > 0 ? objs[0] : null;
         }
 
+        // The ends of a CALL_SCRIPT, also the test for the dead. A single object that is not there still counts as one, the
+        // null handle, and the script runs with it (script_resolve_focus_obj 0x44B4E0, sub_44B030): the ending slides of 997 hang on
+        // calls made without either object. An empty list runs nothing.
+        private object[] ResolveCallTargets(byte sfoType, int sfoValue, ScriptContext ctx)
+        {
+            object[] found = ResolveSet(sfoType, sfoValue, ctx);
+            if (found.Length > 0) return found;
+            switch ((Sfo)sfoType)
+            {
+                case Sfo.Triggerer:
+                case Sfo.Attachee:
+                case Sfo.ExtraObject:
+                case Sfo.LocalObject:
+                case Sfo.CurrentLoopedObject:
+                case Sfo.Player:
+                    return new object[] { null };
+                default:
+                    return found;
+            }
+        }
+
         // Resolves an object operand to its full focus SET (engine script_resolve_focus_obj).
         private object[] ResolveSet(byte sfoType, int sfoValue, ScriptContext ctx)
         {
@@ -1061,6 +1109,15 @@ namespace Arcanum.Script
             if (set.Length == 0) return false;
             int matched = 0;
             for (int i = 0; i < set.Length; i++) if (set[i] != null && pred(set[i])) matched++;
+            return matched != 0 && (matched == set.Length || SfoIsAny(c.OpType[0]));
+        }
+
+        // critter_is_dead (0x45D8D0) counts an absent object as dead, so an empty single focus matches.
+        private bool EvalDead(ScriptCondition c, ScriptContext ctx)
+        {
+            object[] set = ResolveCallTargets(c.OpType[0], c.OpValue[0], ctx);
+            int matched = 0;
+            foreach (object obj in set) if (obj == null || _host.IsDead(obj)) matched++;
             return matched != 0 && (matched == set.Length || SfoIsAny(c.OpType[0]));
         }
 

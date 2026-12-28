@@ -11,29 +11,41 @@ namespace Arcanum.Runtime.World
     {
         private Camera _scriptTargetCamera;
 
-        private object[] ResolveScriptFocus(int type, int index, ScriptContext context)
+        /// <summary>Everything that an operand of a script (<c>SFO_*</c>) stands for.</summary>
+        public object[] ResolveFocus(int type, int index, ScriptContext context)
             => ScriptTargets.Resolve((Sfo)type, index, context, _playerObject,
                 DirectFollowersOf, AllFollowersOf, ScriptVicinity);
 
-        private IEnumerable<WorldObject> ScriptVicinity(WorldObject center, uint typeMask)
+        public bool HasNearbyPlayer(object triggerer)
         {
-            if (!center || !_scriptTargetCamera || _worldState == null) yield break;
+            if (!(triggerer is WorldObject center) || !center || !_playerObject || !_scriptTargetCamera) return false;
+            RectInt bounds = ScriptVicinityBounds(center);
+            return ScriptTargets.IsVicinityCandidate(_playerObject, 1u << (int)ObjectType.Pc, bounds, PlayerGlobalTile);
+        }
+
+        private RectInt ScriptVicinityBounds(WorldObject center)
+        {
             Camera camera = _scriptTargetCamera;
-            // Express the Unity viewport in native texture pixels, so resolution and orthographic
-            // zoom determine the queried area rather than a fixed tile radius.
+            Vector2Int origin = _worldDeltas.RenderOrigin;
             float halfHeight = camera.orthographicSize;
             float halfWidth = halfHeight * camera.aspect;
             Vector3 position = camera.transform.position;
-            Vector2Int origin = _worldDeltas.RenderOrigin;
             int left = Mathf.RoundToInt((position.x - halfWidth) * PixelsPerUnit) + 40 * (origin.y - origin.x);
             int top = Mathf.RoundToInt(-(position.y + halfHeight) * PixelsPerUnit) + 20 * (origin.y + origin.x);
             var viewport = new RectInt(left, top, Mathf.RoundToInt(2 * halfWidth * PixelsPerUnit),
                 Mathf.RoundToInt(2 * halfHeight * PixelsPerUnit));
-            RectInt bounds = ScriptTargets.VicinityBounds(LiveTileOf(center) + origin, viewport);
+            return ScriptTargets.VicinityBounds(LiveTileOf(center) + origin, viewport);
+        }
+
+        private IEnumerable<WorldObject> ScriptVicinity(WorldObject center, uint typeMask)
+        {
+            if (!center || !_scriptTargetCamera || _map.State == null) yield break;
+            Vector2Int origin = _worldDeltas.RenderOrigin;
+            RectInt bounds = ScriptVicinityBounds(center);
             // Register guarantees unique world membership. Only the local player can be
             // outside that index. Keep a separate snapshot for nested trap/script queries.
             using var lease = ListPool<(WorldObject obj, Vector2Int tile, int order)>.Get(out var candidates);
-            IReadOnlyList<WorldObject> objects = _worldState.Objects;
+            IReadOnlyList<WorldObject> objects = _map.State.Objects;
             for (int i = 0; i < objects.Count; i++)
             {
                 WorldObject obj = objects[i];
@@ -42,7 +54,7 @@ namespace Arcanum.Runtime.World
                 if (ScriptTargets.IsVicinityCandidate(obj, typeMask, bounds, tile))
                     candidates.Add((obj, tile, candidates.Count));
             }
-            if (_playerObject && _playerObject.IndexedWorld != _worldState)
+            if (_playerObject && _playerObject.IndexedWorld != _map.State)
             {
                 Vector2Int tile = LiveTileOf(_playerObject) + origin;
                 if (ScriptTargets.IsVicinityCandidate(_playerObject, typeMask, bounds, tile))

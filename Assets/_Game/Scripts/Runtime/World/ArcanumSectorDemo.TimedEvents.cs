@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using Arcanum.Formats.Objects;
+using Arcanum.Formats.World;
+using Arcanum.Runtime.Saves;
 using UnityEngine;
 
 namespace Arcanum.Runtime.World
@@ -61,18 +63,123 @@ namespace Arcanum.Runtime.World
         // A map teardown or a cold load also releases the mobile pool. Retain absolute sector IDs
         // only for owners with active clocks. The object and its inventory still have one save record.
         private readonly Dictionary<string, HashSet<long>> _clockSectors = new Dictionary<string, HashSet<long>>();
-        private readonly HashSet<Vector2Int> _eventLoads = new HashSet<Vector2Int>();
 
-        private void RememberClockSectors()
+        private string LegacyCallMap(ScriptCallRecord call, string currentMap)
         {
-            if (!_clockSectors.TryGetValue(_mapFolder, out var sectors))
-                _clockSectors[_mapFolder] = sectors = new HashSet<long>();
+            if (call.ParkedMap != null || call.TriggerSector.HasValue || call.AttacheeSector.HasValue) return call.ParkedMap;
+            string trigger = SavedMap(call.TriggererOid);
+            string attached = SavedMap(call.AttacheeOid);
+            if (trigger != null && attached != null && trigger != attached) return null;
+            string map = trigger ?? attached;
+            return map == currentMap ? null : map;
+
+            string SavedMap(string oid)
+            {
+                if (string.IsNullOrEmpty(oid) || oid == PlayerOid) return null;
+                if (_worldActors.TryGetValue(oid, out WorldActorRecord actor)) return actor.Removed ? null : actor.Map;
+                if (_worldProps.TryGetValue(oid, out WorldPropRecord prop)) return prop.Map;
+                return _worldItems.Records.TryGetValue(oid, out WorldItemRecord item) && !item.Removed && !item.Carried ? item.Map : null;
+            }
+        }
+
+        // Early saves only recorded OIDs. Reuse the map's temporary mobile index before it is
+        // discarded. A saved relocation or item transfer takes precedence over the original .mob.
+        private void RecoverEventLocations(Dictionary<string, Vector2Int> mobiles)
+        {
+            bool indexedInventory = false;
+            long? Locate(string oid)
+            {
+                if (string.IsNullOrEmpty(oid) || oid == PlayerOid) return null;
+                int remaining = _worldItems.Records.Count;
+                while (_worldItems.Records.TryGetValue(oid, out WorldItemRecord item))
+                {
+                    if (remaining-- == 0 || item.Removed || item.Carried || item.Map != _map.Folder) return null;
+                    if (string.IsNullOrEmpty(item.ParentOid)) return GlobalSector(item.GlobalX, item.GlobalY);
+                    oid = item.ParentOid;
+                }
+                if (_worldActors.TryGetValue(oid, out WorldActorRecord actor))
+                    return !actor.Removed && actor.Map == _map.Folder ? GlobalSector(actor.X, actor.Y) : null;
+                if (_worldProps.TryGetValue(oid, out WorldPropRecord prop))
+                    return prop.Map == _map.Folder ? GlobalSector(prop.X, prop.Y) : null;
+                if (WorldDeltas.SectorFromObjectKey(oid) is long placement) return placement;
+                if (!indexedInventory && !mobiles.ContainsKey(oid))
+                {
+                    // Pre-ownership saves can refer directly to an authored inventory item.
+                    // Extend the temporary index only on a miss, without re-reading any files.
+                    indexedInventory = true;
+                    foreach (var group in _map.Mobiles)
+                        foreach (ObjectInstance obj in group.Value)
+                            if (obj.IsInInventory && ObjectInstance.OidKey(obj.Oid) is string key)
+                                mobiles[key] = group.Key;
+                }
+                return mobiles.TryGetValue(oid, out Vector2Int sector) ? SectorIdOf(sector * SectorTiles) : null;
+            }
+
+            foreach (ScriptTimeEvents.Entry call in _scriptTimeEvents.Pending)
+            {
+                if (call.ParkedMap != null) continue;
+                call.TriggerSector ??= Locate(call.TriggererOid);
+                call.AttacheeSector ??= Locate(call.AttacheeOid);
+            }
+
+            if (_clockSectors.ContainsKey(_map.Folder)) return;
+            var sectors = new HashSet<long>();
+            _clockSectors[_map.Folder] = sectors;
+            foreach (WorldActorRecord actor in _worldActors.Values)
+            {
+                if (actor.Removed || actor.Map != _map.Folder || actor.Actor == null) continue;
+                FollowerRecord saved = actor.Actor;
+                if (actor.WaitUntilMs >= 0 || saved.CombatMemory?.WipeAtMs > 0
+                    || (!actor.Dead && (saved.HpDamage > 0 || HasSavedRecovery(saved.Status, saved.FatigueDamage, saved.PoisonLevel))))
+                    sectors.Add(GlobalSector(actor.X, actor.Y));
+            }
+            foreach (WorldItemRecord item in _worldItems.Records.Values)
+                if (item.Item?.ManaRechargeDebt > 0 && Locate(item.Oid) is long id) sectors.Add(id);
+
+            var records = _worldDeltas.RecordsFor(_map.Folder);
+            if (records == null) return;
+            foreach (var pair in records)
+            {
+                ObjectDelta delta = pair.Value;
+                if (delta == null || delta.Removed == true || _worldActors.ContainsKey(pair.Key)) continue;
+                // Damaged doors and containers also have HpDamage, but never start a rest clock.
+                if (delta.WaitUntilMs >= 0 || delta.CombatMemory?.WipeAtMs > 0 || delta.ManaRechargeDebt > 0
+                    || (delta.Dead != true && (HasSavedRecovery(delta.Status, delta.FatigueDamage, delta.PoisonLevel)
+                        || (delta.HpDamage > 0 && IsAuthoredNpc(pair.Key)))))
+                {
+                    if (Locate(pair.Key) is long id) sectors.Add(id);
+                }
+            }
+
+            bool IsAuthoredNpc(string oid)
+            {
+                if (!mobiles.TryGetValue(oid, out var sector) || !_map.Mobiles.TryGetValue(sector, out var objects)) return false;
+                foreach (ObjectInstance obj in objects)
+                    if (obj.Type == ObjectType.Npc && ObjectInstance.OidKey(obj.Oid) == oid) return true;
+                return false;
+            }
+        }
+
+        private static bool HasSavedRecovery(CritterStatusRecord status, int? fatigue, int? poison)
+            => fatigue > 0 || poison > 0 || status?.EncumbranceRemaining >= 0 || status?.FatigueRecoveryRemaining >= 0;
+
+        private static long GlobalSector(int x, int y) => SectorBlockList.Id(x / SectorTiles, y / SectorTiles);
+
+        // scanned: a save has just gone through the world (ScanForSave) and knows which objects keep no time.
+        private void RememberClockSectors(bool scanned = false)
+        {
+            if (!_clockSectors.TryGetValue(_map.Folder, out var sectors))
+                _clockSectors[_map.Folder] = sectors = new HashSet<long>();
             sectors.Clear();
-            foreach (Vector2Int sector in _eventLoads)
+            foreach (Vector2Int sector in _map.EventLoads)
                 sectors.Add(SectorIdOf(sector * SectorTiles));
-            foreach (WorldObject obj in _worldState.Objects)
-                if (obj && HasRunningClock(obj) && !TravelsWithParty(obj))
-                    sectors.Add(OwnerSector(obj));
+            IReadOnlyList<WorldObject> objects = _map.State.Objects;
+            for (int i = 0; i < objects.Count; i++)
+            {
+                if (scanned && i < _scanned && _scan[i].IsTimeless) continue;
+                WorldObject obj = objects[i];
+                if (obj && HasRunningClock(obj) && !TravelsWithParty(obj)) sectors.Add(OwnerSector(obj));
+            }
 
             foreach (ScriptTimeEvents.Entry call in _scriptTimeEvents.Pending)
             {
@@ -102,33 +209,49 @@ namespace Arcanum.Runtime.World
             return OwnerSector(obj);
         }
 
-        private Vector2Int EventSector(long id) => new Vector2Int((int)(id & 0x3FFFFFF) - _centerCx, (int)(id >> 26) - _centerCy);
+        private Vector2Int EventSector(long id) => new Vector2Int((int)(id & 0x3FFFFFF) - _map.Centre.x, (int)(id >> 26) - _map.Centre.y);
 
         private void RequestEventSector(Vector2Int sector)
         {
-            if (!_worldState.IsSectorLoaded(sector) && !_failedSectors.Contains(sector)) _eventLoads.Add(sector);
+            if (!_map.State.IsSectorLoaded(sector) && !_map.FailedSectors.Contains(sector)) _map.EventLoads.Add(sector);
         }
 
         private void RestoreClockSectors()
         {
-            if (!_clockSectors.TryGetValue(_mapFolder, out var sectors)) return;
+            if (!_clockSectors.TryGetValue(_map.Folder, out var sectors)) return;
             foreach (long id in sectors) RequestEventSector(EventSector(id));
         }
 
         private Vector2Int? NextEventSector()
         {
-            foreach (Vector2Int sector in _eventLoads) return sector;
+            foreach (Vector2Int sector in _map.EventLoads) return sector;
             return null;
         }
 
-        private bool AwaitScriptSector(long? id)
+        // Discover the whole due batch before dispatch. StreamLoop publishes one sector at a time,
+        // but the first missing participant must not hide requests from the rest of the batch.
+        private void RequestDueScriptSectors(long nowMs)
         {
-            if (!id.HasValue) return true; // legacy save without a location
-            Vector2Int sector = EventSector(id.Value);
-            if (_worldState.IsSectorLoaded(sector)) return false;
-            RequestEventSector(sector);
-            return true;
+            var pending = _scriptTimeEvents.Pending;
+            for (int i = 0; i < pending.Count && pending[i].FireAtMs <= nowMs; ++i)
+            {
+                ScriptTimeEvents.Entry call = pending[i];
+                if (call.ParkedMap != null) continue;
+                ResolveScriptOid(call.TriggererOid, out bool triggerMissing);
+                ResolveScriptOid(call.AttacheeOid, out bool attacheeMissing);
+                if (!triggerMissing && !attacheeMissing) continue;
+
+                // Do not keep reloading one participant while the other cannot be located.
+                if ((triggerMissing && CannotLoadParticipant(call.TriggerSector))
+                    || (attacheeMissing && CannotLoadParticipant(call.AttacheeSector))) continue;
+                if (triggerMissing) RequestEventSector(EventSector(call.TriggerSector.Value));
+                if (attacheeMissing) RequestEventSector(EventSector(call.AttacheeSector.Value));
+            }
         }
+
+        private bool CannotLoadParticipant(long? id) => !id.HasValue || _map.FailedSectors.Contains(EventSector(id.Value));
+
+        private bool ParticipantSectorReady(long? id) => id.HasValue && _map.State.IsSectorLoaded(EventSector(id.Value));
 
         private const long ArrivalUnknown = long.MaxValue; // a save from before the arrival was recorded
 
@@ -163,13 +286,30 @@ namespace Arcanum.Runtime.World
         /// <summary>Whether an object is still being put together: its sector's objects come in over
         /// several frames, and what it holds only after the last of them. An event that is run on it
         /// before that would find a body without its things.</summary>
-        private bool IsArriving(WorldObject obj) => _loadingHandle != null && _loadingHandle.Objects.Contains(obj);
+        private bool IsArriving(WorldObject obj) => _map.Arriving != null && _map.Arriving.Objects.Contains(obj);
 
-        private void EnterMap(string folder)
+        // Everything known of the map before goes with it.
+        private void EnterMap(string folder, Vector2Int centre)
         {
-            if (!string.Equals(folder, _mapFolder, System.StringComparison.OrdinalIgnoreCase) && _timeOfDay)
-                _mapEnteredAtMs = _timeOfDay.Calendar.TotalMs;
-            _mapFolder = folder;
+            LoadedMap before = _map;
+            _map = MakeMap(folder, centre);
+            if (string.Equals(folder, before.Folder, System.StringComparison.OrdinalIgnoreCase))
+                _map.HeardSector = before.HeardSector; // a jump within the map is not heard
+            else if (_timeOfDay) _mapEnteredAtMs = _timeOfDay.Calendar.TotalMs;
+        }
+
+        private LoadedMap MakeMap(string folder, Vector2Int centre)
+        {
+            var state = new WorldState { PixelsPerUnit = PixelsPerUnit, StatAdjustment = EnvironmentStatAdjustment, Shapes = _art.Shapes };
+            // Positions in the save are global tiles, those of the scene count from the centre.
+            _worldDeltas.RenderOrigin = new Vector2Int(centre.x * SectorTiles, centre.y * SectorTiles);
+            return new LoadedMap(folder, state)
+            {
+                Centre = centre,
+                SectorsWide = ReadSectorsWide(folder),
+                Houses = new HouseView(state, IsOutdoors, _texts.Read("art/roof/roofshade.mes")),
+                Water = new ShallowWater(state, tile => (TileFlagsAt(tile) & Formats.Tiles.TileFlags.Sinkable) != 0),
+            };
         }
 
         private void RestoreMapArrival(Saves.WorldSaveData session)

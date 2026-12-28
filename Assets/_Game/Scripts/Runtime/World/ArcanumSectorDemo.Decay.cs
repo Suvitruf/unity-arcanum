@@ -31,7 +31,7 @@ namespace Arcanum.Runtime.World
         private void ScheduleDecay(WorldObject obj)
         {
             if (!obj || !_timeOfDay) return;
-            obj.DecayAtMs = EventNowMs + (IsCritter(obj) ? BodyDecayMs : ObjectDecayMs);
+            obj.DecayAtMs = EventNowMs + (Interaction.IsCreature(obj) ? BodyDecayMs : ObjectDecayMs);
             TrackDecay(obj);
         }
 
@@ -68,6 +68,10 @@ namespace Arcanum.Runtime.World
                 {
                     Decay(obj);
                 }
+                catch (System.Exception e)
+                {
+                    ReportFault("The decay", obj, e);
+                }
                 finally { _firingAtMs = before; }
             }
 
@@ -79,7 +83,7 @@ namespace Arcanum.Runtime.World
         // the object is destroyed, which its SAP_DESTROY script may still refuse.
         private void Decay(WorldObject obj)
         {
-            if (IsCritter(obj))
+            if (Interaction.IsCreature(obj))
             {
                 if (!obj.IsDead || obj == _playerObject) return;
                 DropAllOf(obj);
@@ -94,7 +98,7 @@ namespace Arcanum.Runtime.World
         // be dropped by hand. Only what was summoned or is never shown is destroyed.
         private void DropAllOf(WorldObject body)
         {
-            if (body.Critter != null && body.Critter.Gold > 0) EnsureGoldPurse(body.Critter); // the coins as a pile
+            if (body.Critter != null && body.Critter.Gold > 0) _packs.PurseOf(body.Critter); // the coins as a pile
             if (body.Inventory == null) return;
             Vector2Int tile = LiveTileOf(body);
             var contents = new List<WorldObject>(body.Inventory);
@@ -103,7 +107,7 @@ namespace Arcanum.Runtime.World
                 WorldObject item = contents[i];
                 if (!item || !body.Inventory.Contains(item)) continue;
                 bool hidden = (item.SpellFlags & ItemSummoned) != 0 || (item.ItemFlags & ItemNoDisplay) != 0;
-                InventoryOperations.Remove(item, body);
+                _packs.Remove(item, body);
                 if (!item || (item.ObjectFlags & 1u) != 0 || item.ParentOid != body.Oid) continue;
                 item.ParentOid = null;
                 item.IsGoldPurse = false;
@@ -111,75 +115,6 @@ namespace Arcanum.Runtime.World
                 else ScatterBrokenContainerItem(item, tile);
             }
         }
-
-        /// <summary>A body and its tile, for the console and probes: whether it is dead, the game hours
-        /// until it is taken away, what it holds, and what lies on its tile. <paramref name="action"/>:
-        /// "kill" kills it as a blow of the player's would, "due" makes its decay fall due now.</summary>
-        public string DescribeBody(WorldObject body, string action = "")
-        {
-            if (!body) return "gone";
-            long now = _timeOfDay ? _timeOfDay.Calendar.TotalMs : 0L;
-            if (action == "kill") KillCritter(body);
-            Vector2Int tile = LiveTileOf(body);
-            if (action == "due" && body.DecayAtMs > 0)
-            {
-                body.DecayAtMs = now;
-                ProcessDecay(now);
-            }
-
-            string ground = DescribeGround(tile);
-            if (!body || (body.ObjectFlags & 1u) != 0) return $"gone tile={tile.x},{tile.y} ground=[{ground}]";
-            string wait = body.DecayAtMs <= 0 ? "none"
-                : ((body.DecayAtMs - now) / (double)GameCalendar.MsPerHour).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "h";
-            Vector2Int global = tile + _worldDeltas.RenderOrigin;
-            return $"dead={body.IsDead} decay={wait} items={body.Inventory?.Count ?? 0} tile={tile.x},{tile.y} global={global.x},{global.y} ground=[{ground}]";
-        }
-
-        /// <summary><see cref="DescribeGround"/> of a tile named as the map names it — the name that
-        /// stays good when the world is put together again around another place — with whether its
-        /// sector is loaded: <c>loaded=True ground=[…]</c>.</summary>
-        public string DescribeGroundAt(int globalX, int globalY)
-        {
-            if (_worldState == null) return "no world";
-            Vector2Int tile = new Vector2Int(globalX, globalY) - _worldDeltas.RenderOrigin;
-            return $"loaded={_worldState.IsSectorLoaded(WorldState.SectorOf(tile.x, tile.y))} ground=[{DescribeGround(tile)}]";
-        }
-
-        /// <summary>What lies on a tile besides the living: items, containers with the number of things
-        /// in them, scenery made at run time.</summary>
-        public string DescribeGround(Vector2Int tile)
-        {
-            List<WorldObject> here = _worldState?.ObjectsAt(tile);
-            var text = new System.Text.StringBuilder();
-            if (here == null) return "";
-            foreach (WorldObject obj in here)
-            {
-                if (!obj || (obj.ObjectFlags & 1u) != 0 || IsCritter(obj)) continue;
-                if (text.Length > 0) text.Append("; ");
-                text.Append(obj.Type == ObjectType.Container ? $"{obj.DisplayName ?? "container"} x{obj.Inventory?.Count ?? 0}"
-                    : obj.PrototypeNumber == PoolOfBloodPrototype ? "pool of blood"
-                    : obj.DisplayName ?? obj.Type.ToString());
-                if (obj.DecayAtMs > 0 || obj.ItemDecayAtMs > 0)
-                    text.Append(" +").Append(HoursLeft(System.Math.Max(obj.DecayAtMs, obj.ItemDecayAtMs), "0.#")).Append('h');
-                if (obj.PrototypeNumber != JunkPilePrototype || obj.Inventory == null) continue;
-                // What a pile holds has its own two days: {41.985h 41.985h}; "-" for a thing that has none.
-                text.Append(" {");
-                for (int i = 0; i < obj.Inventory.Count; i++)
-                {
-                    WorldObject item = obj.Inventory[i];
-                    if (i > 0) text.Append(' ');
-                    text.Append(item && item.ItemDecayAtMs > 0 ? HoursLeft(item.ItemDecayAtMs, "0.###") + "h" : "-");
-                }
-
-                text.Append('}');
-            }
-
-            return text.ToString();
-        }
-
-        private string HoursLeft(long atMs, string format)
-            => ((atMs - (_timeOfDay ? _timeOfDay.Calendar.TotalMs : 0L)) / (double)GameCalendar.MsPerHour)
-                .ToString(format, System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>The death of a critter starts its day (critter.c:746), unless it is flagged never
         /// to decay.</summary>
@@ -195,11 +130,11 @@ namespace Arcanum.Runtime.World
         {
             const int Undead = 0x4, Mechanical = 0x20000000;
             const uint Elemental = 0x400, Stoned = 0x10000;
-            if (!body || !body.IsDead || _worldState == null) return;
+            if (!body || !body.IsDead || _map.State == null || Gameplay.ViolenceFilter) return;
             if ((body.CritterFlags & (Undead | Mechanical)) != 0 || (body.CritterFlags2 & Elemental) != 0
                 || (body.SpellFlags & Stoned) != 0) return;
             Vector2Int tile = LiveTileOf(body);
-            if (!_worldState.IsWalkable(tile.x, tile.y)) return;
+            if (_map.State.IsTerrainBlocked(tile)) return; // tile_is_blocking: the ground alone, not what stands on it
             WorldObject pool = SpawnSpellObject(PoolOfBloodPrototype, tile);
             if (!pool) return;
             ShowPoolOfBlood(pool, AnimateScenery);
@@ -212,7 +147,7 @@ namespace Arcanum.Runtime.World
         private void ShowPoolOfBlood(WorldObject pool, bool animate)
         {
             if (!pool.View || _art == null) return;
-            string path = ResolveObjectArt(pool.ArtId);
+            string path = _pictures.Find(pool.ArtId);
             int last = _art.FrameCount(path) - 1;
             if (last < 1 || last > ArtFrameMask) return;
             uint settled = (pool.ArtId & ~((uint)ArtFrameMask << ArtFrameShift)) | ((uint)last << ArtFrameShift);
@@ -223,7 +158,7 @@ namespace Arcanum.Runtime.World
             }
 
             pool.ArtId = settled;
-            (Sprite[] frames, float fps) = GetCritterAnimation(path, 0);
+            (Sprite[] frames, float fps) = _objects.Animation(path, 0);
             var animator = pool.gameObject.AddComponent<SpriteFrameAnimator>();
             animator.PlayOnce(frames, fps, null, () => Destroy(animator), holdLast: true);
         }
@@ -235,7 +170,7 @@ namespace Arcanum.Runtime.World
             if (!body) return;
             body.DecayAtMs = 0;
             _decaying.Remove(body);
-            List<WorldObject> here = _worldState?.ObjectsAt(LiveTileOf(body));
+            List<WorldObject> here = _map.State?.ObjectsAt(LiveTileOf(body));
             if (here == null) return;
             foreach (WorldObject obj in new List<WorldObject>(here))
             {

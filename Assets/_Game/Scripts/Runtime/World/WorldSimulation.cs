@@ -25,6 +25,10 @@ namespace Arcanum.Runtime.World
         private readonly List<(Critter Actor, float Overdue)> _recoveries = new List<(Critter, float)>();
 
         private readonly List<Critter> _critters = new List<Critter>();
+        private readonly List<Critter> _poisoned = new List<Critter>(); // dead of it in this step
+
+        // Whatever throws here is reported and has had its turn: the creatures, tasks and delays after it still get theirs.
+        private readonly FaultLog _faults = new FaultLog();
         private float _beatTimer;
 
         /// <summary>Maintained-spell upkeep (set at boot, see <c>Casting.Maintenance</c>) — ticked here so
@@ -33,7 +37,7 @@ namespace Arcanum.Runtime.World
 
         // Recurring tasks fired on their own interval (e.g. the demo's object/AI heartbeat scan). The timing
         // manager owns the cadence; the task body keeps its own per-item schedule (ai_timeevent) inside.
-        private struct Recurring { public float Interval; public float Accum; public System.Action Action; }
+        private struct Recurring { public float Interval; public float Accum; public System.Action Action; public ProfilerMarker Marker; }
         private readonly List<Recurring> _tasks = new List<Recurring>();
 
         public IReadOnlyList<Critter> Active => _critters;
@@ -44,10 +48,13 @@ namespace Arcanum.Runtime.World
         public System.Func<bool> IsPaused;
         public System.Action<Critter> OnPoisonDeath;
 
-        /// <summary>A registered critter's effective strength is no longer what its load was last
-        /// weighed against (the second value is the strength it was). The engine re-weighs the load
-        /// wherever strength changes (stat.c:720, effect.c:517, :709); here the slow update notices.</summary>
+        /// <summary>A registered critter's lasting strength (<see cref="CritterStats.LastingStrength"/>) is no
+        /// longer what its load was last weighed against; the second value is the effective strength it would
+        /// have now without the change. The engine re-weighs the load wherever the base strength or an effect
+        /// changes (stat.c:720, effect.c:517, :709); here the slow update notices.</summary>
         public System.Action<Critter, int> OnStrengthChanged;
+
+        internal IReadOnlyList<Critter> Critters => _critters;
 
         public void Register(Critter c) { if (c != null && !_critters.Contains(c)) _critters.Add(c); }
         public void Unregister(Critter c) { if (c != null) _critters.Remove(c); }
@@ -64,7 +71,13 @@ namespace Arcanum.Runtime.World
         public void Every(float interval, System.Action action)
         {
             if (action != null && interval > 0f)
-                _tasks.Add(new Recurring { Interval = interval, Accum = 0f, Action = action });
+                _tasks.Add(new Recurring
+                {
+                    Interval = interval,
+                    Accum = 0f,
+                    Action = action,
+                    Marker = new ProfilerMarker("Arcanum.Sector." + action.Method.Name),
+                });
         }
 
         // One-shot delays on SIM time (frozen with the rest of game time in turn-based combat) — summon
@@ -115,20 +128,18 @@ namespace Arcanum.Runtime.World
                     _critters.RemoveAt(_critters.Count - 1);
                     continue;
                 }
-                AdvanceFatigueTimer(c, dt * TimeOfDay.GameSecondsPerRealSecond);
-                c.Effects?.Tick(dt);
-                if (!combatRound && c.Status.TickSpellStun(dt) && c.Body) c.Body.CritterFlags &= ~0x20;
-                if (c.Stats.PoisonLevel > 0 || c.Stats.PoisonDamageSeconds >= 0f || c.Stats.PoisonRecoverySeconds >= 0f)
+                try
                 {
-                    bool wasAlive = c.Stats.Hp > 0 && (!c.Body || !c.Body.IsDead);
-                    PoisonEffects.Tick(c, dt * 8f); // Native timeevents run in game time (8 game seconds per real second).
-                    if (wasAlive && c.Stats.Hp <= 0) OnPoisonDeath?.Invoke(c);
+                    TickCritter(c, dt, combatRound);
                 }
-                if (c.Stats.EncumbranceDamageSeconds >= 0f) Encumbrance.Tick(c, dt * 8f); // a game-time event as well
+                catch (System.Exception e)
+                {
+                    _faults.Report($"The timers of {NameOf(c)} failed", e, c.Body);
+                }
             }
 
-            // Maintained spells: upkeep timers (fatigue drain per period; ends spells the caster can't afford).
-            AdvanceSpellsAndRecovery(dt, false);
+            FinishPoisoned();
+            AdvanceMagick(dt, false);
             SpellResources.Tick(dt);
 
             // Heartbeat: slow periodic updates (cap catch-up so a long pause can't freeze in this loop).
@@ -145,9 +156,10 @@ namespace Arcanum.Runtime.World
             {
                 Recurring t = _tasks[i];
                 t.Accum += dt;
-                int g = 0;
-                while (t.Accum >= t.Interval && g++ < 8) { t.Accum -= t.Interval; t.Action?.Invoke(); }
+                int due = 0;
+                for (; t.Accum >= t.Interval && due < 8; due++) t.Accum -= t.Interval;
                 _tasks[i] = t;
+                for (; due > 0; due--) RunTask(t);
             }
 
             // One-shot delays (reverse-iterate: an expired action may Delay() new ones).
@@ -157,7 +169,58 @@ namespace Arcanum.Runtime.World
                 d.Remaining -= dt;
                 if (d.Remaining > 0f) { _delays[i] = d; continue; }
                 _delays.RemoveAt(i);
-                d.Action?.Invoke();
+                try
+                {
+                    d.Action();
+                }
+                catch (System.Exception e)
+                {
+                    _faults.Report($"The delayed {NameOf(d.Action)} failed", e, this);
+                }
+            }
+        }
+
+        private void RunTask(Recurring task)
+        {
+            try
+            {
+                using (task.Marker.Auto()) task.Action();
+            }
+            catch (System.Exception e)
+            {
+                _faults.Report($"The task {NameOf(task.Action)} failed", e, this);
+            }
+        }
+
+        private static string NameOf(System.Action action) => $"{action.Method.DeclaringType?.Name}.{action.Method.Name}";
+
+        private static string NameOf(Critter critter) => critter.Body ? $"'{critter.Body.DisplayName}' ({critter.Body.Oid})" : critter.GetType().Name;
+
+        private void TickCritter(Critter c, float dt, bool combatRound)
+        {
+            AdvanceFatigueTimer(c, dt * TimeOfDay.GameSecondsPerRealSecond);
+            c.Effects?.Tick(dt);
+            if (!combatRound && c.Status.TickSpellStun(dt) && c.Body) c.Body.CritterFlags &= ~0x20;
+            if (c.Stats.PoisonLevel > 0 || c.Stats.PoisonDamageSeconds >= 0f || c.Stats.PoisonRecoverySeconds >= 0f)
+            {
+                bool wasAlive = c.Stats.Hp > 0 && (!c.Body || !c.Body.IsDead);
+                PoisonEffects.Tick(c, dt * 8f); // Native timeevents run in game time (8 game seconds per real second).
+                if (wasAlive && c.Stats.Hp <= 0) _poisoned.Add(c);
+            }
+            if (c.Stats.EncumbranceDamageSeconds >= 0f) Encumbrance.Tick(c, dt * 8f); // a game-time event as well
+        }
+
+        // Maintained spells: upkeep timers (fatigue drain per period; ends spells the caster can't afford), with the
+        // recoveries that fall between them.
+        private void AdvanceMagick(float seconds, bool jumped)
+        {
+            try
+            {
+                AdvanceSpellsAndRecovery(seconds, jumped);
+            }
+            catch (System.Exception e)
+            {
+                _faults.Report("The upkeep of spells failed", e, this);
             }
         }
 
@@ -181,8 +244,14 @@ namespace Arcanum.Runtime.World
             // A jump can cross both deadlines. Dispatch the older event first. At equal
             // deadlines the upkeep scheduled after the initial debit precedes recovery.
             if (_recoveries.Count > 1) _recoveries.Sort((a, b) => a.Overdue.CompareTo(b.Overdue));
-            Maintenance?.Advance(seconds, jumped, RecoverBefore);
-            RecoverBefore(-1f);
+            try
+            {
+                Maintenance?.Advance(seconds, jumped, RecoverBefore);
+            }
+            finally
+            {
+                RecoverBefore(-1f);
+            }
         }
 
         private void RecoverBefore(float overdueGameSeconds)
@@ -215,15 +284,41 @@ namespace Arcanum.Runtime.World
                 if (!IsStale(actor)) AdvanceFatigueTimer(actor, gameSeconds);
             float seconds = gameSeconds / TimeOfDay.GameSecondsPerRealSecond;
             SpellResources.Tick(seconds);
-            AdvanceSpellsAndRecovery(seconds, true);
+            AdvanceMagick(seconds, true);
             for (int i = 0; i < _critters.Count; i++)
             {
                 Critter c = _critters[i];
                 if (IsStale(c) || (c.Body && c.Body.IsDead)) continue;
-                bool wasAlive = c.Stats.Hp > 0;
-                PoisonEffects.FireOverdue(c);
-                if (wasAlive && c.Stats.Hp <= 0) OnPoisonDeath?.Invoke(c);
-                Encumbrance.Tick(c, gameSeconds);
+                try
+                {
+                    bool wasAlive = c.Stats.Hp > 0;
+                    PoisonEffects.FireOverdue(c);
+                    if (wasAlive && c.Stats.Hp <= 0) _poisoned.Add(c);
+                    Encumbrance.Tick(c, gameSeconds);
+                }
+                catch (System.Exception e)
+                {
+                    _faults.Report($"The timers of {NameOf(c)} failed", e, c.Body);
+                }
+            }
+            FinishPoisoned();
+        }
+
+        // A death takes the creature off the list, and its script may put others on it: not while the list is gone through.
+        private void FinishPoisoned()
+        {
+            while (_poisoned.Count > 0)
+            {
+                Critter dead = _poisoned[_poisoned.Count - 1];
+                _poisoned.RemoveAt(_poisoned.Count - 1);
+                try
+                {
+                    OnPoisonDeath?.Invoke(dead);
+                }
+                catch (System.Exception e)
+                {
+                    _faults.Report($"The death of {NameOf(dead)} failed", e, dead.Body);
+                }
             }
         }
 
@@ -233,17 +328,26 @@ namespace Arcanum.Runtime.World
             {
                 Critter c = _critters[i];
                 if (c == null || (c.Body && c.Body.IsDead)) continue;
-
-                int strength = c.Stats.Effective(Stat.Strength), weighed = c.Stats.WeighedStrength;
-                if (strength != weighed)
+                try
                 {
-                    c.Stats.WeighedStrength = strength;
-                    if (weighed >= 0) OnStrengthChanged?.Invoke(c, weighed);
-                    // Old saves may have the load but no timer. Arm never restarts a restored tick.
-                    else if (c.Body && c.Effects.Count(Encumbrance.EffectId) >= Encumbrance.Significant)
-                        Encumbrance.Arm(c.Stats, Encumbrance.Level(c.Body, c));
+                    WeighLoad(c);
+                }
+                catch (System.Exception e)
+                {
+                    _faults.Report($"The load of {NameOf(c)} could not be weighed", e, c.Body);
                 }
             }
+        }
+
+        private void WeighLoad(Critter c)
+        {
+            int strength = c.Stats.LastingStrength, weighed = c.Stats.WeighedStrength;
+            if (strength == weighed) return;
+            c.Stats.WeighedStrength = strength;
+            if (weighed >= 0) OnStrengthChanged?.Invoke(c, c.Stats.Effective(Stat.Strength) + weighed - strength);
+            // Old saves may have the load but no timer. Arm never restarts a restored tick.
+            else if (c.Body && c.Effects.Count(Encumbrance.EffectId) >= Encumbrance.Significant)
+                Encumbrance.Arm(c.Stats, Encumbrance.Level(c.Body, c));
         }
     }
 }

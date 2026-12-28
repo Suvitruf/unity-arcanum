@@ -3,6 +3,7 @@ using System.Reflection;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Combat;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -21,7 +22,7 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("script-condition-tests");
             _root.SetActive(false); // defer Awake and the game's injected boot dependencies
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
         }
 
         [TearDown]
@@ -47,25 +48,79 @@ namespace Arcanum.Formats.Tests
             return pc;
         }
 
+        // Scripts 1997 (Virgil begins to fight) and 30252 (a blow of the Bangellian Scourge) adjust stat 19.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AdjustingTheAlignmentWritesItsBaseWithinItsLimits(bool isPlayer)
+        {
+            PlayerCharacter hero = Player();
+            WorldObject npc = Body(ObjectType.Npc);
+            var authored = new int[28];
+            authored[19] = 40;
+            npc.StatBase = authored;
+            hero.Story.Alignment = 40;
+            WorldObject target = isPlayer ? hero.Body : npc;
+            target.EnsureCritter().Effects.Add(new Effect
+            {
+                Modifiers = new[] { new EffectModifier { Attribute = "alignment", Value = 25 } },
+            });
+            ScriptHost scripts = TestServices.PartOf<ScriptHost>(_world);
+
+            scripts.AdjustStat(target, 19, -200);
+            Assert.That(SkillActions.BaseAlignment(target.Critter), Is.EqualTo(-160), "what an effect adds is not written down");
+            Assert.That(scripts.GetStat(target, 19), Is.EqualTo(-135));
+            scripts.AdjustStat(target, 19, -2000);
+            Assert.That(SkillActions.BaseAlignment(target.Critter), Is.EqualTo(-1000));
+            Assert.That(authored[19], Is.EqualTo(40), "the prototype's own values are not touched");
+        }
+
+        // Script 2034 (Virgil's killers) sends four NPCs against another NPC, with the player beside them.
+        [Test]
+        public void AnAttackGoesForTheOneTheScriptNames()
+        {
+            PlayerCharacter hero = Player();
+            WorldObject killer = Body(ObjectType.Npc), victim = Body(ObjectType.Npc), onlooker = Body(ObjectType.Npc);
+
+            TestServices.PartOf<ScriptHost>(_world).Attack(killer, victim);
+
+            Assert.That(NpcCombatant.TryGet(killer, out NpcCombatant brain), Is.True);
+            Assert.That(brain.CurrentTarget, Is.SameAs(victim));
+            Assert.That(victim.CombatMemory, Is.Not.Null, "each has the other on its list of enemies");
+            Assert.That(NpcCombatant.TryGet(victim, out _), Is.False, "no blow has fallen yet");
+            Assert.That(NpcCombatant.TryGet(onlooker, out _), Is.False, "and nobody is called to help");
+            Assert.That(NpcCombatant.TryGet(hero.Body, out _), Is.False);
+        }
+
+        [Test]
+        public void AnAttackOrderedOnAPlayerOnlyEndsTheirHiding()
+        {
+            PlayerCharacter hero = Player();
+            hero.Body.CritterFlags |= 0x1; // OCF_IS_CONCEALED
+            WorldObject npc = Body(ObjectType.Npc);
+
+            TestServices.PartOf<ScriptHost>(_world).Attack(hero.Body, npc);
+
+            Assert.That(hero.Body.CritterFlags & 0x1, Is.Zero);
+            Assert.That(npc.CombatMemory, Is.Null);
+            Assert.That(NpcCombatant.TryGet(hero.Body, out _), Is.False);
+        }
+
         [Test]
         public void LocationQueries_UseLiveCritterPositionAndGlobalOrigin()
         {
-            typeof(ArcanumSectorDemo).GetField("_centerCx", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(_world, 2);
-            typeof(ArcanumSectorDemo).GetField("_centerCy", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(_world, 3);
+            _world.Map.Centre = new Vector2Int(2, 3);
             WorldObject npc = Body(ObjectType.Npc);
             npc.Tile = new Vector2Int(5, 6); // authored spawn remains after the critter moves
             npc.transform.position = Vector3.zero;
 
-            Assert.That(_world.IsAtTile(npc, 128, 192), Is.True);
-            Assert.That(_world.IsAtTile(npc, 133, 198), Is.False);
-            Assert.That(_world.IsWithinRange(npc, 128, 192, 0), Is.True);
-            Assert.That(_world.IsWithinRange(npc, 128, 192, -1), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsAtTile(npc, 128, 192), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsAtTile(npc, 133, 198), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsWithinRange(npc, 128, 192, 0), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsWithinRange(npc, 128, 192, -1), Is.False);
 
             WorldObject scenery = Body(ObjectType.Scenery);
             scenery.Tile = new Vector2Int(5, 6);
-            Assert.That(_world.IsAtTile(scenery, 133, 198), Is.True, "static objects use their authored tile");
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsAtTile(scenery, 133, 198), Is.True, "static objects use their authored tile");
         }
 
         [Test]
@@ -79,22 +134,22 @@ namespace Arcanum.Formats.Tests
             other.Story.AddCurse(62, 400);
             other.Story.AddReputation(63);
 
-            Assert.That(_world.HasBlessing(pc.Body, 51), Is.True);
-            Assert.That(_world.HasCurse(pc.Body, 52), Is.True);
-            Assert.That(_world.HasReputation(pc.Body, 53), Is.True);
-            Assert.That(_world.HasBlessing(other.Body, 51), Is.False);
-            Assert.That(_world.HasCurse(other.Body, 52), Is.False);
-            Assert.That(_world.HasReputation(other.Body, 53), Is.False);
-            Assert.That(_world.HasBlessing(other.Body, 61), Is.True);
-            Assert.That(_world.HasCurse(other.Body, 62), Is.True);
-            Assert.That(_world.HasReputation(other.Body, 63), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasBlessing(pc.Body, 51), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasCurse(pc.Body, 52), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasReputation(pc.Body, 53), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasBlessing(other.Body, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasCurse(other.Body, 52), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasReputation(other.Body, 53), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasBlessing(other.Body, 61), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasCurse(other.Body, 62), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasReputation(other.Body, 63), Is.True);
 
             pc.Story.RemoveBlessing(51);
             pc.Story.RemoveCurse(52);
             pc.Story.RemoveReputation(53);
-            Assert.That(_world.HasBlessing(pc.Body, 51), Is.False);
-            Assert.That(_world.HasCurse(pc.Body, 52), Is.False);
-            Assert.That(_world.HasReputation(pc.Body, 53), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasBlessing(pc.Body, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasCurse(pc.Body, 52), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasReputation(pc.Body, 53), Is.False);
         }
 
         [Test]
@@ -106,26 +161,26 @@ namespace Arcanum.Formats.Tests
             pc.Story.AddReputation(51);
             pc.Body.Type = ObjectType.Npc;
 
-            Assert.That(_world.HasBlessing(pc.Body, 51), Is.False);
-            Assert.That(_world.HasCurse(pc.Body, 51), Is.False);
-            Assert.That(_world.HasReputation(pc.Body, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasBlessing(pc.Body, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasCurse(pc.Body, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasReputation(pc.Body, 51), Is.False);
             WorldObject missingPlayerModel = Body(ObjectType.Pc);
-            Assert.That(_world.HasBlessing(missingPlayerModel, 51), Is.False);
-            Assert.That(_world.HasCurse(missingPlayerModel, 51), Is.False);
-            Assert.That(_world.HasReputation(missingPlayerModel, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasBlessing(missingPlayerModel, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasCurse(missingPlayerModel, 51), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasReputation(missingPlayerModel, 51), Is.False);
         }
 
         [Test]
         public void RumorQuelled_ReadsGlobalState_WithoutAPlayer()
         {
-            Assert.That(_world.RumorQuelled(73), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).RumorQuelled(73), Is.False);
             var state = new GameState();
-            typeof(ArcanumSectorDemo).GetField("_gameState", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(_world, state);
-            Assert.That(_world.RumorQuelled(73), Is.False);
+            typeof(ScriptHost).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(TestServices.PartOf<ScriptHost>(_world), state);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).RumorQuelled(73), Is.False);
             state.SetRumorQuelled(73);
-            Assert.That(_world.RumorQuelled(73), Is.True);
-            Assert.That(_world.RumorQuelled(74), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).RumorQuelled(73), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).RumorQuelled(74), Is.False);
         }
 
         [TestCase(ObjectType.Npc, 0x08, true, false)]
@@ -138,8 +193,8 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject body = Body(type);
             body.NpcFlags = flags;
-            Assert.That(_world.IsWaitingForLeader(body), Is.EqualTo(waiting));
-            Assert.That(_world.IsJilted(body), Is.EqualTo(jilted));
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsWaitingForLeader(body), Is.EqualTo(waiting));
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsJilted(body), Is.EqualTo(jilted));
         }
 
         [TestCase(ObjectType.Npc, 0x4000, true)]
@@ -153,7 +208,7 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject body = Body(type);
             body.CritterFlags = flags;
-            Assert.That(_world.HasSurrendered(body), Is.EqualTo(expected));
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).HasSurrendered(body), Is.EqualTo(expected));
         }
 
         [TestCase(ObjectType.Pc, 0x1, true)]
@@ -166,7 +221,7 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject body = Body(type);
             body.CritterFlags = flags;
-            Assert.That(_world.IsProwling(body), Is.EqualTo(expected));
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsProwling(body), Is.EqualTo(expected));
         }
 
         [TestCase(ObjectType.Weapon)]
@@ -183,16 +238,16 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject item = Body(type);
             item.ItemComplexity = 25;
-            Assert.That(_world.IsIdentified(item), Is.False, "positive magick complexity needs identification");
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsIdentified(item), Is.False, "positive magick complexity needs identification");
             item.ItemFlags = 0x2;
-            Assert.That(_world.IsIdentified(item), Is.False, "an unrelated item flag cannot identify it");
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsIdentified(item), Is.False, "an unrelated item flag cannot identify it");
             item.ItemFlags = 0x1;
-            Assert.That(_world.IsIdentified(item), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsIdentified(item), Is.True);
             item.ItemFlags = 0;
             item.ItemComplexity = 0;
-            Assert.That(_world.IsIdentified(item), Is.True, "mundane items do not need identification");
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsIdentified(item), Is.True, "mundane items do not need identification");
             item.ItemComplexity = -25;
-            Assert.That(_world.IsIdentified(item), Is.True, "technological items do not need identification");
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsIdentified(item), Is.True, "technological items do not need identification");
         }
 
         [TestCase(ObjectType.Projectile)]
@@ -204,7 +259,7 @@ namespace Arcanum.Formats.Tests
             WorldObject body = Body(type);
             body.ItemFlags = 0x1;
             body.ItemComplexity = 0;
-            Assert.That(_world.IsIdentified(body), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(_world).IsIdentified(body), Is.False);
         }
 
         [TestCase(Sap.Examine, nameof(WorldObject.ExamineScriptNum))]
@@ -255,8 +310,8 @@ namespace Arcanum.Formats.Tests
             UnityEngine.Object.DestroyImmediate(destroyed.gameObject);
             Func<object, bool>[] queries =
             {
-                o => _world.HasBlessing(o, 51), o => _world.HasCurse(o, 51), o => _world.HasReputation(o, 51),
-                _world.IsWaitingForLeader, _world.IsJilted, _world.HasSurrendered, _world.IsProwling, _world.IsIdentified,
+                o => TestServices.PartOf<ScriptHost>(_world).HasBlessing(o, 51), o => TestServices.PartOf<ScriptHost>(_world).HasCurse(o, 51), o => TestServices.PartOf<ScriptHost>(_world).HasReputation(o, 51),
+                TestServices.PartOf<ScriptHost>(_world).IsWaitingForLeader, TestServices.PartOf<ScriptHost>(_world).IsJilted, TestServices.PartOf<ScriptHost>(_world).HasSurrendered, TestServices.PartOf<ScriptHost>(_world).IsProwling, TestServices.PartOf<ScriptHost>(_world).IsIdentified,
             };
             foreach (Func<object, bool> query in queries)
             {

@@ -82,6 +82,9 @@ namespace Arcanum.Script
         /// load dialog <paramref name="scriptNum"/>, line <paramref name="lineNum"/>, show it over <paramref name="obj"/>.</summary>
         void FloatLine(object obj, int scriptNum, int lineNum);
 
+        /// <summary>FLOAT_LINE takes its listener from the triggerer's vicinity.</summary>
+        bool HasNearbyPlayer(object triggerer);
+
         /// <summary>Show a line of the script's <c>.dlg</c> as a message (engine <c>SAT_PRINT_LINE</c>): load dialog
         /// <paramref name="scriptNum"/>, line <paramref name="lineNum"/>, attributed to <paramref name="obj"/> (the attachee).
         /// <paramref name="messageKind"/> is the action's second operand — the engine's

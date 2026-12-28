@@ -12,7 +12,9 @@ namespace Arcanum.Runtime.World
     /// for, by the pick-pocket animation — the engine plays it for a thief whose roll failed.</summary>
     public sealed class ScriptedSkillController : MonoBehaviour, IMovementGoal
     {
-        private ArcanumSectorDemo _world;
+        private const int FailedStartPoints = 2;
+
+        private IErrandWorld _world;
         private WorldObject _actor, _target;
         private Critter _critter;
         private SpriteFrameAnimator _animator;
@@ -53,7 +55,7 @@ namespace Arcanum.Runtime.World
         /// <param name="underDialog">The goal was ordered from a conversation and runs while it is open,
         /// as the engine's does (<c>dialog_use_skill</c> issues <c>anim_goal_use_skill_on</c> at once,
         /// retail 0x419CFA); any other open interface still holds it.</param>
-        public void Begin(ArcanumSectorDemo world, WorldObject actor, WorldObject target, float pixelsPerUnit,
+        public void Begin(IErrandWorld world, WorldObject actor, WorldObject target, float pixelsPerUnit,
             Func<bool> execute, bool animateAfter, WorldObject pickupItem = null, bool underDialog = false)
         {
             Cancel();
@@ -66,11 +68,11 @@ namespace Arcanum.Runtime.World
             _critter = actor.EnsureCritter(); _execute = execute; _animateAfter = animateAfter;
             _position = world.WorldToTileRender(actor.transform.position);
             _targetTile = new Vector2Int(int.MinValue, int.MinValue);
-            _facing = CritterArtResolver.RotationOf(actor.ArtId);
+            _facing = world.FacingOf(actor);
             _animator = GetComponent<SpriteFrameAnimator>() ?? gameObject.AddComponent<SpriteFrameAnimator>();
             _player = GetComponent<PlayerController>();
             _follower = GetComponent<FollowerController>();
-            _combatant = GetComponent<NpcCombatant>();
+            NpcCombatant.TryGet(this, out _combatant);
             _scriptedMove = GetComponent<ScriptedMoveController>();
             _playerEnabled = _player && _player.enabled;
             _followerEnabled = _follower && _follower.enabled;
@@ -82,6 +84,9 @@ namespace Arcanum.Runtime.World
             _active = true;
             enabled = true;
         }
+
+        // Null before Init, and gone a moment before its creatures when the game ends.
+        private bool HasWorld => _world != null && _world.IsThere;
 
         private void Update()
         {
@@ -104,6 +109,15 @@ namespace Arcanum.Runtime.World
                 bool animate = execute?.Invoke() ?? false;
                 if (!_active || _execute != null) return;
                 if (!animate || !_animateAfter) { Cancel(); return; }
+                if (CombatAnim.IsHeldStill(_actor))
+                {
+                    // The clip cannot start (sub_42CB10, 0x42CB10): node 9 of the goal takes two more
+                    // points from anyone but the player (sub_433270, 0x433270).
+                    if (!_player) _world.Combat.TrySpend(_critter, FailedStartPoints);
+                    Cancel();
+                    return;
+                }
+
                 _waitingAnimation = true;
                 uint art = CritterArtResolver.WithAnimRotation(_actor.ArtId, 12, _facing);
                 if (_world.TryLoadCombatAnim(art, out Sprite[] frames, out float fps))
@@ -139,14 +153,14 @@ namespace Arcanum.Runtime.World
                 if (!_world.Combat.TrySpend(_critter, ap)) return;
                 _stepPaid = true;
                 _facing = IsoProjection.DirFromDelta(next.x - here.x, next.y - here.y);
+                if (!_player) _actor.Facing = _facing;
             }
             SetClip(_gait);
             float speed = _gait == CritterMovement.Run
-                ? ScriptedMoveController.RunSpeed : ScriptedMoveController.WalkSpeed;
+                ? CritterMovement.RunSpeed : CritterMovement.WalkSpeed;
             _position = Vector2.MoveTowards(_position, next, speed * _animator.RateMultiplier * Time.deltaTime);
-            _actor.transform.localPosition = IsoProjection.TileToWorld(_position.x, _position.y, _pixelsPerUnit);
-            _actor.Tile = new Vector2Int(Mathf.RoundToInt(_position.x), Mathf.RoundToInt(_position.y));
-            _actor.SortAt((_actor.Tile.x + _actor.Tile.y) * 2 + 1);
+            _actor.Tile = Vector2Int.RoundToInt(_position);
+            DrawOrder.Put(_actor, _position, _pixelsPerUnit, _world.World);
             if ((_position - (Vector2)next).sqrMagnitude < 0.000001f)
             {
                 _path.RemoveAt(0);
@@ -174,7 +188,7 @@ namespace Arcanum.Runtime.World
             _waitingAnimation = false;
             _execute = null;
             _path.Clear();
-            if (_actor && _world)
+            if (_actor && HasWorld)
             {
                 Vector2Int tile = _world.WorldToTileRender(_actor.transform.position);
                 if (_player) { _player.WarpTo(tile); _player.enabled = _playerEnabled; }
@@ -190,7 +204,7 @@ namespace Arcanum.Runtime.World
                 }
                 if (_scriptedMove) _scriptedMove.WarpTo(tile); // the new action supersedes the previous move goal
             }
-            if (_pickup && _world) _world.EndNpcPickup(_actor);
+            if (_pickup && HasWorld) _world.EndNpcPickup(_actor);
             _pickupItem = null;
             _pickup = false;
             enabled = false;

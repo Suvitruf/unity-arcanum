@@ -53,7 +53,7 @@ namespace Arcanum.Runtime.World
             int first = _isWaitMenu ? WaitLineFirst : SleepLineFirst;
             int count = _isWaitMenu ? RestChoices.Length - 1 : RestChoices.Length;
             var labels = new List<string>(count);
-            for (int i = 0; i < count; i++) labels.Add(MesLine(ref _sleepUiMes, "mes/sleepui.mes", first + i));
+            for (int i = 0; i < count; i++) labels.Add(_texts.Sleep(first + i));
             return labels;
         }
 
@@ -61,7 +61,7 @@ namespace Arcanum.Runtime.World
         public void UseBed(WorldObject bed)
         {
             string refusal = ToggleRestMenu(bed);
-            ShowHudWarning(refusal); // sleep_ui.c:262-330
+            _messages.Warn(refusal); // sleep_ui.c:262-330
         }
 
         /// <summary>The rest button or key, or a bed being used (<c>ui_sleep_toggle</c>, sleep_ui.c:234,
@@ -77,7 +77,7 @@ namespace Arcanum.Runtime.World
                 return null;
             }
 
-            if (CombatStats.IsUnconscious(pc)) return MesLine(ref _sleepUiMes, "mes/sleepui.mes", SleepLineUnconscious);
+            if (CombatStats.IsUnconscious(pc)) return _texts.Sleep(SleepLineUnconscious);
 
             // No bed: where the sector belongs to a town map, the town decides — time may only be passed
             // there (wait mode) if its map says so, and never slept away. A bed is slept in wherever it is.
@@ -85,8 +85,8 @@ namespace Arcanum.Runtime.World
             int townMap = bed ? TownMapTable.None : CurrentTownMap;
             if (townMap != TownMapTable.None)
             {
-                if (TownMaps == null || !TownMaps.IsWaitable(townMap))
-                    return MesLine(ref _sleepUiMes, "mes/sleepui.mes", SleepLineCannotWait);
+                if (!_townMaps.Index.IsWaitable(townMap))
+                    return _texts.Sleep(SleepLineCannotWait);
                 waiting = true;
             }
 
@@ -95,8 +95,8 @@ namespace Arcanum.Runtime.World
             {
                 // The bed's use script must take the use upon itself (skip the default); a bed with no
                 // script at all therefore refuses, like an inn's bed that was not paid for.
-                if (RunUseScript(bed, _playerObject)) return MesLine(ref _sleepUiMes, "mes/sleepui.mes", SleepLineNeedInn);
-                if (!EnterBed(_playerObject, bed)) return MesLine(ref _sleepUiMes, "mes/sleepui.mes", SleepLineBedTaken);
+                if (RunUseScript(bed, _playerObject)) return _texts.Sleep(SleepLineNeedInn);
+                if (!EnterBed(_playerObject, bed)) return _texts.Sleep(SleepLineBedTaken);
                 _restBed = bed;
             }
 
@@ -119,7 +119,7 @@ namespace Arcanum.Runtime.World
             _restRemaining = RestChoices[row];
             _isResting = true;
             _restNextStep = float.PositiveInfinity; // the first hour waits for the dark
-            UI.ScreenFader.Instance.FadeOut(FadeSeconds, () => _restNextStep = Time.unscaledTime);
+            _fader.FadeOut(Cutscenes.FadeSeconds, () => _restNextStep = Time.unscaledTime);
             foreach (WorldObject follower in new List<WorldObject>(DirectFollowersOf(_playerObject)))
                 if (follower) RunAttachedScript(_playerObject, follower, Sap.LeaderSleeping);
             Casting.Maintenance?.EndAll(pc);
@@ -130,8 +130,7 @@ namespace Arcanum.Runtime.World
         {
             // intgame.c:4950: the menu is one of the interface's modes — a window opened over it, or
             // something being aimed, closes it.
-            if (_isRestMenuOpen && !_isResting && ((_windows != null && _windows.HasOpenWindows())
-                || IsTargetingSpell || IsTargetingThrow || IsTargetingItem || IsTargetingSkill || IsAimingRepair))
+            if (_isRestMenuOpen && !_isResting && ((_windows != null && _windows.HasOpenWindows()) || _targeting.IsOn))
                 CloseRestMenu();
 
             if (!_isResting || Time.unscaledTime < _restNextStep) return;
@@ -155,8 +154,8 @@ namespace Arcanum.Runtime.World
             // What the hour's jump of the clock does besides, sleeping or waiting: overdue fatigue
             // recovery and poison ticks; then the encounter roll, which wakes the party on a hit.
             _sim?.ClockJumped(GameSecondsPerHour);
-            CheckRestEncounter();
-            if (CombatStats.IsDead(pc) || _pendingEncounter != null || !RestGoesOn(pc))
+            _encounters.CheckSleep();
+            if (CombatStats.IsDead(pc) || _encounters.IsPending || !RestGoesOn(pc))
                 CloseRestMenu();
         }
 
@@ -194,7 +193,7 @@ namespace Arcanum.Runtime.World
         /// <summary>Closes the menu; if the party was asleep it wakes (the light comes back).</summary>
         public void CloseRestMenu()
         {
-            if (_isResting) UI.ScreenFader.Instance.FadeIn(FadeSeconds);
+            if (_isResting) _fader.FadeIn(Cutscenes.FadeSeconds);
             if (_restBed) LeaveBed(_playerObject, _restBed);
             _restBed = null;
             _isResting = false;
@@ -218,8 +217,8 @@ namespace Arcanum.Runtime.World
             if (critter != _playerObject && LiveTileOf(critter) == LiveTileOf(bed))
             {
                 Vector2Int aside = LiveTileOf(bed) + Vector2Int.one;
-                critter.transform.position = IsoProjection.TileToWorld(aside.x, aside.y, PixelsPerUnit);
                 critter.Tile = aside;
+                DrawOrder.Put(critter, aside, PixelsPerUnit, _map.State);
             }
 
             return true;
@@ -249,7 +248,7 @@ namespace Arcanum.Runtime.World
         private void StepArtFrame(WorldObject obj, int by)
         {
             int frame = (int)((obj.ArtId >> ArtFrameShift) & ArtFrameMask);
-            int count = _art != null ? _art.FrameCount(ResolveObjectArt(obj.ArtId)) : 0;
+            int count = _art != null ? _art.FrameCount(_pictures.Find(obj.ArtId)) : 0;
             int next = by > 0 ? (frame + 1 >= count ? 0 : frame + 1) : Mathf.Max(0, frame - 1);
             if (next == frame) return;
             obj.SetArt((obj.ArtId & ~((uint)ArtFrameMask << ArtFrameShift)) | ((uint)next << ArtFrameShift));

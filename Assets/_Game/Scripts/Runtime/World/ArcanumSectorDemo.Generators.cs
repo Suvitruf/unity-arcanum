@@ -80,7 +80,7 @@ namespace Arcanum.Runtime.World
                 int distance = RandomBetween(1, 5), direction = RandomBetween(0, 8);
                 if (direction >= 8) continue; // the engine rolls nine values; the ninth moves nowhere
                 Vector2Int tile = home + IsoProjection.DirDelta[direction] * distance;
-                if (!_worldState.IsWalkable(tile.x, tile.y) || CritterAt(tile)) continue;
+                if (!_map.State.IsWalkable(tile.x, tile.y) || CritterAt(tile)) continue;
                 if (unseen && IsTileOnScreen(tile)) continue;
                 return tile;
             }
@@ -122,7 +122,7 @@ namespace Arcanum.Runtime.World
             clone.StandpointDay = clone.StandpointNight = ((long)global.x & 0xFFFFFFFFL) | ((long)global.y << 32);
             clone.StandpointSnapDone = true;
             clone.SetArt(clone.ArtId);
-            _worldState.RegisterByOid(clone);
+            _map.State.RegisterByOid(clone);
             if (!_permanentSpellObjects.Contains(clone)) _permanentSpellObjects.Add(clone);
 
             if (withInventory && generator.Inventory != null)
@@ -166,9 +166,9 @@ namespace Arcanum.Runtime.World
         /// <paramref name="action"/>: "run" lets each within reach make an attempt now.</summary>
         public string DescribeGenerators(string action = "")
         {
-            if (_worldState == null) return "no world";
+            if (_map.State == null) return "no world";
             var text = new System.Text.StringBuilder();
-            foreach (WorldObject obj in new List<WorldObject>(_worldState.Objects))
+            foreach (WorldObject obj in new List<WorldObject>(_map.State.Objects))
             {
                 if (!IsGenerator(obj)) continue;
                 if (action == "run") obj.NextGeneratorMs = 0;

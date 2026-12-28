@@ -1,29 +1,10 @@
-using System;
 using System.Collections.Generic;
-using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
 
 namespace Arcanum.Runtime.World
 {
     public sealed partial class ArcanumSectorDemo
     {
-        private static readonly Sap[] AttachmentPoints = (Sap[])Enum.GetValues(typeof(Sap));
-
-        private static void InitializeScriptAttachments(WorldObject obj, ObjectInstance instance, ObjectProtoInfo proto)
-        {
-            // obj_arrayfield_fetch inherits the entire array only when the instance has no override.
-            List<ObjectScriptAttachment> slots = instance?.ScriptAttachments ?? proto?.ScriptAttachments;
-            if (slots == null) return; // older callers construct the named script fields directly
-            foreach (Sap sap in AttachmentPoints) obj.SetScriptNumber(sap, 0);
-            foreach (ObjectScriptAttachment saved in slots)
-            {
-                obj.SetScriptNumber((Sap)saved.AttachmentPoint, saved.Number);
-                WorldObject.ScriptSlotState state = obj.ScriptSlot(saved.AttachmentPoint);
-                state.Flags = saved.Flags;
-                state.Counters = saved.Counters;
-            }
-        }
-
         /// <summary>object_script_execute argument order: triggerer, attachee, extra, SAP.
         /// Veto-capable callers act only when this returns run_default.</summary>
         public bool RunAttachedScript(WorldObject triggerer, WorldObject attachee, Sap sap, WorldObject extra = null)
@@ -78,7 +59,7 @@ namespace Arcanum.Runtime.World
             out Dictionary<int, long> slots)
         {
             numbers = new Dictionary<int, int>();
-            foreach (Sap sap in AttachmentPoints) numbers[(int)sap] = obj.ScriptNumber(sap);
+            foreach (Sap sap in ObjectBuilder.AttachmentPoints) numbers[(int)sap] = obj.ScriptNumber(sap);
             slots = new Dictionary<int, long>();
             if (obj.ScriptSlotsView != null)
                 foreach (KeyValuePair<int, WorldObject.ScriptSlotState> entry in obj.ScriptSlotsView)
@@ -90,7 +71,7 @@ namespace Arcanum.Runtime.World
         {
             if (numbers != null)
             {
-                foreach (Sap sap in AttachmentPoints) obj.SetScriptNumber(sap, 0);
+                foreach (Sap sap in ObjectBuilder.AttachmentPoints) obj.SetScriptNumber(sap, 0);
                 foreach (KeyValuePair<int, int> entry in numbers)
                     obj.SetScriptNumber((Sap)entry.Key, entry.Value);
             }

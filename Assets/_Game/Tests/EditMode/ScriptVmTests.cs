@@ -34,7 +34,7 @@ namespace Arcanum.Formats.Tests
                 => ResolveByOperand?.Invoke(sfoType, sfoValue) ?? ResolvedSet ?? (Resolved != null ? new[] { Resolved } : System.Array.Empty<object>());
 
             public System.Func<object, int> TypeOf; // OBJ_F_TYPE of a focus object (15 = PC, 16 = NPC)
-            public int GetObjectType(object obj) => TypeOf?.Invoke(obj) ?? -1;
+            public int GetObjectType(object obj) => TypeOf?.Invoke(obj) ?? (Equals(obj, "PC") ? 15 : -1);
 
             public object WaitActor, SchematicActor;
             public int WaitCalls, SchematicCalls, UseCalls, StealCalls;
@@ -56,8 +56,11 @@ namespace Arcanum.Formats.Tests
 
             public bool OpenResult; public bool IsOpen(object obj) => OpenResult;
             public bool DeadResult; public bool IsDead(object obj) => DeadResult;
+            public int FateGrants; public void GrantFatePoint(object obj) => FateGrants++;
 
             public int FloatCalls; public object FloatObj; public int FloatScript, FloatLineNum;
+            public bool Nearby = true;
+            public bool HasNearbyPlayer(object triggerer) => Nearby;
             public void FloatLine(object obj, int scriptNum, int lineNum) { FloatCalls++; FloatObj = obj; FloatScript = scriptNum; FloatLineNum = lineNum; }
             public int PrintCalls; public object PrintObj; public int PrintLineNum, PrintKind;
             public void PrintLine(object obj, int scriptNum, int lineNum, int messageKind)
@@ -137,7 +140,7 @@ namespace Arcanum.Formats.Tests
             public void StartDialog(object obj, int dialogLine, int scriptNum, int scriptLine) { DialogCalls++; DialogObj = obj; DialogLine = dialogLine; DialogScriptNum = scriptNum; DialogScriptLine = scriptLine; }
 
             // Combat / magick actions — record the calls.
-            public int AttackCalls; public object Attacker, AttackTarget; public void Attack(object a, object t) { AttackCalls++; Attacker = a; AttackTarget = t; }
+            public int AttackCalls; public readonly System.Collections.Generic.List<object> Attackers = new(); public object Attacker, AttackTarget; public void Attack(object a, object t) { AttackCalls++; Attackers.Add(a); Attacker = a; AttackTarget = t; }
             public int DamageAmount, DamageType; public object DamageObj, DamageAttacker;
             public void Damage(object obj, int amount, int type, object attacker = null) { DamageObj = obj; DamageAmount = amount; DamageType = type; DamageAttacker = attacker; }
             public int HealHpAmount; public void HealHp(object obj, int amount) { HealHpAmount += amount; }
@@ -605,6 +608,32 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void ChangeThisScript_KeepsItsOwnDialogUntilTheRunIsOver()
+        {
+            // Nasrudin's answer to Virgil (1872): the slot goes back to 1108, the lines still come from 1872 (0x447320).
+            var npc = new object();
+            var host = new StubHost { Resolved = npc, Nearby = true };
+            var ctx = new ScriptContext { Triggerer = "PC", Attachee = npc, AttachmentPoint = 9, ScriptNum = 1872 };
+            new ScriptVm(host).Execute(File(
+                Cond(Sct.True, Act(Sat.ChangeThisScriptToScript, (Svt.Number, 1108)), Nop()),
+                Cond(Sct.True, Act(Sat.FloatLine, (Svt.Number, 1), Obj(Sfo.Attachee)), Nop())), ctx);
+            Assert.That(host.FloatScript, Is.EqualTo(1872));
+            Assert.That(ctx.ScriptNum, Is.EqualTo(1108));
+        }
+
+        [Test]
+        public void ChangeThisScript_ThenCallingItsOwnSlotRunsTheNewScript()
+        {
+            var npc = new object();
+            var host = new StubHost { Resolved = npc };
+            var ctx = new ScriptContext { Triggerer = "PC", Attachee = npc, AttachmentPoint = 9, ScriptNum = 1872 };
+            new ScriptVm(host).Execute(File(
+                Cond(Sct.True, Act(Sat.ChangeThisScriptToScript, (Svt.Number, 1108)), Nop()),
+                Cond(Sct.True, Act(Sat.CallScriptEx, Obj(Sfo.Attachee), (Svt.Number, 9), (Svt.Number, 0), Obj(Sfo.Triggerer)), Nop())), ctx);
+            Assert.That(host.SapScripts, Is.EqualTo(new System.Collections.Generic.List<(object, int, int)> { (npc, 9, 1108) }));
+        }
+
+        [Test]
         public void QueueSlideAndEndGame_Dispatch()
         {
             var (_, _, _, host) = Run(File(
@@ -613,6 +642,28 @@ namespace Arcanum.Formats.Tests
                 Cond(Sct.True, Act(Sat.EndGameAndPlaySlides), Nop())));
             Assert.That(host.QueuedSlides, Is.EqualTo(new[] { 37, 38 }));
             Assert.That(host.EndGameCalls, Is.EqualTo(1));
+        }
+
+        [TestCase(Sfo.Triggerer, Sfo.Attachee, 1)]
+        [TestCase(Sfo.Triggerer, Sfo.EveryoneInVicinity, 0)]
+        public void ACallWithoutObjectsRuns_AnEmptyListDoesNot(Sfo triggerer, Sfo attachee, int queued)
+        {
+            // The game ends without a triggerer or an attachee: 997 calls 2928, which queues the slides.
+            var host = new StubHost { ScriptResult = File(Cond(Sct.True, Act(Sat.QueueSlide, (Svt.Number, 46)), Nop())) };
+            var file = File(Cond(Sct.True,
+                Act(Sat.CallScript, (Svt.Number, 2928), (Svt.Number, 0), Obj(triggerer), Obj(attachee)), Nop()));
+            new ScriptVm(host).Execute(file, new ScriptContext { ScriptNum = 997 });
+            Assert.That(host.QueuedSlides.Count, Is.EqualTo(queued));
+        }
+
+        [TestCase(Sfo.Attachee, true)]
+        [TestCase(Sfo.EveryoneInVicinity, false)]
+        public void AnAbsentObjectIsDead_AnEmptyListIsNot(Sfo focus, bool isDead)
+        {
+            var host = new StubHost();
+            new ScriptVm(host).Execute(File(Cond(Sct.ObjIsDead, Act(Sat.QueueSlide, (Svt.Number, 1)), Nop(), Obj(focus))),
+                new ScriptContext());
+            Assert.That(host.QueuedSlides.Count, Is.EqualTo(isDead ? 1 : 0));
         }
 
         [Test]
@@ -819,6 +870,20 @@ namespace Arcanum.Formats.Tests
             Assert.That(host.DamageType, Is.EqualTo(3));
         }
 
+        // Script 29017 (the hopbot) sends everyone in the vicinity against its attachee.
+        [Test]
+        public void Attack_SendsEverybodyTheFocusNames()
+        {
+            object first = new(), second = new(), enemy = new();
+            var host = new StubHost
+            {
+                ResolveByOperand = (type, _) => type == (int)Sfo.EveryoneInVicinity ? new[] { first, second } : new[] { enemy },
+            };
+            RunOn(File(Cond(Sct.True, Act(Sat.Attack, Obj(Sfo.EveryoneInVicinity), Obj(Sfo.Attachee)), Nop())), host);
+            Assert.That(host.Attackers, Is.EqualTo(new[] { first, second }));
+            Assert.That(host.AttackTarget, Is.SameAs(enemy));
+        }
+
         [Test]
         public void Damage_CarriesTheTriggererAsAttacker()
         {
@@ -840,12 +905,52 @@ namespace Arcanum.Formats.Tests
             Assert.That(host.CastSpellNum, Is.EqualTo(7));
         }
 
-        [Test]
-        public void Dialog_OpensAttacheeDialog()
+        [TestCase(15, 1)]
+        [TestCase(16, 0)]
+        [TestCase(-1, 0)]
+        public void Dialog_OnlyPcTriggerersFlushAndOpen(int type, int expected)
         {
-            var host = new StubHost { Resolved = new object() };
-            RunOn(File(Cond(Sct.True, Act(Sat.Dialog, (Svt.Number, 0)), Nop())), host);
-            Assert.That(host.DialogCalls, Is.EqualTo(1));
+            var host = new StubHost { Resolved = new object(), TypeOf = _ => type };
+            int flushes = 0;
+            var context = new ScriptContext
+            {
+                Triggerer = type < 0 ? null : new object(),
+                FlushLocals = () => flushes++,
+            };
+            var file = File(Cond(Sct.True, Act(Sat.Dialog, (Svt.Number, 0)), Nop()));
+            Assert.IsFalse(new ScriptVm(host).Execute(file, context));
+            Assert.That(host.DialogCalls, Is.EqualTo(expected));
+            Assert.That(flushes, Is.EqualTo(expected));
+        }
+
+        [TestCase(false, 0)]
+        [TestCase(true, 2)]
+        public void FloatLine_RequiresNearbyListenerAndVisitsTheFullSet(bool nearby, int expected)
+        {
+            var host = new StubHost
+            {
+                ResolvedSet = new object[] { "first", "second" },
+                Nearby = nearby,
+            };
+            var file = File(Cond(Sct.True, Act(Sat.FloatLine, (Svt.Number, 5), Focus), Nop()));
+            new ScriptVm(host).Execute(file, new ScriptContext { ScriptNum = 1234 });
+            Assert.AreEqual(expected, host.FloatCalls);
+        }
+
+        [Test]
+        public void TemporaryCallsStartFromHeaderAndLeaveCallerLocalsIntact()
+        {
+            var sub = File(
+                Cond(Sct.LocalFlag, Act(Sat.AssignNum, (Svt.GlVar, 0), (Svt.Counter, 3)), Nop(), (Svt.Number, 3)),
+                Cond(Sct.True, Act(Sat.SetLocalFlag, (Svt.Number, 4)), Nop()));
+            sub.HeaderFlags = 8;
+            sub.Counters[3] = 201;
+            var host = new StubHost { ScriptResult = sub, Resolved = new object() };
+            var (globals, caller) = RunOn(File(Cond(Sct.True,
+                Act(Sat.CallScript, (Svt.Number, 42), (Svt.Number, 0), Obj(Sfo.Triggerer), Obj(Sfo.Attachee)), Nop())), host);
+            Assert.AreEqual(201, globals.GetVar(0));
+            Assert.AreEqual(0u, caller.LocalFlags);
+            Assert.AreEqual(8u, sub.HeaderFlags);
         }
 
         [Test]
@@ -862,7 +967,7 @@ namespace Arcanum.Formats.Tests
                 Cond(Sct.True, Act(Sat.Dialog, (Svt.Number, 385)), Nop()),  // follower menu (goto 3)
                 Cond(Sct.True, Act(Sat.ReturnAndSkipDefault), Nop()),
                 Cond(Sct.True, Act(Sat.Dialog, (Svt.Number, 538)), Nop())); // jilted rejoin (goto 5)
-            new ScriptVm(host).Execute(file, new ScriptContext { ScriptNum = 1324 });
+            new ScriptVm(host).Execute(file, new ScriptContext { ScriptNum = 1324, Triggerer = "PC" });
             Assert.That(host.DialogLine, Is.EqualTo(1), "a fresh NPC must open the first-meeting dialog");
         }
 
@@ -1038,7 +1143,7 @@ namespace Arcanum.Formats.Tests
             var file = File(
                 Cond(Sct.ObjMetPcBefore, Act(Sat.Dialog, (Svt.Number, 235)), Nop(), ((Svt)Sfo.Attachee, 0)),
                 Cond(Sct.True, Act(Sat.Dialog, (Svt.Number, 1)), Nop()));
-            new ScriptVm(host).Execute(file, new ScriptContext { ScriptNum = 1 });
+            new ScriptVm(host).Execute(file, new ScriptContext { ScriptNum = 1, Triggerer = "PC" });
             Assert.That(host.DialogLine, Is.EqualTo(235), "met-before must route to the repeat greeting");
 
             var vm = new ScriptVm(host);
@@ -1057,7 +1162,7 @@ namespace Arcanum.Formats.Tests
             var file = File(
                 Cond(Sct.True, Act(Sat.Goto, (Svt.Number, 1)), Nop()),           // line 0 → goto 1
                 Cond(Sct.True, Act(Sat.Dialog, (Svt.Number, 90)), Nop()));       // line 1 → open dialog at 90
-            var ctx = new ScriptContext { ScriptNum = 1848 };
+            var ctx = new ScriptContext { ScriptNum = 1848, Triggerer = "PC" };
             new ScriptVm(host).Execute(file, ctx);
             Assert.That(host.DialogLine, Is.EqualTo(90));
             Assert.That(host.DialogScriptNum, Is.EqualTo(1848));

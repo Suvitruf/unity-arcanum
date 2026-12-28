@@ -33,7 +33,8 @@ namespace Arcanum.Formats.Script
         public ScriptFile Get(int scriptNum) => _byNum.TryGetValue(scriptNum, out ScriptFile f) ? f : null;
 
         /// <summary>Enumerates <c>scr/</c>, parses every <c>.scr</c>, and caches it by its filename number.</summary>
-        public static ScriptDatabase Load(DatVirtualFileSystem vfs)
+        /// <param name="onUnreadable">Told of each script that is skipped: its file and what is wrong.</param>
+        public static ScriptDatabase Load(DatVirtualFileSystem vfs, Action<string, Exception> onUnreadable = null)
         {
             var map = new Dictionary<int, ScriptFile>();
             int failed = 0;
@@ -46,7 +47,11 @@ namespace Arcanum.Formats.Script
                     int num = NumberFromPath(path);
                     if (num <= 0 || map.ContainsKey(num)) continue;
                     try { map[num] = corrections.Read(num, vfs.ReadAllBytes(path)); }
-                    catch { failed++; }
+                    catch (Exception e)
+                    {
+                        failed++;
+                        onUnreadable?.Invoke(path, e);
+                    }
                 }
             }
             return new ScriptDatabase(map, failed, corrections);
