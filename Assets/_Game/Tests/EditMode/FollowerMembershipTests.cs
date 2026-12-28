@@ -34,10 +34,10 @@ namespace Arcanum.Formats.Tests
             var go = new GameObject("follower membership host");
             go.SetActive(false);
             _objects.Add(go);
-            ArcanumSectorDemo host = go.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo host = go.AddServed<ArcanumSectorDemo>();
             var world = new WorldState();
             foreach (WorldObject obj in objects) { world.Register(obj); world.RegisterByOid(obj); }
-            typeof(ArcanumSectorDemo).GetField("_worldState", PrivateInstance).SetValue(host, world);
+            host.Map = new LoadedMap(null, world);
             typeof(ArcanumSectorDemo).GetField("_playerObject", PrivateInstance).SetValue(host, player);
             return host;
         }
@@ -88,9 +88,9 @@ namespace Arcanum.Formats.Tests
             Assert.IsTrue(host.HasBadAssociates(a));
             Assert.IsFalse(host.HasMaximumFollowers(pc));
             Assert.IsTrue(host.HasMaximumFollowers(a));
-            Assert.IsTrue(host.IsFollowingPc(child, a));
-            Assert.IsFalse(host.IsFollowingPc(child, pc));
-            Assert.IsTrue(host.IsFollowingPc(waiting, pc), "native query retains a waiter's immediate leader");
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(host).IsFollowingPc(child, a));
+            Assert.IsFalse(TestServices.PartOf<ScriptHost>(host).IsFollowingPc(child, pc));
+            Assert.IsTrue(TestServices.PartOf<ScriptHost>(host).IsFollowingPc(waiting, pc), "native query retains a waiter's immediate leader");
         }
 
         [Test]
@@ -102,7 +102,7 @@ namespace Arcanum.Formats.Tests
             CollectionAssert.AreEqual(new[] { b }, Followers(host, pc));
             CollectionAssert.AreEqual(new[] { "a", "b" }, pc.FollowerOids);
             WorldObject a = Body("a");
-            var world = (WorldState)typeof(ArcanumSectorDemo).GetField("_worldState", PrivateInstance).GetValue(host);
+            var world = host.World;
             world.Register(a); world.RegisterByOid(a);
             CollectionAssert.AreEqual(new[] { a, b }, Followers(host, pc));
         }

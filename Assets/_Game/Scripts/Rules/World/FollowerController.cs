@@ -18,7 +18,7 @@ namespace Arcanum.Runtime.World
         public float MoveSpeed = 4f;
         public int FollowDistance = 4;
 
-        private ArcanumSectorDemo _world;
+        private IFollowerWorld _world;
         private WorldObject _self, _leader;
         private Critter _critter;
         private SpriteFrameAnimator _anim;
@@ -29,14 +29,14 @@ namespace Arcanum.Runtime.World
         private Vector2Int _prevTile;
         private bool _stepStarted, _canRun;
         private readonly List<Vector2Int> _path = new List<Vector2Int>();
-        private int _facing = 3, _clipAnim = -1, _clipFacing = -1;
+        private int _clipAnim = -1, _clipFacing = -1;
         private Vector2Int? _lastRepathLeaderTile;
         private float _nextFollowAttempt;
         private float _nextLoyaltyCheck;
         private long _scriptTurnSequence = -1;
         private bool _scriptDecisionPending = true;
 
-        public WorldObject Leader => !ReferenceEquals(_leader, null) ? _leader : (_world ? _world.Player : null);
+        public WorldObject Leader => !ReferenceEquals(_leader, null) ? _leader : (HasWorld ? _world.Player : null);
         public WorldObject CurrentTarget => OwnsCombatGoal ? _combatBrain.CurrentTarget : null;
         internal WorldObject Body => _self;
         internal bool OwnsCombatGoal => _ownsCombatGoal && _combatBrain && _combatBrain.enabled;
@@ -44,14 +44,14 @@ namespace Arcanum.Runtime.World
         public void RefreshArt()
         {
             if (OwnsCombatGoal) return;
-            int animation = _clipAnim < 0 || _clipAnim == ArcanumSectorDemo.ConcealAnim ? AnimStand : _clipAnim;
+            int animation = _clipAnim < 0 || _clipAnim == Concealment.Anim ? AnimStand : _clipAnim;
             _clipAnim = -1;
-            if (_world && _self && _anim) SetClip(animation);
+            if (HasWorld && _self && _anim) SetClip(animation);
         }
 
         public void RefreshEquipment()
         {
-            if (!_world || !_self || OwnsCombatGoal) return;
+            if (!HasWorld || !_self || OwnsCombatGoal) return;
             _self.ArtId = CombatAnim.WieldArt(_self, _world, combatMode: false);
             RefreshArt();
         }
@@ -81,7 +81,7 @@ namespace Arcanum.Runtime.World
         /// or is busy with a fight, and in turn-based combat (the goal starts only on its own turn).</summary>
         public bool OrderRunTo(Vector2Int tile)
         {
-            if (!_world || !_self || OwnsCombatGoal || !CombatStats.CanAct(_critter) || _world.Combat.TurnBasedActive) return false;
+            if (!HasWorld || !_self || OwnsCombatGoal || !CombatStats.CanAct(_critter) || _world.Combat.TurnBasedActive) return false;
             _prevTile = CurrentTile();
             _path.Clear();
             _stepStarted = false;
@@ -91,10 +91,28 @@ namespace Arcanum.Runtime.World
             return _path.Count > 0;
         }
 
+        // AG_PLEASE_MOVE (anim.c 0x424E00). Try neighbours clockwise from a random direction.
+        internal bool StepAside()
+        {
+            if (!HasWorld || !_self || IsMoving || OwnsCombatGoal || !CombatStats.CanMove(_critter) || _world.Combat.TurnBasedActive) return false;
+            Vector2Int from = CurrentTile();
+            int first = Random.Range(0, 9);
+            ActorTraversal movement = _world.MovementFor(_self);
+            for (int i = 0; i < 8; i++)
+            {
+                Vector2Int to = from + IsoProjection.DirDelta[(first + i) % 8];
+                if (!movement.CanStand(to.x, to.y) || !movement.TryStep(from, to, out _)) continue;
+                if (!OrderRunTo(to)) continue;
+                _canRun = false;
+                return true;
+            }
+            return false;
+        }
+
         // anim.c 0x42BFD0, 0x426A80. Project the leader-to-follower direction to the spread radius.
         internal void SpreadOut()
         {
-            if (!Leader || !_world || OwnsCombatGoal || !CombatStats.CanMove(_critter) || _world.Combat.TurnBasedActive) return;
+            if (!Leader || !HasWorld || OwnsCombatGoal || !CombatStats.CanMove(_critter) || _world.Combat.TurnBasedActive) return;
             Vector2Int leader = Leader == _world.Player ? _world.PlayerTile : Leader.Tile;
             Vector2Int from = CurrentTile();
             if (CombatGeometry.TileDistance(from, leader) >= 3) return;
@@ -107,16 +125,14 @@ namespace Arcanum.Runtime.World
         public void SetLeader(WorldObject leader)
         {
             if (!_self) _self = GetComponent<WorldObject>();
-            if (_self) _self.FollowerMovement = this;
             _leader = leader;
-            if (_world && _self) WarpTo(_self.Tile);
+            if (HasWorld && _self) WarpTo(_self.Tile);
         }
 
-        public void Init(ArcanumSectorDemo world, WorldObject self, float ppu, WorldObject leader = null)
+        public void Init(IFollowerWorld world, WorldObject self, float ppu, WorldObject leader = null)
         {
             _world = world;
             _self = self;
-            if (self.IsSummoned) _facing = CritterArtResolver.RotationOf(self.ArtId);
             _ppu = ppu;
             SetLeader(leader);
             _anim = GetComponent<SpriteFrameAnimator>() ?? gameObject.AddComponent<SpriteFrameAnimator>();
@@ -125,18 +141,22 @@ namespace Arcanum.Runtime.World
             OnEnable();
         }
 
+        // Null before Init, and gone a moment before its creatures when the game ends.
+        private bool HasWorld => _world != null && _world.IsThere;
+
         private void OnEnable()
         {
-            if (_world) _world.RegisterCombatFollower(this, true);
+            if (HasWorld) _world.RegisterCombatFollower(this, true);
         }
 
         private void OnDisable()
         {
-            if (_world) _world.RegisterCombatFollower(this, false);
+            if (HasWorld) _world.RegisterCombatFollower(this, false);
         }
 
-        /// <summary>sub_4AA620 resolves competing danger sources only when an attack is reported.</summary>
-        public void ConsiderCombatTarget(WorldObject target, bool hitByLeader = false)
+        /// <summary>sub_4AA620 resolves competing danger sources only when an attack is reported. An enemy that is merely
+        /// noticed (<paramref name="isNoticed"/>, ai_find_target) is gone for without a thought of flight.</summary>
+        public void ConsiderCombatTarget(WorldObject target, bool hitByLeader = false, bool isNoticed = false)
         {
             if (!_self || _self.IsDead || !enabled || !target || target == _self || (target == Leader && !hitByLeader) || target.IsDead) return;
             if (_self.Invulnerable || (_self.CritterFlags2 & 0x200) != 0 || _self.NameIndex == 6719) return;
@@ -147,20 +167,19 @@ namespace Arcanum.Runtime.World
             }
 
             // A completed goal may still have its component queued for destruction until the end of the frame.
-            if (!_ownsCombatGoal) _combatBrain = GetComponent<NpcCombatant>();
-            else _combatBrain = null;
-            if (!_combatBrain) _combatBrain = gameObject.AddComponent<NpcCombatant>();
+            _combatBrain = null;
+            if (_ownsCombatGoal || !NpcCombatant.TryGet(this, out _combatBrain)) _combatBrain = gameObject.AddComponent<NpcCombatant>();
             _path.Clear();
             _stepStarted = false;
             _ownsCombatGoal = true;
             _combatBrain.enabled = true;
-            _combatBrain.Init(_world, _ppu, target, considerFlight: !ObjectBreakage.IsWeaponTarget(target));
+            _combatBrain.Init(_world, _ppu, target, considerFlight: !isNoticed && !ObjectBreakage.IsWeaponTarget(target));
             if (_self && !_self.IsDead && enabled) _world.Combat.Join(_critter);
         }
 
         private void Update()
         {
-            if (!_world || _world.IsChangingMap || !_self || _self.IsDead || !Leader) return;
+            if (!HasWorld || _world.IsChangingMap || !_self || _self.IsDead || !Leader) return;
             CombatManager manager = _world.Combat;
             // The first actor to receive an order can be the sole fighter until it
             // reaches its opponent. The combat brain owns target loss on AI decisions.
@@ -174,7 +193,6 @@ namespace Arcanum.Runtime.World
                 _scriptDecisionPending = true;
             }
 
-            _critter.Status.Tick(Time.deltaTime);
             if (_world.IsUiOpen || _anim.IsPlayingOnce || !manager.IsTurn(_critter)) return;
             bool turnBased = manager.TurnBasedActive;
             if (turnBased && (_scriptTurnSequence != manager.TurnSequence || _scriptDecisionPending))
@@ -257,7 +275,7 @@ namespace Arcanum.Runtime.World
         private void MoveStep()
         {
             Vector2Int next = _path[0];
-            if (!_stepStarted && _clipAnim == ArcanumSectorDemo.ConcealAnim) _world.BeginNpcAction(_self, _anim);
+            if (!_stepStarted && _clipAnim == Concealment.Anim) _world.BeginNpcAction(_self, _anim);
             int gait = CritterMovement.Gait(_self, _critter, _canRun);
             int ap = gait == CritterMovement.Run ? 1 : 2;
             CombatManager manager = _world.Combat;
@@ -283,7 +301,7 @@ namespace Arcanum.Runtime.World
                 return;
             }
             _stepStarted = true;
-            _facing = IsoProjection.DirFromDelta(next.x - _prevTile.x, next.y - _prevTile.y);
+            _self.Facing = IsoProjection.DirFromDelta(next.x - _prevTile.x, next.y - _prevTile.y);
             SetClip(gait);
 
             Vector2 delta = new Vector2(next.x - _pos.x, next.y - _pos.y);
@@ -299,7 +317,6 @@ namespace Arcanum.Runtime.World
                 if (_path.Count == 0) _scriptDecisionPending = true;
                 _self.Tile = next;
                 Reposition();
-                _world.NotifyFootstep(_self, next);
                 movement.FinishStep(next, this);
                 return;
             }
@@ -330,20 +347,16 @@ namespace Arcanum.Runtime.World
         private void SetClip(int animation)
         {
             // A concealed follower stands in its crouch, like its leader.
-            if (animation == AnimStand) animation = ArcanumSectorDemo.StandAnimOf(_self);
-            if (animation == _clipAnim && _facing == _clipFacing) return;
-            uint artId = CritterArtResolver.WithAnimRotation(_self.ArtId, animation, _facing);
+            if (animation == AnimStand) animation = Concealment.StandAnimOf(_self);
+            if (animation == _clipAnim && _self.Facing == _clipFacing) return;
+            uint artId = CritterArtResolver.WithAnimRotation(_self.ArtId, animation, _self.Facing);
             if (!_world.TryLoadCombatAnim(artId, out Sprite[] frames, out float fps, out ArtFrame[] motion)) return;
-            _clipMoveSpeed = CritterMovement.Speed(motion, fps, _facing, MoveSpeed);
+            _clipMoveSpeed = CritterMovement.Speed(motion, fps, _self.Facing, MoveSpeed);
             _anim.SetClip(frames, fps, artId: artId);
             _clipAnim = animation;
-            _clipFacing = _facing;
+            _clipFacing = _self.Facing;
         }
 
-        private void Reposition()
-        {
-            transform.localPosition = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
-            _self.SortAt((CurrentTile().x + CurrentTile().y) * 2 + 1);
-        }
+        private void Reposition() => DrawOrder.Put(_self, _pos, _ppu, _world.World);
     }
 }

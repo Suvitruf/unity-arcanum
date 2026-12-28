@@ -21,7 +21,7 @@ namespace Arcanum.Runtime.World
             int reaction = ReputationRules.EffectiveReaction(npc, candidate as PlayerCharacter);
             return FollowerRules.CheckFollow(body, leader, FindNpcLeader(body), controller,
                 FollowerRules.PcLeader(body, FindNpcLeader), AiParamsFor(body), reaction,
-                GetStat(body, 19), GetStat(leader, 19), FollowerRules.CountFollowers(DirectFollowersOf(leader)), ignoreCharismaLimits);
+                StatLevels.Of(body, 19), StatLevels.Of(leader, 19), FollowerRules.CountFollowers(DirectFollowersOf(leader)), ignoreCharismaLimits);
         }
 
         private WorldObject MindControllerOf(WorldObject body)
@@ -81,7 +81,7 @@ namespace Arcanum.Runtime.World
             RebindFollowerController(body);
             foreach (WorldObject child in AllFollowersOf(body)) RebindFollowerController(child);
             // critter_follow (critter.c:918): the newcomer hides, or stops hiding, as its leader does.
-            SetConcealed(body, IsConcealed(leader));
+            SetConcealed(body, Concealment.IsOn(leader));
             return true;
         }
 
@@ -107,12 +107,13 @@ namespace Arcanum.Runtime.World
             DetachLeader(body, leader);
             body.NpcFlags &= ~WorldObject.OnfAiWaitHere;
             body.WaitUntilMs = -1;
-            if (IsConcealed(body)) SetConcealed(body, false); // critter_disband also reveals the departing branch
+            if (Concealment.IsOn(body)) SetConcealed(body, false); // critter_disband also reveals the departing branch
             _pendingFollowerBindings.Remove(body);
             SetFollowerPartyMembership(body, false);
             FollowerController controller = body.GetComponent<FollowerController>();
             if (controller) controller.enabled = false;
-            if (body.Critter != null) Combat?.Leave(body.Critter);
+            // critter_disband (0x45DFC0) leaves a fight alone: whoever fights goes on with it, no longer for the party.
+            if (body.Critter != null && !AiKos.IsAtOdds(body)) Combat?.Leave(body.Critter);
             foreach (WorldObject child in AllFollowersOf(body)) RebindFollowerController(child);
             return true;
         }
@@ -182,8 +183,8 @@ namespace Arcanum.Runtime.World
             body.NpcFlags &= ~WorldObject.OnfCheckLeader;
             int reaction = ReputationRules.EffectiveReaction(npc, leader.EnsureCritter() as PlayerCharacter);
             FollowResult warning = FollowerRules.CheckLeader(body, leader, MindControllerOf(body),
-                FollowerRules.PcLeader(body, FindNpcLeader), AiParamsFor(body), reaction, GetStat(body, 19), GetStat(leader, 19));
-            FloatFollowerLine(body, FollowerRules.WarningLineRange(warning));
+                FollowerRules.PcLeader(body, FindNpcLeader), AiParamsFor(body), reaction, StatLevels.Of(body, 19), StatLevels.Of(leader, 19));
+            FloatFollowerLine(body, FollowerRules.WarningLineRange(warning), listener: leader);
         }
 
         private bool LeavesLeader(NpcCharacter npc, WorldObject leader)
@@ -213,14 +214,16 @@ namespace Arcanum.Runtime.World
         // and the line takes the place of the one over its head.
         private void FloatFollowerLine(WorldObject actor, int range, bool mustBeActive = true, WorldObject listener = null)
         {
-            if (range == 0 || !actor || AiCanSpeak(actor, true) != SpeakOk) return;
+            bool checkBusy = range == LetMeHandleRange || range == 1900 || range == 2000 || range == 2200;
+            if (range == 0 || !actor || AiCanSpeak(actor, !checkBusy) != SpeakOk) return;
             if (mustBeActive && !CombatStats.CanAct(actor.EnsureCritter())) return;
             if (!listener) listener = FollowerRules.PcLeader(actor, FindNpcLeader);
             if (!listener) listener = _playerObject;
-            string line = BarkLine(actor, listener, range, range + 99);
-            if (string.IsNullOrEmpty(line)) return;
+            Formats.Dialog.SpokenLine line = BarkLine(actor, listener, range, range + 99);
+            if (string.IsNullOrEmpty(line?.Text)) return;
             if (listener == _playerObject) TurnToPlayer(actor);
-            SayOverHead(actor, line, UnityEngine.Color.white);
+            SayOverHead(actor, line.Text, UnityEngine.Color.white);
+            Speak(line, listener);
         }
 
         private void SetFollowerPartyMembership(WorldObject body, bool member)
@@ -295,8 +298,7 @@ namespace Arcanum.Runtime.World
             }
             else if (!controller.enabled || controller.Leader != leader) controller.SetLeader(leader);
             controller.enabled = true;
-            NpcCombatant combatant = body.GetComponent<NpcCombatant>();
-            if (combatant && !controller.OwnsCombatGoal) combatant.enabled = false;
+            if (!controller.OwnsCombatGoal && NpcCombatant.TryGet(body, out NpcCombatant combatant)) combatant.enabled = false;
             _sim?.Register(body.Critter);
         }
 
@@ -315,7 +317,17 @@ namespace Arcanum.Runtime.World
         private void RetryPendingFollowerBindings()
         {
             foreach (WorldObject body in new List<WorldObject>(_pendingFollowerBindings))
-                if (body) RebindFollowerController(body);
+            {
+                if (!body) continue;
+                try
+                {
+                    RebindFollowerController(body);
+                }
+                catch (System.Exception e)
+                {
+                    ReportFault("The leader", body, e);
+                }
+            }
             _pendingFollowerBindings.RemoveWhere(body => !body);
         }
     }

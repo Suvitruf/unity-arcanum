@@ -66,7 +66,7 @@ namespace Arcanum.Runtime.World
             return found && other && other != subject.Body ? other.EnsureCritter() : null;
         }
 
-        private IEnumerable<WorldObject> AllFollowersOf(WorldObject leader)
+        internal IEnumerable<WorldObject> AllFollowersOf(WorldObject leader)
             => FollowerRules.AllFollowers(leader, DirectFollowersOf);
 
         /// <summary>ai_should_flee (ai.c:1853) and the extraordinary-charisma veto on entering flight.</summary>
@@ -122,7 +122,7 @@ namespace Arcanum.Runtime.World
         private IEnumerable<WorldObject> FollowerWorldObjects()
         {
             var seen = new HashSet<WorldObject>();
-            foreach (WorldObject obj in SpellWorldObjects()) if (obj && seen.Add(obj)) yield return obj;
+            foreach (WorldObject obj in _spellTargets.All()) if (obj && seen.Add(obj)) yield return obj;
             foreach (WorldObject obj in _permanentSpellObjects) if (obj && seen.Add(obj)) yield return obj;
             foreach (WorldObject obj in _pinnedSpellObjects) if (obj && seen.Add(obj)) yield return obj;
             if (Casting.Maintenance != null)
@@ -131,12 +131,12 @@ namespace Arcanum.Runtime.World
         }
 
         /// <summary>SCT_OBJ_HAS_BAD_ASSOCIATES, critter.c:1950.</summary>
-        public bool HasBadAssociates(object obj)
-            => FollowerRules.HasBadAssociates(obj as WorldObject, FindNpcLeader, DirectFollowersOf);
+        public bool HasBadAssociates(WorldObject critter)
+            => FollowerRules.HasBadAssociates(critter, FindNpcLeader, DirectFollowersOf);
 
         /// <summary>SCT_OBJ_HAS_MAX_FOLLOWERS, script.c:971; only direct non-forced followers count.</summary>
-        public bool HasMaximumFollowers(object obj)
-            => FollowerRules.HasMaximumFollowers(obj as WorldObject, DirectFollowersOf(obj as WorldObject));
+        public bool HasMaximumFollowers(WorldObject critter)
+            => FollowerRules.HasMaximumFollowers(critter, DirectFollowersOf(critter));
 
         // critter_notify_killed removes direct membership but retains the old leader for resurrection.
         private void DetachDeadFollower(WorldObject body)

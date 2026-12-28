@@ -22,12 +22,12 @@ namespace Arcanum.Runtime.UI
     /// portrait is a click on the follower itself — the target of a spell being aimed, or a word with
     /// it —, the secondary one opens the command menu beside the portrait (art 826, the eight rows of
     /// <c>mes/follower_ui.mes</c>). Walk and Attack then wait for a click in the world; the other orders
-    /// are spoken at once. The world owns the orders (<c>ArcanumSectorDemo.FollowerOrders</c>).</para>
+    /// are spoken at once. <see cref="FollowerOrders"/> gives them.</para>
     /// </summary>
     public sealed class FollowerPanel : MonoBehaviour
     {
         public const int SlotCount = 6; // FOLLOWER_UI_SLOTS
-        public const int CommandCount = ArcanumSectorDemo.FollowerCommandCount;
+        public const int CommandCount = FollowerOrders.CommandCount;
 
         private const int LowHealthPercent = 20;     // FOLLOWER_UI_LOW_HP_THRESHOLD
         private const int PoisonThreshold = 20;      // FOLLOWER_UI_POISON_LEVEL_THRESHOLD
@@ -54,6 +54,8 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Image[] FatigueBars = new Image[SlotCount];
         [SerializeField] private Image[] Tints = new Image[SlotCount];
         [SerializeField] private RectTransform SpecialButtons;
+        [Tooltip("Optional fold arrow for a horizontal party strip. The classic column uses installed button art.")]
+        [SerializeField] private RectTransform FoldArrow;
         [SerializeField] private Button ToggleButton;
         [SerializeField] private Button ScrollUpButton;
         [SerializeField] private Button ScrollDownButton;
@@ -61,9 +63,13 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button[] MenuRows = new Button[CommandCount];
         [SerializeField] private TMP_Text[] MenuLabels = new TMP_Text[CommandCount];
 
-        [Inject(true)] private ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private WindowsManager _windows;
+        [Inject] private ArcanumSectorDemo _demo;
+        [Inject] private FollowerOrders _orders;
+        [Inject] private Targeting _targeting;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private WindowsManager _windows;
+        [Inject] private GameInput _input;
+        [Inject] private PortraitGallery _gallery;
 
         private readonly List<Critter> _followers = new List<Critter>();
         private readonly Critter[] _slotCritter = new Critter[SlotCount];
@@ -81,6 +87,8 @@ namespace Arcanum.Runtime.UI
         private int _top;           // follower_ui_top_index
         private Saves.WorldSaveData _panelSave;
         private int _toggleArt, _scrollUpArt, _scrollDownArt;
+
+        internal int VisibleCount => _shown ? Mathf.Min(SlotCount, _followers.Count) : 0;
 
         /// <summary>The panel as shown, for probes: whether the column is up, the followers, the first
         /// one shown, one "name hp% fatigue%" entry per visible slot with its flags, and the follower
@@ -103,7 +111,7 @@ namespace Arcanum.Runtime.UI
                 for (int i = 0; i < MenuLabels.Length; i++)
                     text.Append(i > 0 ? " | " : "").Append(MenuLabels[i].text).Append(MenuLabels[i].color == RowDisabledColor ? " (off)" : "");
             }
-            if (_demo && _demo.IsOrderingFollower) text.Append(" ordering");
+            if (_targeting.Mode == AimMode.Order) text.Append(" ordering");
             return text.ToString();
         }
 
@@ -194,20 +202,19 @@ namespace Arcanum.Runtime.UI
             }
             ShowSpecialButtons(covered);
 
-            GameInput input = GameInput.Instance;
             if (_menuFor == null)
             {
                 // The secondary button let go on a portrait opens its menu (follower_ui.c:818) — not in a
                 // conversation, and not with the press that has just closed another menu.
-                if (input.Up(PointerButton.Secondary) && !_isClickSpent && _hoverSlot >= 0 && column && !IsInDialog())
+                if (_input.Up(PointerButton.Secondary) && !_isClickSpent && _hoverSlot >= 0 && column && !IsInDialog())
                     OpenMenu(_hoverSlot);
                 return;
             }
 
-            bool pressed = input.Down(PointerButton.Primary) || input.Down(PointerButton.Secondary);
+            bool pressed = _input.Down(PointerButton.Primary) || _input.Down(PointerButton.Secondary);
             // Not in the frame the menu opened: a tap's press and release can arrive together.
             bool outside = pressed && Time.frameCount != _menuFrame
-                && !RectTransformUtility.RectangleContainsScreenPoint(Menu, input.PointerPosition, null);
+                && !RectTransformUtility.RectangleContainsScreenPoint(Menu, _input.PointerPosition, null);
             if (outside) _isClickSpent = true; // any click off the rows only closes the menu
             if (outside || covered || !column || !_followers.Contains(_menuFor) || IsInDialog())
             {
@@ -219,7 +226,7 @@ namespace Arcanum.Runtime.UI
             int row = -1;
             for (int i = 0; i < MenuRows.Length && row < 0; i++)
             {
-                if (RectTransformUtility.RectangleContainsScreenPoint((RectTransform)MenuRows[i].transform, input.PointerPosition, null))
+                if (RectTransformUtility.RectangleContainsScreenPoint((RectTransform)MenuRows[i].transform, _input.PointerPosition, null))
                     row = i;
             }
 
@@ -230,8 +237,7 @@ namespace Arcanum.Runtime.UI
         {
             // After the interface has heard this frame's release.
             if (!_isClickSpent) return;
-            GameInput input = GameInput.Instance;
-            if (!input.Held(PointerButton.Primary) && !input.Held(PointerButton.Secondary)) _isClickSpent = false;
+            if (!_input.Held(PointerButton.Primary) && !_input.Held(PointerButton.Secondary)) _isClickSpent = false;
         }
 
         // object_list_followers: everyone in the party but the player, in joining order.
@@ -327,7 +333,7 @@ namespace Arcanum.Runtime.UI
         // intgame_examine_portrait: the follower's own portrait, else the icon of its kind or its race.
         private Sprite PortraitOf(Critter critter)
         {
-            Sprite portrait = _demo.PortraitSprite(_demo.PortraitIdOf(critter));
+            Sprite portrait = _gallery.Find(_gallery.NumberOf(critter));
             if (portrait || _sprites == null) return portrait;
             int flags = critter.Body.CritterFlags;
             int art;
@@ -347,7 +353,19 @@ namespace Arcanum.Runtime.UI
             bool scrolls = any && _shown && _followers.Count > SlotCount;
             if (ScrollUpButton.gameObject.activeSelf != scrolls) ScrollUpButton.gameObject.SetActive(scrolls);
             if (ScrollDownButton.gameObject.activeSelf != scrolls) ScrollDownButton.gameObject.SetActive(scrolls);
-            if (!any || _sprites == null) return;
+            if (!any) return;
+            if (FoldArrow)
+            {
+                if (_toggleArt != (_shown ? 1 : 2))
+                {
+                    _toggleArt = _shown ? 1 : 2;
+                    FoldArrow.localRotation = Quaternion.Euler(0, 0, _shown ? 0f : 180f);
+                }
+                ScrollUpButton.interactable = _top > 0;
+                ScrollDownButton.interactable = _top < _followers.Count - SlotCount;
+                return;
+            }
+            if (_sprites == null) return;
 
             bool wide = ((RectTransform)transform).rect.width - 800f > WideScreenExtra;
             float lift = wide ? 0f : BottomBarHeight;
@@ -413,7 +431,8 @@ namespace Arcanum.Runtime.UI
             }
 
             var slotRect = (RectTransform)Slots[slot].transform;
-            Menu.anchoredPosition = slotRect.anchoredPosition + new Vector2(slotRect.sizeDelta.x, 0f);
+            Menu.anchoredPosition = slotRect.anchoredPosition + (FoldArrow
+                ? new Vector2(0f, slotRect.sizeDelta.y) : new Vector2(slotRect.sizeDelta.x, 0f));
             Menu.gameObject.SetActive(true);
             RefreshMenu(-1);
         }
@@ -427,7 +446,7 @@ namespace Arcanum.Runtime.UI
             for (int i = 0; i < MenuLabels.Length; i++)
             {
                 var command = (FollowerCommand)i;
-                MenuLabels[i].text = _demo.FollowerCommandLabel(command);
+                MenuLabels[i].text = _orders.Label(command);
                 MenuLabels[i].color = !_demo.CanCommandFollower(body, command) ? RowDisabledColor
                     : i == highlighted ? RowHighlightColor : RowColor;
             }
@@ -453,9 +472,8 @@ namespace Arcanum.Runtime.UI
                 case FollowerCommand.Attack:
                 {
                     // Alt, held as the row is chosen, lets Attack take any object.
-                    GameInput input = GameInput.Instance;
-                    bool alt = input.KeyHeld(KeyCode.LeftAlt) || input.KeyHeld(KeyCode.RightAlt);
-                    _demo.BeginFollowerOrder(body, command, alt);
+                    bool alt = _input.KeyHeld(KeyCode.LeftAlt) || _input.KeyHeld(KeyCode.RightAlt);
+                    _orders.Aim(body, command, alt);
                     break;
                 }
                 case FollowerCommand.Inventory:
@@ -465,7 +483,7 @@ namespace Arcanum.Runtime.UI
                     if (_hud) _hud.OpenSheetOf(critter);
                     break;
                 default: // Stay Close, Spread Out, Back Off, Wait: spoken at once
-                    _demo.IssueFollowerOrder(body, command, null, null);
+                    _orders.GiveToOne(body, command, null, null);
                     break;
             }
         }

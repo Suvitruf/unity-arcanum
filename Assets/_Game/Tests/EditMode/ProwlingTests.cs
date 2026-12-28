@@ -198,9 +198,9 @@ namespace Arcanum.Formats.Tests
 
             var plain = new int[Weapon.DamageTypeCount];
             var stabbed = new int[Weapon.DamageTypeCount];
-            CombatMath.ComputeDamage(attacker, target, Dagger(), default, false, (min, max) => min, plain);
+            CombatMath.ComputeDamage(attacker, target, Dagger(), default, (min, max) => min, plain);
             CombatMath.ComputeDamage(attacker, target, Dagger(), new CombatMath.AttackOptions { BackstabDamage = result.BackstabDamage },
-                false, (min, max) => min, stabbed);
+                (min, max) => min, stabbed);
             Assert.AreEqual(plain[0] + level * perLevel, stabbed[0]);
             Assert.AreEqual(plain[4], stabbed[4], "only the normal damage grows");
         }

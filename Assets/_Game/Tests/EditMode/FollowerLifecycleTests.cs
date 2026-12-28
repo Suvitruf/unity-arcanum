@@ -46,14 +46,14 @@ namespace Arcanum.Formats.Tests
             var go = new GameObject("follower lifecycle");
             go.SetActive(false);
             _objects.Add(go);
-            _host = go.AddComponent<ArcanumSectorDemo>();
+            _host = go.AddServed<ArcanumSectorDemo>();
             _pc = Body("PLAYER", ObjectType.Pc);
             _party.Add(_pc.Critter);
-            Set("_worldState", _world); Set("_party", _party); Set("_playerObject", _pc);
-            Set("_aiParams", AiParamsTable.Read(new MesFile(new List<KeyValuePair<int, string>>
+            _host.Map = new LoadedMap(null, _world); Set("_party", _party); Set("_playerObject", _pc);
+            TestServices.TablesOf(_host).AiPackets = AiParamsTable.Read(new MesFile(new List<KeyValuePair<int, string>>
             {
                 new KeyValuePair<int, string>(0, "0 0 0 0 0 20 300 400 5 0 0 0 0 0 0 0 0"),
-            })));
+            }));
         }
 
         private void Set(string field, object value) => typeof(ArcanumSectorDemo).GetField(field, PrivateInstance).SetValue(_host, value);
@@ -160,7 +160,7 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject loyal = Body("loyal"), forced = Body("forced");
             Assert.IsTrue(_host.FollowCritter(Npc(loyal), _pc, false));
-            _host.CritterFollow(forced, _pc);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(forced, _pc);
             Npc(forced).Reaction = 0;
             Invoke("CheckFollowerLoyalty", forced);
             Assert.AreEqual("PLAYER", forced.LeaderOid, "ai_check_follow excuses a forced follower");
@@ -328,7 +328,7 @@ namespace Arcanum.Formats.Tests
             Assert.IsTrue(_host.FollowCritter(Npc(b), _pc, false));
             Assert.IsFalse(_host.FollowCritter(Npc(refused), _pc, false));
             Assert.IsNull(refused.LeaderOid); Assert.IsFalse(refused.IsFollower);
-            _host.CritterFollow(forced, _pc);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(forced, _pc);
             Assert.AreNotEqual(0, forced.NpcFlags & FollowerRules.ForcedFollower);
             Assert.AreEqual(2, FollowerRules.CountFollowers(new[] { a, b, forced }));
             CollectionAssert.AreEqual(new[] { "a", "b", "forced" }, _pc.FollowerOids);
@@ -342,14 +342,14 @@ namespace Arcanum.Formats.Tests
         public void NpcLeaderAndItsDescendantsTravelWithItsPcAncestorAndLeaveTogether()
         {
             WorldObject leader = Body("leader"), child = Body("child"), outsider = Body("outsider");
-            _host.CritterFollow(leader, _pc);
-            _host.CritterFollow(child, leader);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(leader, _pc);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(child, leader);
             Assert.AreEqual("leader", child.LeaderOid);
             Assert.AreSame(leader, child.GetComponent<FollowerController>().Leader);
             Assert.IsTrue(child.IsFollower); Assert.IsTrue(_party.Contains(child.Critter));
             CollectionAssert.AreEqual(new[] { "leader" }, _pc.FollowerOids);
             CollectionAssert.AreEqual(new[] { "child" }, leader.FollowerOids);
-            _host.CritterFollow(leader, outsider);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(leader, outsider);
             Assert.IsFalse(leader.IsFollower); Assert.IsFalse(child.IsFollower);
             Assert.IsFalse(_party.Contains(leader.Critter)); Assert.IsFalse(_party.Contains(child.Critter));
             Assert.IsEmpty(_pc.FollowerOids);
@@ -362,7 +362,7 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject follower = Body("follower"), child = Body("child");
             follower.NpcWait = 2;
-            _host.CritterFollow(follower, _pc); _host.CritterFollow(child, follower);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(follower, _pc); TestServices.PartOf<ScriptHost>(_host).CritterFollow(child, follower);
             _host.WaitFollower(Npc(follower));
             Assert.AreEqual("PLAYER", follower.LeaderOid);
             Assert.IsEmpty(_pc.FollowerOids);
@@ -429,12 +429,12 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject caster = Body("caster"), controlled = Body("controlled");
             var run = new MaintainedSpell { Caster = caster.Critter };
-            Invoke("FollowSpellCaster", run, Npc(controlled));
+            TestServices.PartOf<SpellEffects>(_host).FollowCaster(run, Npc(controlled));
             Assert.AreEqual("caster", controlled.LeaderOid);
             Assert.AreNotEqual(0, controlled.NpcFlags & FollowerRules.ForcedFollower);
             CollectionAssert.AreEqual(new[] { "controlled" }, caster.FollowerOids);
             Assert.IsFalse(controlled.IsFollower);
-            Invoke("OnSpellFlagChanged", run, controlled, "obj_f_spell_flags", FollowerRules.MindControlled, false);
+            TestServices.PartOf<SpellEffects>(_host).FlagChanged(run, controlled, "obj_f_spell_flags", FollowerRules.MindControlled, false);
             Assert.IsNull(controlled.LeaderOid);
             Assert.IsEmpty(caster.FollowerOids);
             Assert.AreEqual(0, controlled.NpcFlags & FollowerRules.ForcedFollower);
@@ -477,7 +477,7 @@ namespace Arcanum.Formats.Tests
         public void DialogFollowingGateComparesImmediateLeaderIncludingWaitingPointer()
         {
             WorldObject leader = Body("leader"), child = Body("child");
-            _host.CritterFollow(leader, _pc); _host.CritterFollow(child, leader);
+            TestServices.PartOf<ScriptHost>(_host).CritterFollow(leader, _pc); TestServices.PartOf<ScriptHost>(_host).CritterFollow(child, leader);
             var childContext = new DialogContextAdapter((PlayerCharacter)_pc.Critter, Npc(child), new GameState(), _host);
             var directContext = new DialogContextAdapter((PlayerCharacter)_pc.Critter, Npc(leader), new GameState(), _host);
             Assert.IsFalse(childContext.IsNpcFollowingPc);

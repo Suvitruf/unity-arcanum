@@ -62,7 +62,7 @@ namespace Arcanum.Runtime.World
             {
                 // sfx_critter_sound(obj, CRITTER_SOUND_FIDGETING): the creature's sound set, entry 3.
                 int sound = who ? SfxSelect.ObjectSound(who.SoundEffect, (int)CritterSound.Fidgeting) : -1;
-                if (sound > 0) PlaySoundOn(sound, who);
+                if (sound > 0) _scripts.PlaySoundOn(sound, who);
             });
             return who;
         }
@@ -74,8 +74,8 @@ namespace Arcanum.Runtime.World
         {
             _fidgetCandidates.Clear();
             _fidgetOwners.Clear();
-            if (_worldState == null) return;
-            IReadOnlyList<WorldObject> objects = _worldState.Objects;
+            if (_map.State == null) return;
+            IReadOnlyList<WorldObject> objects = _map.State.Objects;
             for (int i = 0; i < objects.Count; i++)
             {
                 WorldObject obj = objects[i];
@@ -92,7 +92,7 @@ namespace Arcanum.Runtime.World
             }
         }
 
-        private static SpriteFrameAnimator FidgetAnimatorOf(WorldObject obj)
+        internal static SpriteFrameAnimator FidgetAnimatorOf(WorldObject obj)
         {
             if (obj.View && obj.View.TryGetComponent(out SpriteFrameAnimator onView)) return onView;
             return obj.TryGetComponent(out SpriteFrameAnimator own) ? own : null;
@@ -111,12 +111,5 @@ namespace Arcanum.Runtime.World
                 + $" last={(_lastFidgeter ? _lastFidgeter.DisplayName?.Replace(' ', '_') : "none")}";
         }
 
-        /// <summary>How a creature stands, for probes: on which frame, whether it is held still, whether
-        /// it is fidgeting.</summary>
-        public string DescribeStance(WorldObject obj)
-        {
-            SpriteFrameAnimator animator = obj ? FidgetAnimatorOf(obj) : null;
-            return animator ? animator.Describe() : "no animator";
-        }
     }
 }

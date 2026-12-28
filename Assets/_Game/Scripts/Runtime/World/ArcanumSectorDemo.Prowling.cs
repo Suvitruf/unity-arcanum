@@ -20,22 +20,16 @@ namespace Arcanum.Runtime.World
     {
         private const int SkillButtonProwling = 0;
         private const int SkillProwling = 6;                    // SKILL_PROWLING
-        internal const int ConcealAnim = 5;                      // TIG_ART_ANIM_CONCEAL_FIDGET
         private const int ProwlingStateCaption = 37;            // intgame.mes: 37 the caption, 38 Safe … 42 Aware!!!
         private const int ConcealedBits = WorldObject.OcfConcealed | WorldObject.OcfMovingSilently;
 
         private SkillActionEnvironment _prowlingEnvironment;
 
-        /// <summary><c>critter_is_concealed</c> (critter.c:1670).</summary>
-        public static bool IsConcealed(WorldObject critter)
-            => critter && (critter.Type == ObjectType.Pc || critter.Type == ObjectType.Npc)
-               && (critter.CritterFlags & WorldObject.OcfConcealed) != 0;
-
         /// <summary>The skill bar's first button (<c>skill_ui_preprocess</c> case 0, skill_ui.c:190): the
         /// player and its followers hide, or stop hiding. It costs nothing and asks nothing.</summary>
         public void ToggleProwling()
         {
-            if (_playerObject) SetConcealed(_playerObject, !IsConcealed(_playerObject));
+            if (_playerObject) SetConcealed(_playerObject, !Concealment.IsOn(_playerObject));
         }
 
         /// <summary><c>critter_set_concealed</c> (retail 0x45EE30): the critter, and every follower of it
@@ -63,7 +57,7 @@ namespace Arcanum.Runtime.World
         // critter_conceal_aid (0x45EFA0): the body's art for the crouch must exist.
         private bool HasConcealArt(WorldObject critter)
         {
-            uint art = CritterArtResolver.WithAnimRotation(critter.ArtId, ConcealAnim, FacingOf(critter)) & ~(0x1Fu << 14);
+            uint art = CritterArtResolver.WithAnimRotation(critter.ArtId, Concealment.Anim, FacingOf(critter)) & ~(0x1Fu << 14);
             return TryLoadCombatAnim(art, out Sprite[] frames, out _) && frames != null && frames.Length > 0;
         }
 
@@ -72,7 +66,7 @@ namespace Arcanum.Runtime.World
         {
             if (critter == _playerObject)
             {
-                if (_playerCtrl) _playerCtrl.RefreshStance();
+                if (_playerCtrl) _playerCtrl.Body.Refresh();
                 return;
             }
 
@@ -83,7 +77,7 @@ namespace Arcanum.Runtime.World
                 return;
             }
             if (critter.TryGetComponent(out SpriteFrameAnimator animator) && animator.IsPlayingOnce) return;
-            uint art = CritterArtResolver.WithAnimRotation(critter.ArtId, StandAnimOf(critter), FacingOf(critter));
+            uint art = CritterArtResolver.WithAnimRotation(critter.ArtId, Concealment.StandAnimOf(critter), FacingOf(critter));
             if (!TryLoadCombatAnim(art, out Sprite[] frames, out float fps) || frames.Length == 0) return;
             if (!animator) animator = critter.gameObject.AddComponent<SpriteFrameAnimator>();
             animator.SetClip(frames, fps, artId: art);
@@ -93,16 +87,12 @@ namespace Arcanum.Runtime.World
         // A follower of a hidden leader retains the flag and crouches again on returning to idle.
         internal void BeginNpcAction(WorldObject actor, SpriteFrameAnimator animator = null)
         {
-            if (!actor || actor.Type != ObjectType.Npc || !IsConcealed(actor) || actor.IsDead) return;
+            if (!actor || actor.Type != ObjectType.Npc || !Concealment.IsOn(actor) || actor.IsDead) return;
             if (!animator) actor.TryGetComponent(out animator);
             uint art = animator ? animator.CurrentArt ?? actor.ArtId : actor.ArtId;
-            if (((art >> 6) & 31) != ConcealAnim || IsConcealed(FindNpcLeader(actor))) return;
+            if (((art >> 6) & 31) != Concealment.Anim || Concealment.IsOn(FindNpcLeader(actor))) return;
             SetConcealed(actor, false);
         }
-
-        /// <summary>A critter's standing animation: the crouch for a concealed one (the goal cleanup
-        /// <c>sub_42B090</c>, anim.c:8095).</summary>
-        public static int StandAnimOf(WorldObject critter) => IsConcealed(critter) ? ConcealAnim : 0;
 
         /// <summary><c>ai_attack</c> (ai.c:957, retail 0x4A97F2): whoever is attacked stops hiding, with
         /// its whole party — the player that leads it, and all who follow.</summary>
@@ -111,21 +101,21 @@ namespace Arcanum.Runtime.World
             if (!victim || (victim.Type != ObjectType.Pc && victim.Type != ObjectType.Npc)) return;
             WorldObject head = victim.Type == ObjectType.Npc ? FollowerRules.PcLeader(victim, FindNpcLeader) : null;
             if (!head) head = victim;
-            if (IsConcealed(head)) SetConcealed(head, false);
+            if (Concealment.IsOn(head)) SetConcealed(head, false);
         }
 
         /// <summary>The secondary button with nothing aimed, out of combat mode (intgame.c:2766): a
         /// concealed player that is doing nothing stops hiding.</summary>
         public void RevealOnSecondaryClick(bool idle)
         {
-            if (idle && _playerObject && !CombatEngaged && IsConcealed(_playerObject)) SetConcealed(_playerObject, false);
+            if (idle && _playerObject && !CombatEngaged && Concealment.IsOn(_playerObject)) SetConcealed(_playerObject, false);
         }
 
         // dialog_ui.c:195: a conversation reveals both who speak.
         private void RevealForDialog(WorldObject npc)
         {
-            if (IsConcealed(_playerObject)) SetConcealed(_playerObject, false);
-            if (IsConcealed(npc)) SetConcealed(npc, false);
+            if (Concealment.IsOn(_playerObject)) SetConcealed(_playerObject, false);
+            if (Concealment.IsOn(npc)) SetConcealed(npc, false);
         }
 
         // ---- what the observers' tests ask of the world (AiKos.SeeShortfall / HearShortfall) ----
@@ -133,32 +123,33 @@ namespace Arcanum.Runtime.World
         internal Vector2Int LiveTile(WorldObject critter) => critter == _playerObject ? PlayerTile : LiveTileOf(critter);
 
         internal int FacingOf(WorldObject critter)
-            => critter == _playerObject && _playerCtrl ? _playerCtrl.Facing : CritterArtResolver.RotationOf(critter.ArtId);
+            => critter == _playerObject && _playerCtrl ? _playerCtrl.Body.Facing : critter.Facing;
 
         /// <summary><c>sub_4ADE00</c> (ai.c:3308): whether anything stands in the straight line — a wall,
         /// a shut door, a thing that cannot be shot through, including a living creature.</summary>
         internal bool SightBlocked(Vector2Int from, Vector2Int to, WorldObject target)
         {
-            if (_worldState == null || from == to) return false;
-            SpellGeometry.Trace(from, to, _worldState.SightObjectsAt, target, false, true, out _, out WorldObject blocker);
+            if (_map.State == null || from == to) return false;
+            SpellGeometry.Trace(from, to, _map.State.SightObjectsAt, target, false, true, out _, out WorldObject blocker);
             return blocker;
         }
 
         /// <summary><c>sub_4AF640</c> (ai.c:4138): what walls, shut doors and soundproof floors between
         /// two tiles take off the reach of a sound.</summary>
         internal int SoundCostBetween(Vector2Int from, Vector2Int to)
-            => _worldState == null ? 0 : SpellGeometry.SoundCost(from, to, _worldState.ObjectsAt, IsSoundproofTile);
+            => _map.State == null ? 0 : SpellGeometry.SoundCost(from, to, _map.State.ObjectsAt,
+                tile => (TileFlagsAt(tile) & Formats.Tiles.TileFlags.Soundproof) != 0);
 
-        // tile_is_soundproof (tile.c:193): the flag of the tile's name in art/tile/tilename.mes.
-        private bool IsSoundproofTile(Vector2Int tile)
+        // The flags of the tile's name in art/tile/tilename.mes (tile_is_soundproof, tile_is_sinkable, tile.c:193).
+        private Formats.Tiles.TileFlags TileFlagsAt(Vector2Int tile)
         {
-            if (!_terrainTiles.TryGetValue(WorldState.SectorOf(tile.x, tile.y), out uint[] tiles)) return false;
-            if (EnsureTileNameTable() == null) return false;
+            if (!_map.Ground.TryGetValue(WorldState.SectorOf(tile.x, tile.y), out uint[] tiles)) return Formats.Tiles.TileFlags.None;
+            if (_tables.TileNames == null) return Formats.Tiles.TileFlags.None;
             Vector2Int local = WorldState.OffsetInSector(tile.x, tile.y);
             uint aid = tiles[local.y * WorldState.SectorSize + local.x];
-            if (ArtId.Type(aid) != ArtId.TypeTile) return false;
-            return (_tileNameTable.FlagsOf(Formats.Tiles.TileArtId.Num1(aid), Formats.Tiles.TileArtId.TileType(aid),
-                Formats.Tiles.TileArtId.Flippable1(aid)) & Formats.Tiles.TileFlags.Soundproof) != 0;
+            if (ArtId.Type(aid) != ArtId.TypeTile) return Formats.Tiles.TileFlags.None;
+            return _tables.TileNames.FlagsOf(Formats.Tiles.TileArtId.Num1(aid), Formats.Tiles.TileArtId.TileType(aid),
+                Formats.Tiles.TileArtId.Flippable1(aid));
         }
 
         /// <summary>The share of an observer's Perception, in percent, that a concealed critter's
@@ -218,17 +209,17 @@ namespace Arcanum.Runtime.World
 
         private bool HasDarkSight(Critter actor)
             => actor?.Body && ((actor.Body.CritterFlags2 & 0x800u) != 0
-                || (actor.Body == _playerObject && _playerBackground != null && _playerBackground.Index == 78));
+                || (actor.Body == _playerObject && _hero.BackgroundNumber == 78));
 
         // The line from the observer to the prowler: −1 when something stands in it, else what the
         // things along it are worth as cover (20 for each that gives cover and can be seen through, 50
         // for each that can be shot through but not seen through; object.c:3115).
         internal int SightCover(WorldObject observer, WorldObject prowler)
         {
-            if (_worldState == null) return 0;
+            if (_map.State == null) return 0;
             Vector2Int from = LiveTile(observer), to = LiveTile(prowler);
             if (from == to) return 0;
-            SpellGeometry.Trace(from, to, _worldState.SightObjectsAt, prowler, false, true, out int cover, out WorldObject blocker);
+            SpellGeometry.Trace(from, to, _map.State.SightObjectsAt, prowler, false, true, out int cover, out WorldObject blocker);
             return blocker ? -1 : cover;
         }
 
@@ -240,10 +231,10 @@ namespace Arcanum.Runtime.World
         /// silent — "Prowling state: Safe" down to "Aware!!!". Null when the player is not concealed.</summary>
         public string ProwlingStateLine(WorldObject npc)
         {
-            if (!npc || npc.Type != ObjectType.Npc || !IsConcealed(_playerObject)) return null;
+            if (!npc || npc.Type != ObjectType.Npc || !Concealment.IsOn(_playerObject)) return null;
             int margin = ProwlingMargin(npc);
-            string caption = MesLine(ref _intgameMes, "mes/intgame.mes", ProwlingStateCaption);
-            string state = MesLine(ref _intgameMes, "mes/intgame.mes", ProwlingStateCaption + 1 + (4 - Mathf.Min(margin, 4)));
+            string caption = _texts.Interface(ProwlingStateCaption);
+            string state = _texts.Interface(ProwlingStateCaption + 1 + (4 - Mathf.Min(margin, 4)));
             return $"{caption}: {state}";
         }
 
@@ -256,36 +247,5 @@ namespace Arcanum.Runtime.World
             return Mathf.Min(margin, 4);
         }
 
-        /// <summary>For the developer tools: the world's answer to an attack on somebody
-        /// (<c>ai_attack</c>), without a blow being struck.</summary>
-        public void DevAttacked(WorldObject attacker, WorldObject victim, bool accidental = false)
-            => RespondToAttack(attacker, victim, accidental: accidental);
-
-        /// <summary>For the developer tools: how an NPC stands to the player — the two shortfalls and
-        /// the two shares the player's Prowling takes.</summary>
-        public string DescribeProwling(WorldObject npc)
-        {
-            if (!_playerObject) return "no player";
-            Critter pc = LocalCritter;
-            int followers = 0, hidden = 0;
-            foreach (WorldObject follower in AllFollowersOf(_playerObject))
-            {
-                if (!follower) continue;
-                followers++;
-                if (IsConcealed(follower)) hidden++;
-            }
-
-            string own = $"concealed={IsConcealed(_playerObject)} flags={_playerObject.CritterFlags & ConcealedBits}"
-                + $" followers={hidden}/{followers}"
-                + $" stand={(_playerCtrl ? _playerCtrl.DescribeClip() : "?")}"
-                + $" gait={CritterMovement.Gait(_playerObject, pc, true)} shadow={!IsConcealed(_playerObject)}";
-            if (!npc) return own;
-            return own + $" see={AiKos.SeeShortfall(npc, _playerObject, this)}"
-                + $" hear={AiKos.HearShortfall(npc, _playerObject, this, IsConcealed(_playerObject) ? AiKos.LoudnessSilent : AiKos.LoudnessNormal)}"
-                + $" seeShare={ProwlingAdvantage(_playerObject, npc, true)} hearShare={ProwlingAdvantage(_playerObject, npc, false)}"
-                + $" distance={TileDistance(LiveTile(npc), PlayerTile)} noticed={AiKos.Perceives(npc, _playerObject, this, IsConcealed(_playerObject) ? AiKos.LoudnessSilent : AiKos.LoudnessNormal)}"
-                + $" wall={SoundCostBetween(LiveTile(npc), PlayerTile)} blocked={SightBlocked(LiveTile(npc), PlayerTile, _playerObject)}"
-                + $" npcConcealed={IsConcealed(npc)} state='{ProwlingStateLine(npc)}'";
-        }
     }
 }

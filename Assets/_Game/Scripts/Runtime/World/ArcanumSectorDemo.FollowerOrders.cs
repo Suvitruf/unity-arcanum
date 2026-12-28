@@ -1,40 +1,14 @@
 using System.Collections.Generic;
+using Arcanum.Formats.Dialog;
 using Arcanum.Formats.Objects;
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 using UnityEngine;
 
 namespace Arcanum.Runtime.World
 {
-    /// <summary>The engine's six group orders (intgame.c:2810 — F1…F6 send <c>mes/broadcast.mes</c>
-    /// 500–505), in the order of their keys and message numbers.</summary>
-    public enum FollowerOrder
-    {
-        Walk,
-        Attack,
-        StayClose,
-        SpreadOut,
-        BackOff,
-        Follow,
-    }
-
-    /// <summary>The commands of a follower's portrait menu (follower_ui.c <c>FollowerUiCommand</c>), in
-    /// the order of the menu and of <c>mes/follower_ui.mes</c> 0–7. The first five are the group orders
-    /// given to one follower by name.</summary>
-    public enum FollowerCommand
-    {
-        Walk,
-        Attack,
-        StayClose,
-        SpreadOut,
-        BackOff,
-        Wait,
-        Inventory,
-        CharacterSheet,
-    }
-
-    public sealed partial class ArcanumSectorDemo
+    // What the followers do when an order is given, and what FollowerOrders asks of the world.
+    public sealed partial class ArcanumSectorDemo : IFollowerOrderWorld
     {
         // follower_ui_message_filter calls sub_57CD60 on entry, without the world pointer's delay.
         internal bool ExaminePortraitFollower(WorldObject follower)
@@ -43,120 +17,108 @@ namespace Arcanum.Runtime.World
             return follower && Player && RunExamineScript(follower, Player);
         }
 
-        public const int FollowerCommandCount = 8;    // FOLLOWER_UI_COMMAND_COUNT
-
-        private const int GroupOrderLineBase = 500;   // broadcast.mes 500–505: "#Walk" … "Follow"
-        private const int OrderEarshot = 10;          // broadcast.c:233 — tiles from the speaker (0x4C339C: > 10 is out)
         private const int OrderAcceptedRange = 2100;  // dialog_copy_npc_order_ok_msg, gd_npc 2100–2199
         private const uint OfUnattackable = 0x400102; // OF_OFF | OF_DONTDRAW | OF_INVULNERABLE (ai_attack, ai.c:895)
         private const uint Ocf2NighInvulnerable = 0x200;
         private const int NameNeverAttacked = 6719;
 
-        private static readonly Color OrderColor = new Color(0f, 1f, 0f); // the speaker's bubble is green
-        private static readonly string[] OrderFallbackText = { "#Walk", "#Attack", "#Stay Close", "#Spread Out", "#Back Off", "Follow" };
-
         private const uint OsfSummoned = 0x4000;
 
-        private static readonly string[] CommandFallbackText =
-        {
-            "Walk", "Attack", "Stay Close", "Spread Out", "Back Off", "Wait", "Inventory", "Character Sheet",
-        };
+        bool IFollowerOrderWorld.IsTurnOf(Critter critter) => Combat.IsTurn(critter);
 
-        private MesFile _broadcastMes, _followerUiMes;
-        private SleepTalkFilter _sleepTalk;
-        private WorldObject _orderSubordinate; // follower_ui_subordinate_obj while an order waits for its target
-        private FollowerCommand _orderCommand;
-        private bool _orderTakesAnyObject;     // Alt was down when Attack was chosen
+        IEnumerable<WorldObject> IFollowerOrderWorld.DirectFollowersOf(WorldObject leader) => DirectFollowersOf(leader);
 
-        /// <summary>A group order, as the engine's F1–F6 give it (<c>broadcast_msg</c>, broadcast.c:184):
-        /// the PC says the order aloud, and every direct follower within earshot acts on it. A follower told
-        /// to wait is not in the list and hears nothing.
-        /// <para><paramref name="tile"/> is the tile under the cursor (Walk goes nowhere without one) and
-        /// <paramref name="hover"/> the object under it (Attack does nothing without one).</para>
-        /// <para>"Follow" has no <c>#</c> in the shipped text, so no follower takes it for an order, and
-        /// the engine's own fallback — the speaker following the hovered object — is refused for a PC
-        /// (retail 0x4346D3). The key only makes the PC say the word.</para></summary>
-        public void IssueGroupOrder(FollowerOrder order, Vector2Int? tile, WorldObject hover)
-        {
-            Critter pc = LocalCritter;
-            if (pc == null || !_playerObject || !_player) return;
-            if (!Combat.IsTurn(pc)) return; // intgame.c:2682 — the keys are dead while it is somebody else's turn
+        bool IFollowerOrderWorld.IsOfPlayersParty(WorldObject critter) => FollowerRules.PcLeader(critter, FindNpcLeader) == _playerObject;
 
-            string text = MesLine(ref _broadcastMes, "mes/broadcast.mes", GroupOrderLineBase + (int)order);
-            if (string.IsNullOrEmpty(text)) text = OrderFallbackText[(int)order];
-            if (!SayOrder(pc, text, out _) || order == FollowerOrder.Follow) return;
+        Vector2Int IFollowerOrderWorld.LiveTileOf(WorldObject obj) => LiveTileOf(obj);
 
-            Vector2Int from = PlayerTile;
-            foreach (WorldObject follower in new List<WorldObject>(DirectFollowersOf(_playerObject)))
-            {
-                if (!follower || TileDistance(from, LiveTileOf(follower)) > OrderEarshot) continue;
-                CarryOutOrder(follower, order, tile, hover);
-            }
-        }
+        WorldObject IFollowerOrderWorld.ObjectUnder(Vector3 world, System.Func<WorldObject, bool> passesThrough, System.Func<WorldObject, bool> isTarget)
+            => _map.State.ObjectUnder(world, passesThrough, isTarget, IsFinger);
 
-        // broadcast_msg_client, the speaker's part: the words float over the PC in green. An unconscious
-        // or sleeping speaker mumbles them (text_filter_process), and what is mumbled matches no order.
-        private bool SayOrder(Critter pc, string text, out string said)
-        {
-            bool mumbling = (CombatStats.IsUnconscious(pc) && (_playerObject.CritterFlags & WorldObject.OcfUndead) == 0)
-                            || (_playerObject.CritterFlags & OcfSleeping) != 0;
-            if (mumbling)
-            {
-                _sleepTalk ??= new SleepTalkFilter(LoadMesIfExists("mes/text_filter_sleep.mes"));
-                text = _sleepTalk.Apply(text);
-            }
-
-            said = text;
-            UI.FloatingText.Spawn(_player.transform.position + Vector3.up * FloatTextHeight, text, OrderColor);
-            return !mumbling;
-        }
+        void IFollowerOrderWorld.SayOverHead(WorldObject speaker, string text, Color color) => SayOverHead(speaker, text, color);
 
         // One follower acting on an order it heard (the switch of broadcast_msg_client, broadcast.c:259).
-        private void CarryOutOrder(WorldObject follower, FollowerOrder order, Vector2Int? tile, WorldObject hover)
+        void IFollowerOrderWorld.CarryOutOrder(WorldObject follower, BroadcastCommand order, Vector2Int? tile, WorldObject hover)
         {
             switch (order)
             {
-                case FollowerOrder.Walk:
+                case BroadcastCommand.Leave:
+                    if ((follower.SpellFlags & FollowerRules.MindControlled) != 0) return;
+                    FloatFollowerLine(follower, GetReaction(follower, _playerObject) > 40 ? 2000 : 1900, mustBeActive: false);
+                    DisbandCritter(follower, force: true);
+                    break;
+                case BroadcastCommand.Wait:
+                    if ((follower.SpellFlags & FollowerRules.MindControlled) != 0) return;
+                    FloatFollowerLine(follower, OrderAcceptedRange, mustBeActive: false);
+                    if (follower.EnsureCritter() is NpcCharacter waiting) WaitFollower(waiting);
+                    break;
+                case BroadcastCommand.Follow:
+                    if (!(follower.EnsureCritter() is NpcCharacter npc)) return;
+                    bool force = (follower.NpcFlags & FollowerRules.ForcedFollower) != 0;
+                    bool accepted = CheckFollowerAdmission(npc, _playerObject, force) == FollowResult.Ok;
+                    FloatFollowerLine(follower, accepted ? OrderAcceptedRange : 2200, mustBeActive: false);
+                    if (accepted) UnwaitFollower(npc, force);
+                    break;
+                case BroadcastCommand.Move:
+                    bool moved = _controllers.FollowerOf(follower) && _controllers.FollowerOf(follower).enabled && _controllers.FollowerOf(follower).StepAside();
+                    FloatFollowerLine(follower, moved ? OrderAcceptedRange : 2200, mustBeActive: false);
+                    break;
+                case BroadcastCommand.Curse:
+                    if ((follower.SpellFlags & FollowerRules.MindControlled) != 0 || !DisbandCritter(follower, force: false)) return;
+                    if (AiCanSpeak(follower, false) == SpeakOk && LocalCritter is PlayerCharacter pc && follower.EnsureCritter() is NpcCharacter former)
+                    {
+                        var ctx = new DialogContextAdapter(pc, former, _gameState, this);
+                        SpokenLine line = ctx.GeneratedNpcRaceLine(1000);
+                        TurnToPlayer(follower);
+                        SayOverHead(follower, line?.Text, Color.white);
+                        Speak(line, _playerObject);
+                    }
+                    RespondToAttack(_playerObject, follower);
+                    break;
+                case BroadcastCommand.Walk:
                     if (tile == null) return; // bcast->loc == 0: nowhere to go, nothing said
                     FloatFollowerLine(follower, OrderAcceptedRange, mustBeActive: false);
                     if (follower.TryGetComponent(out FollowerController walker) && walker.enabled) walker.OrderRunTo(tile.Value);
                     break;
-                case FollowerOrder.Attack:
+                case BroadcastCommand.Attack:
                     if (CanOrderAttackOn(hover)) OrderAttack(follower, hover);
                     break;
-                case FollowerOrder.StayClose:
+                case BroadcastCommand.StayClose:
                     FloatFollowerLine(follower, OrderAcceptedRange, mustBeActive: false);
                     follower.NpcFlags &= ~WorldObject.OnfAiSpreadOut; // critter_stay_close
                     break;
-                case FollowerOrder.SpreadOut:
+                case BroadcastCommand.SpreadOut:
                     FloatFollowerLine(follower, OrderAcceptedRange, mustBeActive: false);
-                    if ((follower.NpcFlags & WorldObject.OnfAiSpreadOut) != 0) break;
-                    follower.NpcFlags |= WorldObject.OnfAiSpreadOut;
-                    if (follower.FollowerMovement && follower.FollowerMovement.enabled) follower.FollowerMovement.SpreadOut();
+                    SpreadOut(follower);
                     break;
-                case FollowerOrder.BackOff:
+                case BroadcastCommand.BackOff:
                     FloatFollowerLine(follower, OrderAcceptedRange, mustBeActive: false);
                     StopAttacking(follower); // ai_stop_attacking: drop the target, ONF_NO_ATTACK, unlock
                     break;
             }
         }
 
+        void Character.IDialogHost.SpreadOutNpc(Character.NpcCharacter npc)
+        {
+            if (npc?.Body) SpreadOut(npc.Body);
+        }
+
+        // critter_spread_out starts a move only on the transition to the wider formation.
+        private void SpreadOut(WorldObject npc)
+        {
+            if ((npc.NpcFlags & WorldObject.OnfAiSpreadOut) != 0) return;
+            npc.NpcFlags |= WorldObject.OnfAiSpreadOut;
+            FollowerController follower = _controllers.FollowerOf(npc);
+            if (follower && follower.enabled) follower.SpreadOut();
+        }
+
         // ── one follower's orders: the portrait menu (follower_ui.c) ──────────────────────────────────
 
         /// <summary>The primary button on a follower's portrait (follower_ui.c:807): the click is a click
-        /// on the follower — the target of the spell or the throw being aimed, otherwise what a click on
-        /// it in the world does.</summary>
+        /// on the follower — the target of what is being aimed, otherwise what a click on it in the world does.</summary>
         public void ClickOnFollowerPortrait(WorldObject follower)
         {
-            if (_playerCtrl) _playerCtrl.ClickOn(follower);
-        }
-
-
-        /// <summary>The text of a row of the portrait menu (<c>mes/follower_ui.mes</c> 0–7).</summary>
-        public string FollowerCommandLabel(FollowerCommand command)
-        {
-            string text = MesLine(ref _followerUiMes, "mes/follower_ui.mes", (int)command);
-            return string.IsNullOrEmpty(text) ? CommandFallbackText[(int)command] : text;
+            if (_playerPointer) _playerPointer.ClickOn(follower);
         }
 
         /// <summary>Whether the menu offers the row or greys it out (<c>follower_ui_drop_down_menu_refresh</c>):
@@ -179,124 +141,12 @@ namespace Arcanum.Runtime.World
                && (npc.CritterFlags & (WorldObject.OcfAnimal | WorldObject.OcfMechanical)) == 0
                && (npc.SpellFlags & OsfSummoned) == 0;
 
-        /// <summary>Walk or Attack was chosen from a portrait's menu and waits for a click in the world
-        /// (<c>follower_ui_begin_order_mode</c>, the interface's follower mode).</summary>
-        public bool IsOrderingFollower
-        {
-            get
-            {
-                // The interface has one mode: a spell or a throw aimed since has taken this one's place.
-                if (_orderSubordinate && (IsTargetingSpell || IsTargetingThrow)) _orderSubordinate = null;
-                return _orderSubordinate;
-            }
-        }
-
-        /// <summary>Starts the wait for the order's target. Walk takes a tile. Attack takes an object that
-        /// is neither the PC nor a wall — and, unless Alt was held when the row was chosen
-        /// (<paramref name="anyObject"/>), neither a dead creature nor one of the PC's own party.</summary>
-        public void BeginFollowerOrder(WorldObject subordinate, FollowerCommand command, bool anyObject)
-        {
-            if (!subordinate || (command != FollowerCommand.Walk && command != FollowerCommand.Attack)) return;
-            CancelSpellTargeting(); // the interface has one mode at a time
-            CancelSkillTargeting();
-            CancelItemTargeting();
-            _orderSubordinate = subordinate;
-            _orderCommand = command;
-            _orderTakesAnyObject = anyObject;
-        }
-
-        /// <summary>The secondary button, or anything that takes the interface elsewhere, ends the wait
-        /// (<c>follower_ui_end_order_mode</c>).</summary>
-        public void CancelFollowerOrder() => _orderSubordinate = null;
-
-        /// <summary>The primary button in the world while an order waits (intgame.c:3055): if there is a
-        /// target of the wanted kind under the pointer the order is given
-        /// (<c>follower_ui_execute_order</c>), otherwise the click does nothing and the wait goes on.</summary>
-        public void CompleteFollowerOrder(Vector3 worldPoint)
-        {
-            WorldObject subordinate = _orderSubordinate;
-            if (!subordinate)
-            {
-                _orderSubordinate = null;
-                return;
-            }
-
-            Vector2Int? tile = null;
-            WorldObject target = null;
-            if (_orderCommand == FollowerCommand.Walk)
-            {
-                tile = WorldToTileRender(worldPoint);
-            }
-            else
-            {
-                target = _worldState.ObjectUnder(worldPoint, o => !IsOrderAttackTarget(o));
-                if (!target) return;
-                tile = LiveTileOf(target);
-            }
-
-            FollowerCommand command = _orderCommand;
-            _orderSubordinate = null;
-            Critter pc = LocalCritter;
-            if (pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return;
-            IssueFollowerOrder(subordinate, command, tile, target);
-        }
-
-        // The target flags of the Attack order (follower_ui.c:917): TGT_OBJECT, not the PC, not a wall;
-        // without Alt also no dead creature and nobody of the PC's party (target.c:757).
-        private bool IsOrderAttackTarget(WorldObject o)
-        {
-            if (!o || o == _playerObject || o.Type == ObjectType.Wall) return false;
-            if (_orderTakesAnyObject) return true;
-            bool isCritter = o.Type == ObjectType.Npc || o.Type == ObjectType.Pc;
-            if (!isCritter) return true;
-            return !o.IsDead && FollowerRules.PcLeader(o, FindNpcLeader) != _playerObject;
-        }
-
-        /// <summary>An order to one follower (follower_ui.c:702 and 0x56B180): the PC says the follower's
-        /// name and the row's text — "Virgil Stay Close" — through the same <c>broadcast_msg</c> as the
-        /// group orders, and the engine then looks for whom it was meant: the first direct follower within
-        /// earshot whose name the words begin with. So of two followers with one name the earlier one
-        /// acts, whichever portrait was used; a follower out of earshot, or a follower's own follower,
-        /// hears nothing.
-        /// <para>The engine finds the order by matching the rest of the words against
-        /// <c>mes/broadcast.mes</c> 100–117; each shipped row text is one of those words, so the row is
-        /// taken as the order here.</para></summary>
-        public void IssueFollowerOrder(WorldObject subordinate, FollowerCommand command, Vector2Int? tile, WorldObject target)
-        {
-            Critter pc = LocalCritter;
-            if (pc == null || !_playerObject || !_player || !subordinate || command > FollowerCommand.Wait) return;
-            if (!SayOrder(pc, $"{subordinate.EffectiveName} {FollowerCommandLabel(command)}", out string said)) return;
-
-            Vector2Int from = PlayerTile;
-            WorldObject listener = null;
-            foreach (WorldObject follower in DirectFollowersOf(_playerObject))
-            {
-                if (!follower || TileDistance(from, LiveTileOf(follower)) > OrderEarshot) continue;
-                if (!said.StartsWith(follower.EffectiveName ?? "", System.StringComparison.OrdinalIgnoreCase)) continue;
-                listener = follower;
-                break;
-            }
-
-            if (!listener) return;
-            if (command != FollowerCommand.Wait)
-            {
-                CarryOutOrder(listener, (FollowerOrder)command, tile, target);
-                return;
-            }
-
-            // BROADCAST_CMD_TYPE_WAIT (broadcast.c:273): agreed aloud, then ai_npc_wait.
-            if ((listener.SpellFlags & FollowerRules.MindControlled) != 0) return;
-            FloatFollowerLine(listener, OrderAcceptedRange, mustBeActive: false);
-            if (listener.EnsureCritter() is NpcCharacter npc) WaitFollower(npc);
-        }
-
         /// <summary>The tile under the pointer, or nothing while the pointer is over the interface or there
         /// is none (engine <c>intgame_get_location_under_cursor</c>: 0 outside the world view).</summary>
         public Vector2Int? TileUnderPointer()
         {
-            Controls.GameInput input = Controls.GameInput.Instance;
-            if (!_playerCtrl || !input.PointerPresent || Controls.PointerUi.IsOverUi()) return null;
-            return _playerCtrl.PointerTile(input.PointerPosition);
+            if (!_playerPointer || !_input.PointerPresent || Controls.PointerUi.IsOverUi(_input)) return null;
+            return _playerPointer.TileAt(_input.PointerPosition);
         }
 
         // broadcast.c:340, retail 0x4C3792: there must be something under the cursor, and — unless the PC is
@@ -332,7 +182,7 @@ namespace Arcanum.Runtime.World
             {
                 // A target already fighting gets no speech and costs no reaction: the follower just declines.
                 if ((target.CritterFlags & CombatScriptCallbacks.CombatModeFlag) != 0) return;
-                FloatFollowerLine(follower, objection);
+                FloatFollowerLine(follower, objection, listener: leader);
                 if (leader && leader.Type == ObjectType.Pc) AdjustReaction(follower, leader, -5);
                 return;
             }

@@ -21,7 +21,7 @@ namespace Arcanum.Runtime.World
         private const int AnimStand = 0;
         private const int MaxExpansions = 4000; // cap so an unreachable goal can't blow up the search
 
-        private ArcanumSectorDemo _world;
+        private IActorWorld _world;
         private WorldObject _self;
         private Character.Critter _critter;
         private float _ppu;
@@ -33,10 +33,9 @@ namespace Arcanum.Runtime.World
         private bool _stepStarted;
         private Vector2Int _target = new Vector2Int(int.MinValue, int.MinValue);
         private readonly List<Vector2Int> _path = new List<Vector2Int>();
-        private int _facing = 3, _clipAnim = -1, _clipFacing = -1;
+        private int _clipAnim = -1, _clipFacing = -1;
 
         // Fallback for art without movement offsets. Authored strides supply the normal walking and running speeds.
-        public const float WalkSpeed = 4f, RunSpeed = 7f;
 
         internal const float WanderDelay = 0.3f;
         private bool _canRun;
@@ -48,9 +47,9 @@ namespace Arcanum.Runtime.World
 
         public void RefreshArt()
         {
-            int animation = _clipAnim < 0 || _clipAnim == ArcanumSectorDemo.ConcealAnim ? AnimStand : _clipAnim;
+            int animation = _clipAnim < 0 || _clipAnim == Concealment.Anim ? AnimStand : _clipAnim;
             _clipAnim = -1;
-            if (_world && _self && _anim) SetClip(animation);
+            if (HasWorld && _self && _anim) SetClip(animation);
         }
 
         /// <summary>Interrupts the old movement goal and synchronizes interpolation after forced movement.</summary>
@@ -64,19 +63,19 @@ namespace Arcanum.Runtime.World
             if (!_self) return;
             _self.Tile = tile;
             Reposition();
-            if (_world && _anim) SetClip(AnimStand);
+            if (HasWorld && _anim) SetClip(AnimStand);
         }
 
         void IMovementGoal.InterruptMovement() => WarpTo(CurrentTile());
 
-        public void Go(ArcanumSectorDemo world, WorldObject self, float ppu, Vector2Int target, bool run,
+        public void Go(IActorWorld world, WorldObject self, float ppu, Vector2Int target, bool run,
             List<Vector2Int> wanderPath = null)
         {
             // A completed partial route is no longer an active goal (anim_goal_move_near_tile).
-            if (IsMoving && _world && target == _target && !_wandering) return;
+            if (IsMoving && HasWorld && target == _target && !_wandering) return;
             _wandering = wanderPath != null;
             _delay = _wandering ? WanderDelay : 0f;
-            _world = world; _self = self; _ppu = ppu; _speed = run ? RunSpeed : WalkSpeed; _target = target;
+            _world = world; _self = self; _ppu = ppu; _speed = run ? CritterMovement.RunSpeed : CritterMovement.WalkSpeed; _target = target;
             _critter = self.EnsureCritter();
             world.BeginNpcAction(self);
             _canRun = run && CritterMovement.CanRun(self, _critter);
@@ -90,9 +89,12 @@ namespace Arcanum.Runtime.World
             enabled = true;
         }
 
+        // Null before Init, and gone a moment before its creatures when the game ends.
+        private bool HasWorld => _world != null && _world.IsThere;
+
         private void Update()
         {
-            if (!_world || !_self || _self.IsDead) { enabled = false; return; }
+            if (!HasWorld || !_self || _self.IsDead) { enabled = false; return; }
             if (_world.IsUiOpen || _world.IsNpcPickupPending(_self) || !_world.Combat.IsTurn(_critter)) return;                        // freeze with the world while a dialog/menu is open
             if (_critter != null && !Combat.CombatStats.CanMove(_critter)) { SetClip(AnimStand); return; }
 
@@ -129,7 +131,7 @@ namespace Arcanum.Runtime.World
                 if (!_world.Combat.TrySpend(_critter, ap)) return;
                 _stepStarted = true;
             }
-            _facing = IsoProjection.DirFromDelta(t.x - _prevTile.x, t.y - _prevTile.y);
+            _self.Facing = IsoProjection.DirFromDelta(t.x - _prevTile.x, t.y - _prevTile.y);
             SetClip(CritterMovement.Gait(_self, _critter, _canRun));
 
             Vector2 delta = new Vector2(t.x - _pos.x, t.y - _pos.y);
@@ -164,20 +166,15 @@ namespace Arcanum.Runtime.World
 
         private void SetClip(int anim)
         {
-            if (anim == AnimStand) anim = ArcanumSectorDemo.StandAnimOf(_self);
-            if (anim == _clipAnim && _facing == _clipFacing) return;
-            uint artId = CritterArtResolver.WithAnimRotation(_self.ArtId, anim, _facing);
+            if (anim == AnimStand) anim = Concealment.StandAnimOf(_self);
+            if (anim == _clipAnim && _self.Facing == _clipFacing) return;
+            uint artId = CritterArtResolver.WithAnimRotation(_self.ArtId, anim, _self.Facing);
             if (!_world.TryLoadCombatAnim(artId, out Sprite[] frames, out float fps, out ArtFrame[] motion)) return;
-            _speed = CritterMovement.Speed(motion, fps, _facing, anim == CritterMovement.Run ? RunSpeed : WalkSpeed);
+            _speed = CritterMovement.Speed(motion, fps, _self.Facing, anim == CritterMovement.Run ? CritterMovement.RunSpeed : CritterMovement.WalkSpeed);
             _anim.SetClip(frames, fps, artId: artId);
-            _clipAnim = anim; _clipFacing = _facing;
+            _clipAnim = anim; _clipFacing = _self.Facing;
         }
 
-        private void Reposition()
-        {
-            transform.localPosition = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
-            int gx = Mathf.RoundToInt(_pos.x), gy = Mathf.RoundToInt(_pos.y);
-            _self.SortAt((gx + gy) * 2 + 1);
-        }
+        private void Reposition() => DrawOrder.Put(_self, _pos, _ppu, _world.World);
     }
 }

@@ -31,15 +31,14 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("NPC equipment fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            _critters = CritterArtResolver.Create();
             _vfs = new DatVirtualFileSystem();
+            _world = _root.AddServed<ArcanumSectorDemo>(services => services.RegisterSingleton(new ObjectArt(_vfs)));
+            _critters = CritterArtResolver.Create();
             _temp = Path.Combine(Path.GetTempPath(), "arc-npc-equipment-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_temp);
             _vfs.MountDirectory(_temp);
-            typeof(ArcanumSectorDemo).GetField("_worldState", Instance).SetValue(_world, new WorldState());
+            _world.Map = new LoadedMap(null, new WorldState());
             typeof(ArcanumSectorDemo).GetField("_vfs", Instance).SetValue(_world, _vfs);
-            typeof(ArcanumSectorDemo).GetField("_critters", Instance).SetValue(_world, _critters);
             _icon = Sprite.Create(Texture2D.whiteTexture, new Rect(0, 0, 1, 1), Vector2.zero);
             _actor = Spawn("fighter", ObjectType.Npc);
             _target = Spawn("target", ObjectType.Npc);
@@ -86,7 +85,7 @@ namespace Arcanum.Formats.Tests
             item.UseArtId = ItemArt | (2u << 6);
             item.WeaponData = new WeaponFields { Range = range };
             item.WeaponData.DamageMin[0] = item.WeaponData.DamageMax[0] = damage;
-            if (give) Assert.IsTrue(_world.InsertCreatedItem(item, _actor));
+            if (give) Assert.IsTrue(TestServices.PartOf<Packs>(_world).Insert(item, _actor));
             return item;
         }
 
@@ -129,7 +128,7 @@ namespace Arcanum.Formats.Tests
             WorldObject arrows = Spawn("arrows", ObjectType.Ammo);
             arrows.AmmoItemType = 0;
             arrows.AmmoQuantity = 4;
-            Assert.IsTrue(_world.InsertCreatedItem(arrows, _actor));
+            Assert.IsTrue(TestServices.PartOf<Packs>(_world).Insert(arrows, _actor));
             Choose();
             Assert.AreSame(bow, WeaponResolver.For(_actor, null).SourceItem);
         }
@@ -149,7 +148,7 @@ namespace Arcanum.Formats.Tests
             Weapon equipped = WeaponResolver.For(_actor, Weapon.Unarmed());
             Assert.AreSame(weapon, equipped.SourceItem);
             var damage = new int[Weapon.DamageTypeCount];
-            CombatMath.ComputeDamage(_actor.Critter, _target.EnsureCritter(), equipped, default, false,
+            CombatMath.ComputeDamage(_actor.Critter, _target.EnsureCritter(), equipped, default,
                 (min, max) => min, damage);
             Assert.AreEqual(9, damage[0]);
         }
@@ -163,11 +162,11 @@ namespace Arcanum.Formats.Tests
             armor.UseArtId = ItemArt | (2u << 6) | 0x20;
             armor.ArmorFlags = 2;
             armor.Worth = 150;
-            Assert.IsTrue(_world.InsertCreatedItem(armor, _actor));
+            Assert.IsTrue(TestServices.PartOf<Packs>(_world).Insert(armor, _actor));
             WorldObject small = Spawn("small armor", ObjectType.Armor);
             small.ArmorFlags = 1;
             small.Worth = 1000;
-            Assert.IsTrue(_world.InsertCreatedItem(small, _actor));
+            Assert.IsTrue(TestServices.PartOf<Packs>(_world).Insert(small, _actor));
             ProvideArt(ActorArt | (2u << 20) | 0x20);
             Choose(0x40);
             Assert.AreEqual(EquipmentSlots.LocOf(EquipmentSlots.Armor), armor.InvLocation);

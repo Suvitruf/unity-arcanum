@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Arcanum.Formats.Art;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 using Arcanum.Runtime.Saves;
@@ -20,14 +19,14 @@ namespace Arcanum.Runtime.World
         {
             if (!IsTemporaryEncounter(body) || Combat.TurnBasedActive || body.EncounterDestroyVetoed) return false;
             Vector2Int tile = LiveTileOf(body);
-            if (_worldState.IsSectorLoaded(WorldState.SectorOf(tile.x, tile.y))) return false;
+            if (_map.State.IsSectorLoaded(WorldState.SectorOf(tile.x, tile.y))) return false;
             if (body.IsDead) return true;
             return CombatGeometry.TileDistance(playerTile, tile) > 30 && !CatchUpLeader(body);
         }
 
         private WorldObject CatchUpLeader(WorldObject body)
         {
-            if (!body.IsFollower || !body.FollowerMovement || !body.FollowerMovement.enabled
+            if (!body.IsFollower || !_controllers.FollowerOf(body) || !_controllers.FollowerOf(body).enabled
                 || (body.NpcFlags & WorldObject.OnfAiWaitHere) != 0 || !CombatStats.CanAct(body.Critter)) return null;
             WorldObject leader = CombatPcLeader(body);
             return leader && CombatGeometry.TileDistance(LiveTileOf(leader), LiveTileOf(body)) > 30 ? leader : null;
@@ -38,15 +37,15 @@ namespace Arcanum.Runtime.World
         private HashSet<string> ActiveEncounterIds()
         {
             HashSet<string> ids = null;
-            foreach (WorldObject body in _worldState.Objects)
+            foreach (WorldObject body in _map.State.Objects)
                 if (body && IsTemporaryEncounter(body) && !TravelsWithParty(body)
                     && !string.IsNullOrEmpty(body.Oid) && _worldActors.ContainsKey(body.Oid))
                     (ids ??= new HashSet<string>()).Add(body.Oid);
             return ids;
         }
 
-        private WorldObject SpawnWorldActor(int proto, Vector2Int tile, bool encounter = false,
-            Vector2Int? createdAt = null, EncounterDeparture departure = null)
+        internal WorldObject SpawnWorldActor(int proto, Vector2Int tile, bool encounter = false,
+            Vector2Int? createdAt = null, Vector2Int? partyAt = null)
         {
             WorldObject body = SpawnSummon(proto, tile, stock: false);
             if (!body) return null;
@@ -56,14 +55,13 @@ namespace Arcanum.Runtime.World
             body.StandpointDay = body.StandpointNight = PackGlobalLoc(home);
             body.NpcFlags |= WorldObject.OnfWaypointsDay;
             body.StandpointSnapDone = true;
-            _worldState.RegisterByOid(body);
-            InitializeScriptAttachments(body, null, _protos.Get(proto));
+            _map.State.RegisterByOid(body);
+            ObjectBuilder.FillScripts(body, null, _protos.Get(proto));
             if (encounter) body.CritterFlags |= WorldObject.OcfEncounter;
             // object.c:4286 schedules an ordinary AI event. FIRST_HEARTBEAT belongs to sector activation.
             body.FirstHeartbeatDone = true;
-            Vector2Int player = departure == null ? PlayerTile : GlobalToRenderTile(departure.Player);
             body.NextHeartbeat = body.NextKosTick = body.NextStandpointTick =
-                Time.time + AiTickSeconds(CombatGeometry.TileDistance(player, home));
+                Time.time + AiTickSeconds(CombatGeometry.TileDistance(partyAt ?? PlayerTile, home));
             ConsiderRestock(body);
             _sim?.Register(body.EnsureCritter());
             TrackWorldActor(body);
@@ -72,23 +70,11 @@ namespace Arcanum.Runtime.World
             return body;
         }
 
-        /// <summary>Makes a creature of a prototype on a free tile within <paramref name="distance"/>
-        /// tiles of the player (the developer console's <c>/spawn</c>); null when the prototype is not a
-        /// creature's or no tile is free.</summary>
-        public WorldObject SpawnCreatureNearPlayer(int proto, int distance = 4)
-        {
-            if (!_playerCtrl || _protos == null) return null;
-            var data = _protos.Get(proto);
-            if (data == null || data.Type != Formats.Objects.ObjectType.Npc) return null;
-            Vector2Int tile = FindDisplacementTile(_playerCtrl.Tile, distance);
-            return tile == _playerCtrl.Tile ? null : SpawnWorldActor(proto, tile);
-        }
-
         private void AttachWorldObject(WorldObject body, Vector2Int tile)
         {
             Vector2Int sector = WorldState.SectorOf(tile.x, tile.y);
-            if (_worldState != null && _worldState.IsSectorLoaded(sector)
-                && _sectors.TryGetValue(sector, out SectorHandle handle) && handle.Root)
+            if (_map.State != null && _map.State.IsSectorLoaded(sector)
+                && _map.Sectors.TryGetValue(sector, out SectorHandle handle) && handle.Root)
                 AttachSpellPinToSector(body, handle, tile);
             else _pinnedSpellObjects.Add(body);
         }
@@ -96,7 +82,7 @@ namespace Arcanum.Runtime.World
         private void TrackWorldActor(WorldObject body)
         {
             if (string.IsNullOrEmpty(body.Oid)) body.Oid = "NPC_" + System.Guid.NewGuid().ToString("N");
-            _worldState?.RegisterByOid(body);
+            _map.State?.RegisterByOid(body);
             _worldActors[body.Oid] = CaptureWorldActor(body);
         }
 
@@ -108,7 +94,7 @@ namespace Arcanum.Runtime.World
             {
                 Oid = body.Oid,
                 Actor = CaptureActor(body, actor),
-                Map = _mapFolder,
+                Map = _map.Folder,
                 X = tile.x,
                 Y = tile.y,
                 Met = actor is NpcCharacter npc && npc.Met,
@@ -158,13 +144,12 @@ namespace Arcanum.Runtime.World
         {
             if (!body || body.Type != Formats.Objects.ObjectType.Npc) return;
             if (body.TeleportMap == 0) body.TeleportMap = CurrentMapId;
-            var brain = body.ActiveCombatant;
+            var brain = _controllers.FighterOf(body);
             if (brain)
             {
                 brain.StopFighting();
                 if (!body || (body.ObjectFlags & 1u) != 0) return;
-                brain.enabled = false;
-                Destroy(brain);
+                brain.Retire();
                 Combat.Leave(body.Critter);
             }
             body.CombatMemory = null;
@@ -180,7 +165,7 @@ namespace Arcanum.Runtime.World
             _pendingNpcTeleport = default;
             if (!MapTileExists(mapId, destination)) return;
             var tile = destination - _worldDeltas.RenderOrigin;
-            bool local = mapId == CurrentMapId && _worldState.IsSectorLoaded(WorldState.SectorOf(tile.x, tile.y));
+            bool local = mapId == CurrentMapId && _map.State.IsSectorLoaded(WorldState.SectorOf(tile.x, tile.y));
             var seen = new HashSet<WorldObject>();
             MoveGroup(actor);
 
@@ -195,6 +180,8 @@ namespace Arcanum.Runtime.World
                     else MoveGroup(child);
                 }
 
+                RemoveSpeech(body);
+                UI.FloatingLines.Remove(body.transform);
                 ResetTravellingNpc(body);
                 if (!body || (body.ObjectFlags & 1u) != 0) return;
                 if (local)
@@ -228,7 +215,7 @@ namespace Arcanum.Runtime.World
         // The actor record suppresses the source. Relocation fires no destruction or pickup scripts.
         private void MoveActorToMap(WorldObject body, int mapId, Vector2Int destination)
         {
-            string folder = ("maps/" + _mapList.GetName(mapId)).ToLowerInvariant();
+            string folder = ("maps/" + _tables.Maps.GetName(mapId)).ToLowerInvariant();
             if (string.IsNullOrEmpty(body.Oid)) body.Oid = "NPC_" + System.Guid.NewGuid().ToString("N");
             body.CombatMemory = null;
             body.FleeingFromOid = null;
@@ -248,10 +235,10 @@ namespace Arcanum.Runtime.World
 
             void RemoveFromSource(WorldObject holder)
             {
-                foreach (SectorHandle handle in _sectors.Values) handle.Objects.Remove(holder);
-                _loadingHandle?.Objects.Remove(holder);
+                foreach (SectorHandle handle in _map.Sectors.Values) handle.Objects.Remove(holder);
+                _map.Arriving?.Objects.Remove(holder);
                 _pinnedSpellObjects.Remove(holder);
-                _worldState.Deregister(holder);
+                _map.State.Deregister(holder);
                 _worldDeltas.Release(holder);
                 if (holder.Inventory == null) return;
                 foreach (WorldObject item in holder.Inventory)
@@ -269,60 +256,67 @@ namespace Arcanum.Runtime.World
         {
             foreach (WorldActorRecord record in _worldActors.Values)
             {
-                if (record.Map != _mapFolder || record.Removed || record.Actor == null) continue;
+                if (record.Map != _map.Folder || record.Removed || record.Actor == null) continue;
                 Vector2Int tile = new Vector2Int(record.X, record.Y) - _worldDeltas.RenderOrigin;
                 if (pendingEncounters != null ? !pendingEncounters.Contains(record.Oid) : WorldState.SectorOf(tile.x, tile.y) != handle.Sector) continue;
-                if (_worldState.ByOid(record.Oid)) continue;
-                FollowerRecord saved = record.Actor;
-                WorldObject body = SpawnSummon(saved.Proto, tile, stock: false);
-                if (!body) continue;
-                body.Oid = record.Oid;
-                _worldState.RegisterByOid(body);
-                body.NameIndex = saved.NameIndex;
-                body.DisplayName = saved.DisplayName;
-                body.Portrait = saved.Portrait;
-                body.Off = record.Off;
-                body.IsDead = record.Dead;
-                body.RefreshSortBand();
-                body.WaitUntilMs = record.WaitUntilMs;
-                body.DecayAtMs = record.DecayAtMs;
-                body.RestockAtMs = record.RestockAtMs;
-                body.InventorySource = record.InventorySource;
-                body.NpcWait = record.NpcWait;
-                body.StandpointDay = record.StandpointDay;
-                body.StandpointNight = record.StandpointNight;
-                body.TeleportMap = record.TeleportMap;
-                body.StandpointSnapDone = record.TeleportMap == 0 || record.TeleportMap == CurrentMapId;
-                body.Faction = record.Faction;
-                body.Origin = record.Origin;
-                body.SocialClass = record.SocialClass;
-                body.AiPacket = record.AiPacket;
-                body.FleeingFromOid = record.FleeingFromOid;
-                body.SubstituteInventoryOid = record.SubstituteInventoryOid;
-                body.HpAdjustment = record.HpAdjustment;
-                body.FatigueAdjustment = record.FatigueAdjustment;
-                body.Resistances = (int[])record.Resistances?.Clone();
-                var npc = (NpcCharacter)RestoreActor(body, saved);
-                npc.Met = record.Met;
-                npc.Gold = saved.Gold;
-                npc.Stats.HpDamage = body.HpDamage = saved.HpDamage;
-                npc.Stats.FatigueDamage = saved.FatigueDamage ?? 0;
-                if (handle != null) AttachSpellPinToSector(body, handle, tile);
-                else
+                if (_map.State.ByOid(record.Oid)) continue;
+                try
                 {
-                    body.FirstHeartbeatDone = true;
-                    _pinnedSpellObjects.Add(body);
+                    RestoreWorldActor(record, tile, handle);
                 }
-                TrackDecay(body);
-                TrackRestock(body);
-                if (!body.IsDead) _sim?.Register(npc);
-                else
+                catch (System.Exception e)
                 {
-                    var animator = body.GetComponent<SpriteFrameAnimator>() ?? body.gameObject.AddComponent<SpriteFrameAnimator>();
-                    CombatAnim.SetCorpse(animator, this, body.ArtId, CritterArtResolver.RotationOf(body.ArtId));
+                    LeaveOutSaved(record.Oid, e);
                 }
-                if (body.Off) body.gameObject.SetActive(false);
             }
+        }
+
+        private void RestoreWorldActor(WorldActorRecord record, Vector2Int tile, SectorHandle handle)
+        {
+            FollowerRecord saved = record.Actor;
+            WorldObject body = SpawnSummon(saved.Proto, tile, stock: false);
+            if (!body) return;
+            body.Oid = record.Oid;
+            _map.State.RegisterByOid(body);
+            body.NameIndex = saved.NameIndex;
+            body.DisplayName = saved.DisplayName;
+            body.Portrait = saved.Portrait;
+            body.Off = record.Off;
+            body.IsDead = record.Dead;
+            body.WaitUntilMs = record.WaitUntilMs;
+            body.DecayAtMs = record.DecayAtMs;
+            body.RestockAtMs = record.RestockAtMs;
+            body.InventorySource = record.InventorySource;
+            body.NpcWait = record.NpcWait;
+            body.StandpointDay = record.StandpointDay;
+            body.StandpointNight = record.StandpointNight;
+            body.TeleportMap = record.TeleportMap;
+            body.StandpointSnapDone = record.TeleportMap == 0 || record.TeleportMap == CurrentMapId;
+            body.Faction = record.Faction;
+            body.Origin = record.Origin;
+            body.SocialClass = record.SocialClass;
+            body.AiPacket = record.AiPacket;
+            body.FleeingFromOid = record.FleeingFromOid;
+            body.SubstituteInventoryOid = record.SubstituteInventoryOid;
+            body.HpAdjustment = record.HpAdjustment;
+            body.FatigueAdjustment = record.FatigueAdjustment;
+            body.Resistances = (int[])record.Resistances?.Clone();
+            var npc = (NpcCharacter)RestoreActor(body, saved);
+            npc.Met = record.Met;
+            npc.Gold = saved.Gold;
+            npc.Stats.HpDamage = body.HpDamage = saved.HpDamage;
+            npc.Stats.FatigueDamage = saved.FatigueDamage ?? 0;
+            if (handle != null) AttachSpellPinToSector(body, handle, tile);
+            else
+            {
+                body.FirstHeartbeatDone = true;
+                _pinnedSpellObjects.Add(body);
+            }
+            TrackDecay(body);
+            TrackRestock(body);
+            if (!body.IsDead) _sim?.Register(npc);
+            else LayCorpse(body);
+            if (body.Off) body.gameObject.SetActive(false);
         }
 
         private static FollowerRecord CaptureActor(WorldObject body, Critter m)
@@ -393,7 +387,7 @@ namespace Arcanum.Runtime.World
             if (record.PortalFlags.HasValue) body.PortalFlags = record.PortalFlags.Value;
             if (record.ContainerFlags.HasValue) body.ContainerFlags = record.ContainerFlags.Value;
             if (record.SceneryFlags.HasValue) body.SceneryFlags = record.SceneryFlags.Value;
-            ApplyPermanentSpellState(body);
+            _look.ShowFlags(body);
             if (record.AutoLevelScheme.HasValue) body.AutoLevelScheme = record.AutoLevelScheme.Value;
             record.Growth?.Restore(body);
             Critter restored = body.EnsureCritter();
@@ -401,7 +395,7 @@ namespace Arcanum.Runtime.World
             body.ReactionBase = record.Reaction;
             if (record.ArtId != 0) SetSpellArt(body, record.ArtId);
             if (restored is NpcCharacter restoredNpc) restoredNpc.Reaction = record.Reaction;
-            SpellSaveMapper.RestoreEffects(record.ActiveEffects, restored, FindSpell);
+            SpellSaveMapper.RestoreEffects(record.ActiveEffects, restored, _tables.FindSpell);
             SpellSaveMapper.RestoreStatus(record.Status, restored);
             if (restored != null && record.PoisonLevel.HasValue)
             {

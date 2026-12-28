@@ -1,22 +1,29 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace Arcanum.Runtime.World
 {
     /// <summary>
-    /// Toggles <c>OSCF_NOCTURNAL</c> scenery with the day/night clock — the engine's <c>sub_4DDD90</c>
-    /// behaviour: these objects (street lamps, lit lanterns, candle glows) are <b>off during the day
-    /// (06:00–18:00) and on at night</b>. Driven by <see cref="TimeOfDay"/>, evaluated only when the
-    /// day↔night state flips.
+    /// Switches the <c>OSCF_NOCTURNAL</c> scenery — burning street lamps, lit windows — with the clock
+    /// (light.c:sub_4DDD90): over an outdoor tile it is off from 06:00 to 18:00, over an indoor one it is
+    /// always on. The engine goes through the loaded sectors once a game hour, and so does this. A sector that
+    /// comes in between two hours is looked at when it comes; the engine leaves it as saved until the next hour.
     /// </summary>
     public sealed class NocturnalController : MonoBehaviour
     {
         private TimeOfDay _time;
-        private readonly List<GameObject> _objects = new List<GameObject>();
-        private bool _lastDay = true;
-        private bool _primed;
+        private Func<Vector2Int, bool> _isOutdoors;
+        private Action<WorldObject, bool> _switchOff;
+        private readonly List<WorldObject> _objects = new List<WorldObject>();
+        private int _hour = -1;
 
-        public void Init(TimeOfDay time) => _time = time;
+        public void Init(TimeOfDay time, Func<Vector2Int, bool> isOutdoors, Action<WorldObject, bool> switchOff)
+        {
+            _time = time;
+            _isOutdoors = isOutdoors;
+            _switchOff = switchOff;
+        }
 
         /// <summary>Drops all tracked objects — used on a full map teardown (their GameObjects are destroyed).</summary>
         public void Clear() => _objects.Clear();
@@ -26,38 +33,37 @@ namespace Arcanum.Runtime.World
         {
             for (int i = _objects.Count - 1; i >= 0; i--)
             {
-                GameObject lamp = _objects[i];
+                WorldObject lamp = _objects[i];
                 if (!lamp || lamp.transform.IsChildOf(root)) _objects.RemoveAt(i);
             }
         }
 
-        /// <summary>Registers a nocturnal object and sets its initial visibility for the current time.</summary>
-        public void Add(GameObject go)
+        /// <summary>Registers a nocturnal object and switches it for the current hour.</summary>
+        public void Add(WorldObject lamp)
         {
-            if (!go) return;
-            _objects.Add(go);
-            if (_time) go.SetActive(!_time.IsDay);
+            if (!lamp) return;
+            _objects.Add(lamp);
+            Switch(lamp);
         }
 
         private void Update() => RefreshVisibility();
 
         internal void RefreshVisibility()
         {
-            if (!_time) return;
-            bool day = _time.IsDay;
-            if (_primed && day == _lastDay) return;
-            _primed = true;
-            _lastDay = day;
-
+            if (!_time || _time.Calendar.Hour == _hour) return;
+            _hour = _time.Calendar.Hour;
             for (int i = _objects.Count - 1; i >= 0; i--)
             {
-                if (!_objects[i])
-                {
-                    _objects.RemoveAt(i);
-                    continue;
-                }
-                _objects[i].SetActive(!day);
+                if (_objects[i]) Switch(_objects[i]);
+                else _objects.RemoveAt(i);
             }
+        }
+
+        private void Switch(WorldObject lamp)
+        {
+            if (!_time) return;
+            bool isOff = _time.IsDay && _isOutdoors(lamp.Tile);
+            if (lamp.Off != isOff || lamp.gameObject.activeSelf == isOff) _switchOff(lamp, isOff);
         }
     }
 }

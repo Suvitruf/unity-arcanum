@@ -19,8 +19,8 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("NPC pickup fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            typeof(ArcanumSectorDemo).GetField("_worldState", Instance).SetValue(_world, new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _actor = Spawn("actor", ObjectType.Npc, Vector2Int.zero);
             _actor.EnsureCritter().Stats.SetBase(Stat.Perception, 10);
         }
@@ -115,7 +115,7 @@ namespace Arcanum.Formats.Tests
         public void AQueuedItemSurvivesItsPileDisappearing()
         {
             WorldObject pile = Spawn("pile", ObjectType.Container, Vector2Int.zero);
-            pile.PrototypeNumber = ArcanumSectorDemo.JunkPilePrototype;
+            pile.PrototypeNumber = WorldObject.JunkPilePrototype;
             WorldObject item = Spawn("sword", ObjectType.Weapon, Vector2Int.zero);
             _world.NotifyItemMoved(item, pile);
             _actor.NpcFlags = 0x02000000;

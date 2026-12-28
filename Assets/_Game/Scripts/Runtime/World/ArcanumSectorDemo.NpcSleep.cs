@@ -15,14 +15,12 @@ namespace Arcanum.Runtime.World
     {
         private const int WaypointReach = 3; // ai.c:2648 — a waypoint counts as reached from three tiles
 
-        internal static bool IsAsleep(WorldObject critter) => critter && (critter.CritterFlags & OcfSleeping) != 0;
-
         /// <summary><c>ai_waypoints_process</c> (ai.c:2600): an NPC with a patrol route walks it in the
         /// part of the day its flags name — and is woken for it. Returns true when the patrol takes this
         /// tick, so that the standpoint (and its bed) is not looked at.</summary>
         internal bool ProcessWaypoints(WorldObject npc, bool forced, bool day)
         {
-            bool asleep = IsAsleep(npc);
+            bool asleep = Interaction.IsAsleep(npc);
             if (!asleep && (npc.Off || (npc.ObjectFlags & OfDontDraw) != 0)) return false;
             if (npc.Waypoints == null || npc.Waypoints.Length == 0) return false;
             bool elsewhere = npc.TeleportMap != 0 && npc.TeleportMap != CurrentMapId;
@@ -52,15 +50,15 @@ namespace Arcanum.Runtime.World
 
         private static Vector2Int UnpackTile(long location) => new Vector2Int((int)(location & 0xFFFFFFFFL), (int)(location >> 32));
 
-        private Vector2Int LocalTileOf(Vector2Int global) => new Vector2Int(global.x - _centerCx * SectorTiles, global.y - _centerCy * SectorTiles);
+        private Vector2Int LocalTileOf(Vector2Int global) => new Vector2Int(global.x - _map.Centre.x * SectorTiles, global.y - _map.Centre.y * SectorTiles);
 
         private void PlaceOnGlobalTile(WorldObject npc, Vector2Int global)
         {
             Vector2Int local = LocalTileOf(global);
             Vector2Int previous = WorldState.SectorOf(npc.Tile.x, npc.Tile.y);
-            if (npc.ScriptedMovement) npc.ScriptedMovement.WarpTo(local);
-            npc.transform.position = IsoProjection.TileToWorld(local.x, local.y, PixelsPerUnit);
+            if (_controllers.WalkerOf(npc)) _controllers.WalkerOf(npc).WarpTo(local);
             npc.Tile = local;
+            DrawOrder.Put(npc, local, PixelsPerUnit, _map.State);
             if (previous != WorldState.SectorOf(local.x, local.y)) ReturnNpcToSector(npc);
         }
 
@@ -68,7 +66,7 @@ namespace Arcanum.Runtime.World
         /// very tile — no radius, whatever the name says.</summary>
         private WorldObject BedOn(Vector2Int global)
         {
-            List<WorldObject> objects = _worldState?.ObjectsAt(LocalTileOf(global));
+            List<WorldObject> objects = _map.State?.ObjectsAt(LocalTileOf(global));
             if (objects == null) return null;
             for (int i = 0; i < objects.Count; i++)
                 if (objects[i] && !objects[i].Off && Interaction.IsBed(objects[i])) return objects[i];
@@ -82,7 +80,7 @@ namespace Arcanum.Runtime.World
         {
             // A new standpoint can be inside the old bed's wander radius. Check
             // occupancy before the one-shot search latch or the sleeper never wakes.
-            if (IsAsleep(npc))
+            if (Interaction.IsAsleep(npc))
             {
                 WorldObject activeBed = BedOn(standpoint);
                 if (!activeBed || activeBed.WhosInMe != npc) WakeUp(npc);
@@ -141,13 +139,13 @@ namespace Arcanum.Runtime.World
                 for (int i = _bedlessSleepers.Count - 1; i >= 0; i--)
                 {
                     WorldObject sleeper = _bedlessSleepers[i];
-                    if (sleeper && IsAsleep(sleeper) && !SleepsAt(sleeper, obj.Tile)) continue;
+                    if (sleeper && Interaction.IsAsleep(sleeper) && !SleepsAt(sleeper, obj.Tile)) continue;
                     _bedlessSleepers.RemoveAt(i);
-                    if (!sleeper || !IsAsleep(sleeper) || obj.WhosInMe) continue;
+                    if (!sleeper || !Interaction.IsAsleep(sleeper) || obj.WhosInMe) continue;
                     Occupy(obj, sleeper);
                 }
             }
-            else if (obj.Type == ObjectType.Npc && IsAsleep(obj) && _worldState != null)
+            else if (obj.Type == ObjectType.Npc && Interaction.IsAsleep(obj) && _map.State != null)
             {
                 WorldObject night = obj.StandpointNight != 0 ? BedOn(UnpackTile(obj.StandpointNight)) : null;
                 WorldObject day = obj.StandpointDay != 0 ? BedOn(UnpackTile(obj.StandpointDay)) : null;

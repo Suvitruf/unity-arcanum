@@ -49,8 +49,8 @@ namespace Arcanum.Runtime.World
             void RetainInventory(WorldObject holder)
             {
                 if (!holder || !visited.Add(holder)) return;
-                foreach (SectorHandle previous in _sectors.Values) previous.Objects.Remove(holder);
-                _loadingHandle?.Objects.Remove(holder);
+                foreach (SectorHandle previous in _map.Sectors.Values) previous.Objects.Remove(holder);
+                _map.Arriving?.Objects.Remove(holder);
                 if (holder.Inventory == null) return;
                 foreach (WorldObject item in holder.Inventory)
                 {

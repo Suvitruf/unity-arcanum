@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Reflection;
 using Arcanum.Formats.Objects;
+using Arcanum.Formats.World;
+using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -21,11 +23,10 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("follower sector test");
             _root.SetActive(false);
-            _demo = _root.AddComponent<ArcanumSectorDemo>();
+            _demo = _root.AddServed<ArcanumSectorDemo>();
             _world = new WorldState();
-            typeof(ArcanumSectorDemo).GetField("_worldState", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(_demo, _world);
-            _sectors = Field<Dictionary<Vector2Int, SectorHandle>>("_sectors");
+            _demo.Map = new LoadedMap(null, _world);
+            _sectors = _demo.Map.Sectors;
             _pins = Field<HashSet<WorldObject>>("_pinnedSpellObjects");
         }
 
@@ -136,6 +137,78 @@ namespace Arcanum.Formats.Tests
             Assert.That(_pins, Is.Empty);
             Assert.That(follower.transform.parent, Is.SameAs(_root.transform));
             Assert.That(summon.transform.parent, Is.SameAs(_root.transform));
+        }
+
+        [Test]
+        public void LegacyCallsFollowSavedOwnersAndPreserveExplicitAddresses()
+        {
+            _demo.Map = new LoadedMap("home", _world);
+            var save = new WorldSaveData
+            {
+                Map = "home",
+                WorldItems = new List<WorldItemRecord>
+                {
+                    new WorldItemRecord { Oid = "wand", Map = "home", ParentOid = "bag", Item = new ItemRecord { ManaRechargeDebt = 2 } },
+                    new WorldItemRecord { Oid = "bag", Map = "home", ParentOid = "npc", Item = new ItemRecord() },
+                    new WorldItemRecord { Oid = "lost", Removed = true },
+                },
+                ScriptCalls = new List<ScriptCallRecord>
+                {
+                    new ScriptCallRecord { TriggererOid = "wand", AttacheeOid = WorldDeltas.SectorObjectKey(1234, 5) },
+                    new ScriptCallRecord { TriggererOid = "npc", TriggerSector = 42, AttacheeOid = "lost" },
+                    new ScriptCallRecord { TriggererOid = "away", AttacheeOid = "PLAYER" },
+                    new ScriptCallRecord { TriggererOid = "native", AttacheeOid = "sbad." },
+                }
+            };
+            var actors = Field<Dictionary<string, WorldActorRecord>>("_worldActors");
+            actors["npc"] = new WorldActorRecord { Map = "home", X = 128, Y = 255, Actor = new FollowerRecord(), WaitUntilMs = -1 };
+            actors["away"] = new WorldActorRecord { Map = "mine", X = 8, Y = 8, Actor = new FollowerRecord() };
+            Field<WorldItemStore>("_worldItems").LoadFrom(save);
+            Call("RestoreScriptCalls", save);
+            Call("RecoverEventLocations", new Dictionary<string, Vector2Int>
+            {
+                ["npc"] = Vector2Int.zero,
+                ["lost"] = Vector2Int.zero,
+                ["native"] = new Vector2Int(4, 5),
+            });
+
+            var calls = Field<ScriptTimeEvents>("_scriptTimeEvents").Pending;
+            Assert.That(calls[0].TriggerSector, Is.EqualTo(SectorBlockList.Id(2, 3)));
+            Assert.That(calls[0].AttacheeSector, Is.EqualTo(1234));
+            Assert.That(calls[1].TriggerSector, Is.EqualTo(42));
+            Assert.That(calls[1].AttacheeSector, Is.Null);
+            Assert.That(calls[2].ParkedMap, Is.EqualTo("mine"));
+            Assert.That(calls[2].TriggerSector, Is.Null);
+            Assert.That(calls[3].TriggerSector, Is.EqualTo(SectorBlockList.Id(4, 5)));
+            Assert.That(calls[3].AttacheeSector, Is.Null);
+            CollectionAssert.AreEquivalent(new[] { SectorBlockList.Id(2, 3) }, Field<Dictionary<string, HashSet<long>>>("_clockSectors")["home"]);
+        }
+
+        [Test]
+        public void LegacyClockIndexSkipsDeadAndRemovedActorsAndKeepsExistingMaps()
+        {
+            var save = new WorldSaveData();
+            save.Maps["home"] = new Dictionary<string, ObjectDelta>
+            {
+                ["poison"] = new ObjectDelta { PoisonLevel = 5 },
+                ["dead"] = new ObjectDelta { Dead = true, HpDamage = 10 },
+                [WorldDeltas.SectorObjectKey(12, 1)] = new ObjectDelta { HpDamage = 10 },
+                ["gone"] = new ObjectDelta { Removed = true, WaitUntilMs = 100 },
+            };
+            Field<WorldDeltas>("_worldDeltas").LoadFrom(save);
+            var clocks = Field<Dictionary<string, HashSet<long>>>("_clockSectors");
+            clocks["mine"] = new HashSet<long> { 77 };
+            _demo.Map = new LoadedMap("home", _world);
+            Call("RecoverEventLocations", new Dictionary<string, Vector2Int>
+            {
+                ["poison"] = new Vector2Int(3, 5),
+                ["dead"] = Vector2Int.zero,
+                ["gone"] = Vector2Int.one,
+            });
+            CollectionAssert.AreEquivalent(new[] { SectorBlockList.Id(3, 5) }, clocks["home"]);
+            _demo.Map = new LoadedMap("mine", _world);
+            Call("RecoverEventLocations", new Dictionary<string, Vector2Int>());
+            CollectionAssert.AreEquivalent(new long[] { 77 }, clocks["mine"]);
         }
 
         private WorldObject Body(string oid, ObjectType type)

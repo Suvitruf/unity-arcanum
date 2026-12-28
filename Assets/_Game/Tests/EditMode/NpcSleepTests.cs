@@ -1,4 +1,3 @@
-using System.Reflection;
 using Arcanum.Formats.Objects;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
@@ -27,9 +26,9 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("sleep test");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
             _state = new WorldState();
-            typeof(ArcanumSectorDemo).GetField("_worldState", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(_world, _state);
+            _world.Map = new LoadedMap(null, _state);
             _state.MarkSectorLoaded(Vector2Int.zero);
         }
 
@@ -134,10 +133,10 @@ namespace Arcanum.Formats.Tests
             _world.ArrivedAtStandpoint(npc, BedTile);
             _world.ArrivedAtStandpoint(npc, BedTile);
             Assert.AreSame(npc, night.WhosInMe);
-            Assert.IsTrue(ArcanumSectorDemo.IsAsleep(npc));
+            Assert.IsTrue(Interaction.IsAsleep(npc));
 
             _world.ArrivedAtStandpoint(npc, dayTile);
-            Assert.IsFalse(ArcanumSectorDemo.IsAsleep(npc));
+            Assert.IsFalse(Interaction.IsAsleep(npc));
             Assert.IsNull(night.WhosInMe);
             Assert.IsNull(night.WhosInMeOid);
             Assert.AreEqual(0, npc.NpcFlags & WorldObject.OnfWaypointsBed);

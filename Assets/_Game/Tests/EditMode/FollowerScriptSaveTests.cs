@@ -183,7 +183,7 @@ namespace Arcanum.Formats.Tests
             var root = new GameObject("follower restore host");
             root.SetActive(false);
             _objects.Add(root);
-            ArcanumSectorDemo demo = root.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo demo = root.AddServed<ArcanumSectorDemo>();
             WorldObject follower = Follower();
             follower.SetScriptNumber(Sap.EnterCombat, 111);
             var record = new FollowerRecord
