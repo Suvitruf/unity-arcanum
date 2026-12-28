@@ -110,7 +110,7 @@ namespace Arcanum.Runtime.Combat
         }
 
         private static bool IsLocalPlayer(Critter actor) => actor != null &&
-            (CombatScriptCallbacks.IsLocalPlayer?.Invoke(actor.Body) ?? (actor is PlayerCharacter || (actor.Body && actor.Body.Type == ObjectType.Pc)));
+            (actor.Body ? CombatScriptCallbacks.World.IsLocalPlayer(actor.Body) : actor is PlayerCharacter);
 
         public void EnterPlayerMode(Critter player, Critter openingActor = null)
         {

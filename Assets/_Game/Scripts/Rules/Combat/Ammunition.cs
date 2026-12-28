@@ -36,6 +36,22 @@ namespace Arcanum.Runtime.Combat
             return true;
         }
 
+        /// <summary>combat_consume_ammo on a critical miss: some shots' worth, or the whole stack when
+        /// <paramref name="shots"/> is negative. A stack too small for the loss is left alone.</summary>
+        public static void Lose(WorldObject holder, Weapon weapon, int shots, Action<WorldObject> remove = null,
+            Action<WorldObject, WorldObject> changed = null)
+        {
+            if (weapon == null || !weapon.UsesAmmo || Unlimited(holder)) return;
+            WorldObject stack = FindStack(holder, weapon.AmmoType);
+            if (!stack) return;
+            int count = shots < 0 ? stack.AmmoQuantity : shots * weapon.AmmoConsumption;
+            if (count > stack.AmmoQuantity) return;
+            stack.AmmoQuantity -= count;
+            if (stack.AmmoQuantity > 0) changed?.Invoke(stack, holder);
+            else if (remove != null) remove(stack);
+            else holder.Inventory.Remove(stack);
+        }
+
         private static bool Unlimited(WorldObject holder)
         {
             if (!holder || holder.Type != ObjectType.Npc) return false;

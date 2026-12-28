@@ -149,16 +149,17 @@ namespace Arcanum.Runtime.World
             return victim && DefendsAgainst(actor, victim, target) ? KosReason.Guard : KosReason.No;
         }
 
-        private WorldObject FindNearbyEnemy(WorldObject actor)
+        /// <summary><c>ai_find_target</c> (0x4AB460), for the idle and for those in a fight.</summary>
+        internal WorldObject FindNearbyEnemy(WorldObject actor)
         {
-            if (_findingTarget || _worldState == null || actor.Invulnerable || (actor.CritterFlags2 & 0x200u) != 0
+            if (_findingTarget || _map.State == null || actor.Invulnerable || (actor.CritterFlags2 & 0x200u) != 0
                 || actor.NameIndex == CombatDecoyName) return null;
             _findingTarget = true;
             try
             {
                 Vector2Int here = LiveTileOf(actor);
                 int range = Mathf.Clamp(actor.EnsureCritter().Stats.Effective(Stat.Perception), 1, 10);
-                _worldState.CollectTurnActors(here, range, _focusCandidates, MaxFocusCandidates);
+                _map.State.CollectTurnActors(here, range, _focusCandidates, MaxFocusCandidates);
                 // Retail's stable sort preserves object_list_rect order for equal distances.
                 for (int i = 0; i < _focusCandidates.Count; i++)
                 {
@@ -180,7 +181,7 @@ namespace Arcanum.Runtime.World
                 {
                     WorldObject witness = critter.Body;
                     if (!actor || actor.IsDead) return null;
-                    if (!witness || witness.Off) continue;
+                    if (!witness || witness.Off || !AiKos.MayConcern(actor, witness, this)) continue;
                     if (Notices(actor, witness))
                     {
                         if (witness.Type == ObjectType.Pc && (witness.CritterFlags & 1) != 0) concealedPc = witness;
@@ -202,11 +203,7 @@ namespace Arcanum.Runtime.World
                         if (ValidCombatFocus(actor, killer) && Notices(actor, killer)) return killer;
                     }
                 }
-                if (concealedPc)
-                {
-                    Vector2Int delta = LiveTileOf(concealedPc) - here;
-                    SetRotation(actor, IsoProjection.DirNearest(delta.x, delta.y));
-                }
+                if (concealedPc) TurnTo(actor, LiveTileOf(concealedPc));
                 return null;
             }
             finally { _focusCandidates.Clear(); _findingTarget = false; }
@@ -259,10 +256,10 @@ namespace Arcanum.Runtime.World
                 int reaction = GetReaction(actor, head);
                 if (reaction < 50) AdjustReaction(actor, head, 50 - reaction);
             }
-            if (actor.TryGetComponent(out NpcCombatant brain) && brain.enabled)
+            if (NpcCombatant.TryGet(actor, out NpcCombatant brain) && brain.enabled)
             {
                 brain.StopFighting();
-                if (brain && !brain.CurrentTarget) { brain.enabled = false; Destroy(brain); }
+                if (brain && !brain.CurrentTarget) brain.Retire();
             }
             else
             {

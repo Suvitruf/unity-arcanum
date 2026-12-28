@@ -6,6 +6,7 @@ using Arcanum.Formats.Script;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -16,21 +17,16 @@ namespace Arcanum.Formats.Tests
     public sealed class CombatScriptCallbacksTests
     {
         private readonly List<GameObject> _objects = new List<GameObject>();
-        private Func<WorldObject, WorldObject, Sap, WorldObject, bool> _previousScript;
-        private Action<WorldObject> _previousAi;
-        private Func<WorldObject, bool> _previousLocal;
+        private CastingWorldProbe _magick;
+        private CombatWorldProbe _combat;
         private int _modePreference;
         private bool _hadModePreference;
 
         [SetUp]
         public void SetUp()
         {
-            _previousScript = CombatScriptCallbacks.Execute;
-            _previousAi = CombatScriptCallbacks.ProcessAi;
-            _previousLocal = CombatScriptCallbacks.IsLocalPlayer;
-            CombatScriptCallbacks.Execute = null;
-            CombatScriptCallbacks.ProcessAi = null;
-            CombatScriptCallbacks.IsLocalPlayer = null;
+            Casting.World = _magick = new CastingWorldProbe();
+            CombatScriptCallbacks.World = _combat = new CombatWorldProbe();
             _hadModePreference = PlayerPrefs.HasKey("combat.turnbased");
             _modePreference = PlayerPrefs.GetInt("combat.turnbased");
             PlayerPrefs.SetInt("combat.turnbased", 0);
@@ -39,11 +35,8 @@ namespace Arcanum.Formats.Tests
         [TearDown]
         public void TearDown()
         {
-            CombatScriptCallbacks.Execute = _previousScript;
-            CombatScriptCallbacks.ProcessAi = _previousAi;
-            CombatScriptCallbacks.IsLocalPlayer = _previousLocal;
-            CombatScriptCallbacks.NearDeath = null;
-            CombatScriptCallbacks.PcCritical = null;
+            Casting.World = null;
+            CombatScriptCallbacks.World = null;
             foreach (GameObject obj in _objects) if (obj) Object.DestroyImmediate(obj);
             _objects.Clear();
             if (_hadModePreference) PlayerPrefs.SetInt("combat.turnbased", _modePreference);
@@ -74,7 +67,7 @@ namespace Arcanum.Formats.Tests
             NpcCharacter target = Npc();
             int max = target.Stats.MaxHp;
             var reported = new List<WorldObject>();
-            CombatScriptCallbacks.NearDeath = reported.Add;
+            _combat.NearDeath = reported.Add;
 
             int toQuarter = max - max / 4 - target.Stats.HpDamage; // down to a quarter: still above the line
             Assert.IsTrue(CombatStats.TryApplyDamage(target, new[] { toQuarter, 0, 0, 0, 0 }, out _, ignoreResistance: true));
@@ -99,13 +92,13 @@ namespace Arcanum.Formats.Tests
             attacker.Body.Critter = attacker;
             NpcCharacter target = Npc(), npcAttacker = Npc();
             var seen = new List<(WorldObject attacker, WorldObject target, bool miss)>();
-            CombatScriptCallbacks.PcCritical = (a, t, miss) => seen.Add((a, t, miss));
+            _combat.CriticalByPc = (a, t, miss) => seen.Add((a, t, miss));
             Weapon fists = Weapon.Unarmed();
 
             CombatAction.ApplyAttack(attacker, target, fists, new AttackResult { Hit = true, Critical = false, Damage = new int[5] });
             Assert.That(seen, Is.Empty, "an ordinary hit is not a critical");
             CombatAction.ApplyAttack(attacker, target, fists, new AttackResult { Hit = true, Critical = true, Damage = new int[5] });
-            CombatAction.ApplyAttack(attacker, target, fists, new AttackResult { Hit = false, Critical = true, Damage = new int[5] });
+            CombatAction.ApplyAttack(attacker, attacker, fists, new AttackResult { Hit = true, Fumble = true, Damage = new int[5] });
             Assert.AreEqual(2, seen.Count);
             Assert.IsFalse(seen[0].miss);
             Assert.IsTrue(seen[1].miss);
@@ -113,6 +106,12 @@ namespace Arcanum.Formats.Tests
 
             CombatAction.ApplyAttack(npcAttacker, target, Weapon.Unarmed(), new AttackResult { Hit = true, Critical = true, Damage = new int[5] });
             Assert.AreEqual(2, seen.Count, "only a PC's criticals are commented on");
+            var bow = new Weapon { Range = 10, Skill = WeaponSkill.Bow };
+            CombatAction.ApplyAttack(attacker, target, bow, new AttackResult { Damage = new int[5] });
+            Assert.AreEqual(2, seen.Count, "an ordinary miss is nothing to talk about");
+            CombatAction.ApplyAttack(attacker, target, bow, new AttackResult { Hit = true, Critical = true, Damage = new int[5] });
+            Assert.AreEqual(3, seen.Count, "a ranged critical hit has a witness");
+            Assert.IsFalse(seen[2].miss);
         }
 
         [Test]
@@ -123,7 +122,7 @@ namespace Arcanum.Formats.Tests
             target.Body.ExperienceWorth = 100;
             target.Body.ExperiencePool = 100;
             int calls = 0;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 calls++;
                 Assert.AreEqual(Sap.TakingDamage, sap);
@@ -149,7 +148,7 @@ namespace Arcanum.Formats.Tests
         {
             NpcCharacter outer = Npc(), nested = Npc();
             int calls = 0;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 calls++;
                 if (attachee != outer.Body) return true;
@@ -169,10 +168,10 @@ namespace Arcanum.Formats.Tests
         public void TakingDamageGuard_ResetsWhenScriptThrows()
         {
             NpcCharacter target = Npc();
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) => throw new InvalidOperationException();
+            _combat.RunScript = (triggerer, attachee, sap, extra) => throw new InvalidOperationException();
             Assert.Throws<InvalidOperationException>(() => CombatStats.ApplyDamage(target, new[] { 1, 0, 0, 0, 0 }));
             int calls = 0;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) => { calls++; return false; };
+            _combat.RunScript = (triggerer, attachee, sap, extra) => { calls++; return false; };
             Assert.AreEqual(0, CombatStats.ApplyDamage(target, new[] { 1, 0, 0, 0, 0 }));
             Assert.AreEqual(1, calls);
         }
@@ -186,7 +185,7 @@ namespace Arcanum.Formats.Tests
             target.Body.CritterFlags |= WorldObject.OcfAnimal; // Only monstrous NPCs can fully resist damage.
             target.Body.Resistances = new[] { 100, 0, 0, 0, 0 };
             int calls = 0;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) => { calls++; return true; };
+            _combat.RunScript = (triggerer, attachee, sap, extra) => { calls++; return true; };
             Assert.AreEqual(0, CombatStats.ApplyDamage(target, new[] { 7, 0, 0, 0, 0 }));
             Assert.AreEqual(1, calls);
             Assert.AreEqual(0, target.Stats.HpDamage);
@@ -197,7 +196,7 @@ namespace Arcanum.Formats.Tests
         {
             NpcCharacter target = Npc();
             target.Body.Invulnerable = true;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             { attachee.Invulnerable = false; return true; };
             Assert.AreEqual(7, CombatStats.ApplyDamage(target, new[] { 7, 0, 0, 0, 0 }));
         }
@@ -211,10 +210,10 @@ namespace Arcanum.Formats.Tests
             var root = new GameObject("script damage host");
             root.SetActive(false);
             _objects.Add(root);
-            ArcanumSectorDemo world = root.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo world = root.AddServed<ArcanumSectorDemo>();
             NpcCharacter target = Npc();
             int calls = 0;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 calls++;
                 Assert.AreSame(target.Body, attachee);
@@ -222,8 +221,8 @@ namespace Arcanum.Formats.Tests
                 Assert.AreEqual(Sap.TakingDamage, sap);
                 return false;
             };
-            if (unresistable) world.DamageUnresistable(target.Body, amount, 0);
-            else world.Damage(target.Body, amount, 0);
+            if (unresistable) TestServices.PartOf<ScriptHost>(world).DamageUnresistable(target.Body, amount, 0);
+            else TestServices.PartOf<ScriptHost>(world).Damage(target.Body, amount, 0);
             Assert.AreEqual(1, calls);
             Assert.AreEqual(0, target.Stats.HpDamage);
         }
@@ -234,7 +233,7 @@ namespace Arcanum.Formats.Tests
             NpcCharacter target = Npc();
             target.Stats.PoisonLevel = 600;
             int calls = 0;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 calls++;
                 Assert.IsFalse(triggerer);
@@ -253,18 +252,13 @@ namespace Arcanum.Formats.Tests
             NpcCharacter caster = Npc(), target = Npc();
             var run = new MaintainedSpell { Caster = caster, SourceObject = caster.Body, Spell = new Spell() };
             var component = new SpellComponent { Type = SpellComponentType.Damage, Min = 5, Max = 5, DamageFlags = 0x40 };
-            Action<MaintainedSpell, SpellComponent, WorldObject> previous = Casting.ExecuteWorldComponent;
-            try
-            {
-                int conditionCalls = 0;
-                Casting.ExecuteWorldComponent = (invocation, rule, body) => conditionCalls++;
-                CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) => false;
-                typeof(Casting).GetMethod("ApplyComponentDamage", BindingFlags.Static | BindingFlags.NonPublic)
-                    .Invoke(null, new object[] { run, component, target, 0 });
-                Assert.AreEqual(0, target.Stats.HpDamage);
-                Assert.AreEqual(0, conditionCalls);
-            }
-            finally { Casting.ExecuteWorldComponent = previous; }
+            int conditionCalls = 0;
+            _magick.ExecuteComponent = (invocation, rule, body) => conditionCalls++;
+            _combat.RunScript = (triggerer, attachee, sap, extra) => false;
+            typeof(Casting).GetMethod("ApplyComponentDamage", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { run, component, target, 0 });
+            Assert.AreEqual(0, target.Stats.HpDamage);
+            Assert.AreEqual(0, conditionCalls);
         }
 
         [Test]
@@ -277,19 +271,26 @@ namespace Arcanum.Formats.Tests
             loose.InvLocation = 5;
             target.Body.EnsureInventory().AddRange(new[] { loose, shield, armor });
             var notified = new List<WorldObject>();
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 Assert.AreSame(attacker.Body, triggerer);
-                Assert.AreEqual(Sap.TakingDamage, sap);
+                Assert.AreEqual(attachee == target.Body ? Sap.TakingDamage : Sap.CriticalHit, sap);
                 notified.Add(attachee);
                 if (attachee == target.Body) { Assert.IsFalse(extra); return true; }
                 Assert.AreSame(target.Body, extra);
                 return false;
             };
 
-            Assert.IsTrue(CombatStats.TryApplyDamage(target, new[] { 4, 0, 0, 0, 0 }, out int dealt,
-                attacker, critical: true));
-            Assert.AreEqual(4, dealt);
+            target.Body.CritHitChart = (int)CriticalBodyChart.Amorphous;
+            System.Func<int, int, int> rng = CriticalRules.Rng;
+            CriticalRules.Rng = (min, max) => max; // only the least bonus, no broken gear
+            int dealt;
+            try
+            {
+                Assert.IsTrue(CombatStats.TryApplyDamage(target, new[] { 4, 0, 0, 0, 0 }, out dealt, attacker, critical: true));
+            }
+            finally { CriticalRules.Rng = rng; }
+            Assert.AreEqual(6, dealt);
             CollectionAssert.AreEqual(new[] { target.Body, armor, shield }, notified);
         }
 
@@ -301,8 +302,8 @@ namespace Arcanum.Formats.Tests
             WorldObject weapon = Body(ObjectType.Weapon);
             var events = new List<Sap>();
             int aiCycles = 0;
-            CombatScriptCallbacks.ProcessAi = body => { Assert.AreSame(target.Body, body); aiCycles++; };
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.ProcessAi = body => { Assert.AreSame(target.Body, body); aiCycles++; };
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 events.Add(sap);
                 if (sap == Sap.CritterHits)
@@ -343,10 +344,10 @@ namespace Arcanum.Formats.Tests
             var root = new GameObject("equipment callback host");
             root.SetActive(false);
             _objects.Add(root);
-            ArcanumSectorDemo world = root.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo world = root.AddServed<ArcanumSectorDemo>();
             var state = new WorldState();
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
-            typeof(ArcanumSectorDemo).GetField("_worldState", fields).SetValue(world, state);
+            world.Map = new LoadedMap(null, state);
             bool player = controllerType == typeof(PlayerController);
             WorldObject holder = Body(player ? ObjectType.Pc : ObjectType.Npc);
             holder.Oid = "HOLDER";
@@ -354,13 +355,14 @@ namespace Arcanum.Formats.Tests
             holder.CritterFlags = CombatScriptCallbacks.CombatModeFlag;
             state.RegisterByOid(holder);
             Component controller = holder.gameObject.AddComponent(controllerType);
-            controllerType.GetField("_world", fields).SetValue(controller, world);
-            if (player)
+            if (controller is PlayerController hero)
             {
                 typeof(ArcanumSectorDemo).GetField("_playerObject", fields).SetValue(world, holder);
-                typeof(ArcanumSectorDemo).GetField("_playerCtrl", fields).SetValue(world, controller);
+                typeof(ArcanumSectorDemo).GetField("_playerCtrl", fields).SetValue(world, hero);
+                hero.Init(world, world.RenderPixelsPerUnit, 0, Vector2Int.zero);
             }
-            else if (controller is FollowerController follower)
+            else controllerType.GetField("_world", fields).SetValue(controller, world);
+            if (controller is FollowerController follower)
             {
                 follower.Init(world, holder, world.RenderPixelsPerUnit);
                 WorldObject enemy = Body(ObjectType.Npc);
@@ -368,8 +370,9 @@ namespace Arcanum.Formats.Tests
                 Assert.AreSame(enemy, follower.CurrentTarget);
                 controller = holder.GetComponent<NpcCombatant>();
             }
-            else controllerType.GetField("_self", fields).SetValue(controller, holder);
-            FieldInfo weaponField = controller.GetType().GetField("_weapon", fields);
+            else if (!player) controllerType.GetField("_self", fields).SetValue(controller, holder);
+            Weapon Held() => controller is PlayerController armed ? armed.Body.Weapon
+                : (Weapon)controller.GetType().GetField("_weapon", fields).GetValue(controller);
             WorldObject original = Body(ObjectType.Weapon), replacement = Body(ObjectType.Weapon);
             original.Oid = "ITEM:first";
             replacement.Oid = "ITEM:replacement";
@@ -383,14 +386,14 @@ namespace Arcanum.Formats.Tests
             }
             int slot = EquipmentSlots.LocOf(EquipmentSlots.Weapon);
 
-            Assert.IsTrue(world.TrySetItemLocation(original, holder, slot));
-            Assert.AreSame(original, ((Weapon)weaponField.GetValue(controller)).SourceItem);
-            Assert.AreEqual(11, ((Weapon)weaponField.GetValue(controller)).BonusToHit);
-            Assert.IsTrue(world.TrySetItemLocation(replacement, holder, slot));
-            Assert.AreSame(replacement, ((Weapon)weaponField.GetValue(controller)).SourceItem);
-            Assert.AreEqual(22, ((Weapon)weaponField.GetValue(controller)).BonusToHit);
-            Assert.IsTrue(world.TrySetItemLocation(replacement, holder, 2));
-            Weapon unarmed = (Weapon)weaponField.GetValue(controller);
+            Assert.IsTrue(TestServices.PartOf<Packs>(world).SetLocation(original, holder, slot));
+            Assert.AreSame(original, Held().SourceItem);
+            Assert.AreEqual(11, Held().BonusToHit);
+            Assert.IsTrue(TestServices.PartOf<Packs>(world).SetLocation(replacement, holder, slot));
+            Assert.AreSame(replacement, Held().SourceItem);
+            Assert.AreEqual(22, Held().BonusToHit);
+            Assert.IsTrue(TestServices.PartOf<Packs>(world).SetLocation(replacement, holder, 2));
+            Weapon unarmed = Held();
             Assert.IsTrue(unarmed.IsUnarmed);
             Assert.IsFalse(unarmed.SourceItem);
         }
@@ -400,7 +403,7 @@ namespace Arcanum.Formats.Tests
         {
             NpcCharacter actor = Npc(), enemy = Npc(), replacement = Npc();
             var events = new List<Sap>();
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 events.Add(sap);
                 Assert.AreSame(actor.Body, attachee);
@@ -421,7 +424,7 @@ namespace Arcanum.Formats.Tests
             NpcCharacter actor = Npc(), enemy = Npc();
             actor.Body.CritterFlags |= CombatScriptCallbacks.CombatModeFlag;
             var events = new List<Sap>();
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 Assert.AreSame(enemy.Body, triggerer);
                 Assert.AreSame(actor.Body, attachee);
@@ -445,12 +448,12 @@ namespace Arcanum.Formats.Tests
             var host = new GameObject("combat focus callback host");
             _objects.Add(host);
             host.SetActive(false);
-            ArcanumSectorDemo world = host.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo world = host.AddServed<ArcanumSectorDemo>();
             first.Body.transform.position = IsoProjection.TileToWorld(3, 0, world.RenderPixelsPerUnit);
             second.Body.transform.position = IsoProjection.TileToWorld(1, 0, world.RenderPixelsPerUnit);
             NpcCombatant controller = actor.Body.gameObject.AddComponent<NpcCombatant>();
             var events = new List<Sap>();
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 events.Add(sap);
                 if (sap == Sap.EnterCombat) Assert.AreSame(first.Body, triggerer);
@@ -478,7 +481,7 @@ namespace Arcanum.Formats.Tests
             manager.ToggleMode();
             manager.EnterPlayerMode(player);
             var events = new List<Sap>();
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 events.Add(sap);
                 Assert.AreEqual(Sap.EndCombat, sap);
@@ -506,7 +509,7 @@ namespace Arcanum.Formats.Tests
             manager.Join(third);
             manager.ToggleMode();
             long initialSequence = manager.TurnSequence;
-            CombatScriptCallbacks.Execute = (triggerer, attachee, sap, extra) =>
+            _combat.RunScript = (triggerer, attachee, sap, extra) =>
             {
                 if (sap == Sap.EndCombat) manager.Leave(first);
                 return true;

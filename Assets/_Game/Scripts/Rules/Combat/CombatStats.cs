@@ -12,13 +12,11 @@ namespace Arcanum.Runtime.Combat
     public static class CombatStats
     {
         // stat.c:575 — STAT_SPEED = DEX (action-point budget per turn in TB; min handled at turn start).
-        public static System.Func<uint> EnvironmentSpellFlags;
-
         public static int Speed(Critter c)
         {
             int speed = c.Stats.Effective(Stat.Dexterity);
             if (speed >= 20) speed += 5; // stat_is_extraordinary: effective primary >=20.
-            if (((EnvironmentSpellFlags?.Invoke() ?? 0) & 0x04000000) != 0)
+            if ((Casting.World.EnvironmentSpellFlags & 0x04000000) != 0)
                 speed += c.Body && (c.Body.SpellFlags & 0x04000000) != 0 ? 10 : -10;
             if (c.Body && (c.Body.CritterFlags & 0x400) != 0) speed -= 5;
             return System.Math.Max(1, System.Math.Min(100, c.Effects.Adjust("speed", speed)));
@@ -52,7 +50,7 @@ namespace Arcanum.Runtime.Combat
         public static bool CanMove(Critter c) => CanAct(c) && (!c.Body || (c.Body.SpellFlags & 0x01000000) == 0);
 
         public static bool CanAttack(Critter c) => CanAct(c) && (!c.Body || (c.Body.SpellFlags & 4) == 0
-            || ((Casting.ReadObjectFlags?.Invoke(c.Body, "obj_f_critter_flags2") ?? 0) & 0x400) != 0);
+            || (c.Body.CritterFlags2 & 0x400) != 0);
 
         // stat.c:560 — STAT_DAMAGE_BONUS = STR − 10, halved if negative (melee normal/fatigue damage).
         public static int DamageBonus(Critter c)
@@ -99,7 +97,7 @@ namespace Arcanum.Runtime.Combat
                 min = min > 0 && min + bonus <= 0 ? 1 : min + bonus;
                 max = max > 0 && max + bonus <= 0 ? 1 : max + bonus;
             }
-            int magic = item && item.WeaponData != null
+            int magic = item && item.WeaponData != null && !weapon.MagicSuppressed
                 ? ItemPower.AdjustMagic(item.WeaponData.MagicDamageAdjustment[type], item.ItemComplexity, owner?.MagickAptitude) : 0;
             min = System.Math.Max(0, System.Math.Min(limit, min + magic));
             max = System.Math.Max(0, System.Math.Min(limit, max + magic));
@@ -206,43 +204,58 @@ namespace Arcanum.Runtime.Combat
         /// <summary>Applies a resolved attack's per-type damage: HP damage for all types, fatigue (subdual)
         /// for the fatigue type. Returns the HP+fatigue actually dealt.</summary>
         public static int ApplyDamage(Critter target, int[] damage, Critter attacker = null,
-            bool ignoreResistance = false)
+            bool ignoreResistance = false, bool creditOnly = false)
         {
-            TryApplyDamage(target, damage, out int dealt, attacker, ignoreResistance);
+            TryApplyDamage(target, damage, out int dealt, attacker, ignoreResistance, creditOnly: creditOnly);
             return dealt;
         }
 
         /// <summary>False means default damage processing was canceled, so callers must also skip
-        /// attached damage conditions. Zero damage after resistance still counts as processed.</summary>
+        /// attached damage conditions. Zero damage after resistance still counts as processed.
+        /// <paramref name="attacker"/> is the one credited with the damage; it is also the one dealing it
+        /// (the engine's <c>attacker_obj</c>) unless <paramref name="damageSource"/> names another object
+        /// or <paramref name="creditOnly"/> says that nobody deals it. <paramref name="trap"/> is CF_TRAP: every
+        /// trap but the arrow, which strikes as a shot does.</summary>
         public static bool TryApplyDamage(Critter target, int[] damage, out int dealt, Critter attacker = null,
             bool ignoreResistance = false, bool critical = false, WorldObject damageSource = null,
-            bool combatHit = false, bool weaponEffect = false, Weapon weapon = null)
+            bool combatHit = false, bool weaponEffect = false, Weapon weapon = null, bool creditOnly = false,
+            AttackResult strike = default, bool trap = false)
         {
             dealt = 0;
             if (target == null || damage == null) return false;
             WorldObject body = target.Body;
-            if (!CombatScriptCallbacks.BeforeDamage(damageSource ? damageSource : attacker?.Body, body)) return false;
+            // 0x4B442E: a stoned body takes no points, but the blow can still wound it or break its gear.
+            bool lifeless = body && (body.CritterFlags & (WorldObject.OcfUndead | WorldObject.OcfMechanical)) != 0;
+            bool stoned = body && (body.SpellFlags & 0x10000) != 0 && !lifeless;
+            bool refused = !CombatScriptCallbacks.BeforeDamage(damageSource ? damageSource : attacker?.Body, body);
             if (!ReferenceEquals(body, null) && !body) return false; // script destroyed the target
             if (IsDead(target)) return false; // combat.c:1505 rejects HP-dead critters too
-            if (body && (body.IsDead || body.Invulnerable || (body.ObjectFlags & 0x00400001) != 0)) return false;
+            if (refused || (body && (body.IsDead || body.Invulnerable || (body.ObjectFlags & 0x00400001) != 0)))
+            {
+                // combat_dmg leaves the rolled damage as it was, and the blow is still shown.
+                if (combatHit && !trap && body && !body.IsDead)
+                    PlayImpact(target, attacker, weapon, critical, stoned ? null : WorstChannel(damage, lifeless), 0, weaponEffect);
+                return false;
+            }
             // combat_dmg returns before critical effects, equipment events and experience.
             // Weapon attacks still have an outer combat_play_hit_fx call, including bare fists.
             if (body && (body.CritterFlags2 & NighInvulnerable) != 0
                 && (!(weapon?.SourceItem) || (weapon.SourceItem.ItemFlags & UberWeapon) == 0))
             {
-                if (combatHit && weapon != null) PlayImpact(target, attacker, weapon, critical, false, false, weaponEffect);
+                if (combatHit && !trap) PlayImpact(target, attacker, weapon, critical, null, 0, weaponEffect);
                 return false;
             }
-            if (target.Body && (target.Body.SpellFlags & 0x10000) != 0
-                && (target.Body.CritterFlags & (WorldObject.OcfUndead | WorldObject.OcfMechanical)) == 0) return false;
-            if (critical) CombatScriptCallbacks.CriticalArmorDamage(attacker?.Body, body);
-            if (!ReferenceEquals(body, null) && !body) return false;
-            int total = 0, experienceDamage = 0;
-            bool positiveDamage = false;
+            DamageFlags conditions = critical ? CriticalRules.Hit(attacker, target, weapon, strike) : strike.Flags;
+            int weaponFlags = weapon?.SourceItem && weapon.SourceItem.Type == Arcanum.Formats.Objects.ObjectType.Weapon
+                ? weapon.SourceItem.WeaponData?.Flags ?? 0 : 0;
+            if ((weaponFlags & IgnoresResistance) != 0) ignoreResistance = true;
+            if ((weaponFlags & DamagesArmor) != 0) conditions |= DamageFlags.DamageArmor;
+            int total = 0, hpDamage = 0, poison = 0, fatigue = 0;
+            var felt = new int[damage.Length]; // what the resistances let through
             int healthBefore = HealthPercent(target);
             for (int t = 0; t < damage.Length; t++)
             {
-                if (damage[t] <= 0) continue;
+                if (stoned || damage[t] <= 0) continue;
 
                 // Resistance reduction (combat.c combat_apply_resistance): reduce by the mapped resistance %;
                 // fatigue uses ¾ of NORMAL resistance. Only a positive resistance reduces (no vulnerability here).
@@ -254,25 +267,47 @@ namespace Arcanum.Runtime.Combat
                     if (resist > 0) dmg -= resist * dmg / 100;
                 }
                 if (dmg <= 0) continue;
-                if (t < 4) positiveDamage = true;
+                felt[t] = dmg;
 
                 if (t == (int)DamageType.Poison)
                 {
-                    if (target.Body && (target.Body.CritterFlags & (WorldObject.OcfUndead | WorldObject.OcfMechanical)) != 0)
-                        continue;
-                    target.Stats.PoisonLevel += dmg;
+                    if (lifeless) continue;
+                    poison += dmg;
                 }
                 else if (t == (int)DamageType.Fatigue)
                 {
                     if (target.Body && (target.Body.CritterFlags & 0x04000000) != 0) continue;
-                    target.Stats.FatigueDamage += dmg;
+                    fatigue += dmg;
                 }
-                else target.Stats.HpDamage += dmg;
+                else
+                {
+                    hpDamage += dmg; // normal, electrical and fire make one amount (combat.c:1463)
+                    if (t == (int)DamageType.Fire) conditions |= DamageFlags.DamageArmor; // combat.c:1467
+                    continue;
+                }
                 total += dmg;
-                // combat.c: only normal/electrical/fire damage enters the XP ratio, not fatigue or poison.
-                if (t == (int)DamageType.Normal || t == (int)DamageType.Electrical || t == (int)DamageType.Fire)
-                    experienceDamage += dmg;
             }
+            // combat.c:1477 — the damage a player's character deals is scaled by the difficulty: the hit
+            // point amount only, after the resistances and before it is taken from the target.
+            Critter dealer = damageSource ? damageSource.Critter : creditOnly ? null : attacker;
+            if (dealer is PlayerCharacter player) hpDamage = GameDifficultyRules.Scale(hpDamage, player.Difficulty);
+            if ((conditions & DamageFlags.Bonus200) != 0) hpDamage *= 3;
+            else if ((conditions & DamageFlags.Bonus100) != 0) hpDamage *= 2;
+            else if ((conditions & DamageFlags.Bonus50) != 0) hpDamage += hpDamage / 2;
+            if (critical) CombatScriptCallbacks.CriticalArmorDamage(attacker?.Body, body);
+            if (!ReferenceEquals(body, null) && !body) return false;
+            WorldObject held = body ? EquipmentSlots.WornItem(body, EquipmentSlots.Weapon) : null;
+            // The wounds and the broken gear come before the points (combat.c:1530-1760).
+            CombatStatus.Apply(target, dealer?.Body ? dealer.Body : damageSource, conditions, strike.Location, critical, strike.Fumble);
+            if (!ReferenceEquals(body, null) && !body) return false;
+            target.Stats.HpDamage += hpDamage;
+            if (IsDead(target)) target.Status.DeathClip = CombatAnim.DeathClip(hpDamage, strike.Location, conditions);
+            if (fatigue > 0) target.Stats.FatigueDamage += fatigue;
+            if (poison > 0) target.Stats.PoisonLevel += poison;
+            total += hpDamage;
+            if (body) CombatScriptCallbacks.World.Conditions?.ReportPoints(body, hpDamage, fatigue, poison);
+            // combat.c: only this amount enters the XP ratio, not fatigue or poison.
+            int experienceDamage = hpDamage;
             if (attacker != null && body && body.Type == Arcanum.Formats.Objects.ObjectType.Npc && (body.SpellFlags & 0x10000) == 0)
             {
                 int xp = CombatExperience.DamageAward(body.ExperienceWorth, body.ExperiencePool,
@@ -282,28 +317,49 @@ namespace Arcanum.Runtime.Combat
             }
             if (combatHit)
             {
-                PlayImpact(target, attacker, weapon, critical, positiveDamage, experienceDamage > 0, weaponEffect);
-                if (attacker?.Body && body) CombatScriptCallbacks.ItemHit?.Invoke(attacker.Body, body, weapon);
+                // A trap shows its hit before the points are counted (0x4B475F).
+                PlayImpact(target, attacker, weapon, critical, WorstChannel(felt, lifeless), trap ? 0 : hpDamage, weaponEffect);
+                if (attacker?.Body && body) CombatScriptCallbacks.World.ItemHit(attacker.Body, body, weapon);
             }
             // combat.c:1774 — every downward crossing of a fifth of the health counts, there is no "once".
             if (total > 0 && body && healthBefore >= CombatScriptCallbacks.NearDeathPercent
                 && HealthPercent(target) < CombatScriptCallbacks.NearDeathPercent)
-                CombatScriptCallbacks.NearDeath?.Invoke(body);
+                CombatScriptCallbacks.World.NearDeath(body);
             if (body && body.Type == Arcanum.Formats.Objects.ObjectType.Npc && !IsDead(target))
-                CombatScriptCallbacks.ProcessAi?.Invoke(body);
+                CombatScriptCallbacks.World.ProcessAi(body);
+            if (combatHit && hpDamage + fatigue > 0) CombatStatus.WearStrikingWeapon(CombatScriptCallbacks.World.Conditions, attacker, body, weapon);
+            if (!ReferenceEquals(held, null) && body && !ReferenceEquals(EquipmentSlots.WornItem(body, EquipmentSlots.Weapon), held))
+                CombatScriptCallbacks.World.Conditions?.SwitchWeapon(body, dealer?.Body);
             dealt = total;
             return true;
         }
 
         private const uint NighInvulnerable = 0x200;
         private const int UberWeapon = 0x40000;
+        private const int IgnoresResistance = 0x80, DamagesArmor = 0x100; // OWF_IGNORE_RESISTANCE, OWF_DAMAGE_ARMOR
 
         private static void PlayImpact(Critter target, Critter attacker, Weapon weapon, bool critical,
-            bool positiveDamage, bool hpDamage, bool weaponEffect)
+            DamageType? channel, int hitPoints, bool weaponEffect)
         {
             if (!weaponEffect && target.Body && weapon?.SourceItem)
-                weaponEffect = CombatScriptCallbacks.WeaponHitVisual?.Invoke(weapon.SourceItem, target.Body) == true;
-            SpellHitRules.CombatHit(target, attacker, critical, positiveDamage, weaponEffect, hpDamage);
+                weaponEffect = CombatScriptCallbacks.World.ShowWeaponHit(weapon.SourceItem, target.Body);
+            SpellHitRules.CombatHit(target, attacker, critical, channel, weaponEffect, hitPoints);
+        }
+
+        // 0x4B697C: the first of the largest among the first four channels; fatigue is not looked at, and poison
+        // does nothing to the undead and to machines.
+        private static DamageType? WorstChannel(int[] damage, bool lifeless)
+        {
+            DamageType? worst = null;
+            int most = 0;
+            for (int t = 0; t < damage.Length && t < (int)DamageType.Fatigue; t++)
+            {
+                if (damage[t] <= most || (lifeless && t == (int)DamageType.Poison)) continue;
+                most = damage[t];
+                worst = (DamageType)t;
+            }
+
+            return worst;
         }
 
         // 100 * current / maximum hit points, in whole numbers as the engine divides them.

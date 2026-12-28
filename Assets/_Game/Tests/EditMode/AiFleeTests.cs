@@ -23,8 +23,8 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("flee rules");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            SetField("_worldState", new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _actor = Body("actor", ObjectType.Npc);
             _target = Body("target", ObjectType.Pc);
         }
@@ -53,7 +53,7 @@ namespace Arcanum.Formats.Tests
         private void SetThresholds(string row)
         {
             var entries = new List<KeyValuePair<int, string>> { new KeyValuePair<int, string>(0, row) };
-            SetField("_aiParams", AiParamsTable.Read(new MesFile(entries)));
+            TestServices.TablesOf(_world).AiPackets = AiParamsTable.Read(new MesFile(entries));
         }
 
         [Test]
@@ -66,7 +66,7 @@ namespace Arcanum.Formats.Tests
             caster.Stats.RecalculateDerived();
             var learned = new Spell { Id = 13, Level = 4, AiFlee = 3, FatigueCost = 25 };
             var stored = new Spell { Id = 69, Level = 5, AiFlee = 10, FatigueCost = 30 };
-            SetField("_spellCatalog", new List<Spell> { learned, stored });
+            TestServices.TablesOf(_world).PutSpells(new List<Spell> { learned, stored });
             caster.Spells.Learn(learned);
             var go = new GameObject("magick item");
             go.transform.SetParent(_root.transform, false);

@@ -22,10 +22,11 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private GameObject _panel;      // the bar visuals (art 294 + dots + button)
         [SerializeField] private Image[] _dots = new Image[ActionPointLights.Slots];
         [SerializeField] private Button _endTurnBtn;     // art 297
+        [SerializeField] private Sprite Available, Cost, Deficit;
 
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
 
         private readonly Sprite[] _lit = new Sprite[ActionPointLights.Slots];
         private Sprite _green, _orange, _red;
@@ -49,6 +50,9 @@ namespace Arcanum.Runtime.UI
 
         private void Awake()
         {
+            _green = Available;
+            _orange = Cost;
+            _red = Deficit;
             if (_endTurnBtn) _endTurnBtn.onClick.AddListener(() =>
             {
                 if (_demo && _demo.TryEndPlayerTurn()) _events?.Ui.Raise(UiSound.ButtonClick);

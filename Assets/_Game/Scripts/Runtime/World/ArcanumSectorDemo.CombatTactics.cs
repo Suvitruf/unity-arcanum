@@ -11,7 +11,7 @@ namespace Arcanum.Runtime.World
     {
         internal void LearnNpcSpells(WorldObject actor)
         {
-            IReadOnlyList<Spell> catalog = SpellCatalog;
+            IReadOnlyList<Spell> catalog = _tables.LearnableSpells;
             if (!actor || actor.SpellTech == null || catalog == null) return;
             Critter critter = actor.EnsureCritter();
             if (critter == null) return;
@@ -67,12 +67,12 @@ namespace Arcanum.Runtime.World
             int radius = ThrowRadius(item);
             Vector2Int here = LiveTileOf(actor), destination = LiveTileOf(target);
             if (CombatGeometry.TileDistance(here, destination) <= radius) return false;
-            if (!SpellGeometry.CanReach(here, destination, _worldState.ObjectsAt, target, aiSelection: true, ignoreCoverCost: true)) return false;
+            if (!SpellGeometry.CanReach(here, destination, _map.State.ObjectsAt, target, aiSelection: true, ignoreCoverCost: true)) return false;
             WorldObject leader = FindNpcLeader(actor);
             for (int x = destination.x - radius; x <= destination.x + radius; x++)
                 for (int y = destination.y - radius; y <= destination.y + radius; y++)
                 {
-                    List<WorldObject> objects = _worldState.ObjectsAt(new Vector2Int(x, y));
+                    List<WorldObject> objects = _map.State.ObjectsAt(new Vector2Int(x, y));
                     if (objects == null) continue;
                     foreach (WorldObject nearby in objects)
                     {

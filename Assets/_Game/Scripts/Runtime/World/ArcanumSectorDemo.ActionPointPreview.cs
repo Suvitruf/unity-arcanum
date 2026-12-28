@@ -18,10 +18,6 @@ namespace Arcanum.Runtime.World
         private const int PickUpActionPoints = 1; // combat_check_pick_item 0x4B7A20
         private const int AimedActionPoints = 4;  // combat_check_cast_spell 0x4B7AA0, combat_check_use_skill 0x4B7AE0
 
-        // INTGAME_MODE_MAIN: nothing is being aimed and no follower is being ordered.
-        private bool IsMainPointerMode => !IsTargetingSpell && !IsTargetingThrow && !IsTargetingItem
-            && !IsTargetingSkill && !IsAimingRepair && !IsOrderingFollower;
-
         private bool IsPreviewingActionPoints
         {
             get
@@ -49,15 +45,14 @@ namespace Arcanum.Runtime.World
         {
             if (!target || target == _playerObject || !IsPreviewingActionPoints) return;
             Character.Critter me = LocalCritter;
-            if (IsTargetingSpell || IsTargetingSkill || IsAimingRepair)
+            if (_targeting.Mode == AimMode.Spell || _targeting.Mode == AimMode.Skill || _targeting.Mode == AimMode.Repair)
             {
                 Combat.CanSpend(me, AimedActionPoints);
                 return;
             }
-            if (!IsMainPointerMode) return;
+            if (_targeting.IsOn) return; // INTGAME_MODE_MAIN alone
 
-            Controls.GameInput keys = Controls.GameInput.Instance;
-            bool leftAlt = keys.KeyHeld(KeyCode.LeftAlt), alt = leftAlt || keys.KeyHeld(KeyCode.RightAlt);
+            bool leftAlt = _input.KeyHeld(KeyCode.LeftAlt), alt = leftAlt || _input.KeyHeld(KeyCode.RightAlt);
             bool polymorphed = (_playerObject.SpellFlags & 0x20000) != 0; // OSF_POLYMORPHED
             switch (target.Type)
             {
@@ -76,7 +71,7 @@ namespace Arcanum.Runtime.World
                     {
                         if (alt) Combat.CanSpend(me, UsePreview(target));
                     }
-                    else if (SpellPcLeader(target) != _playerObject || leftAlt) // critter_pc_leader_get: the chain up to a PC
+                    else if (_spellTargets.PcLeaderOf(target) != _playerObject || leftAlt) // critter_pc_leader_get: the chain up to a PC
                     {
                         Combat.CanSpend(me, AttackPreview(me, target));
                     }
@@ -100,7 +95,7 @@ namespace Arcanum.Runtime.World
         /// (<c>combat_check_move_to</c>).</summary>
         public void PreviewActionPointsTo(Vector2Int tile)
         {
-            if (!IsPreviewingActionPoints || !IsMainPointerMode) return;
+            if (!IsPreviewingActionPoints || _targeting.IsOn) return;
             Combat.CanSpend(LocalCritter, MovePreview(tile, nextTo: false));
         }
 

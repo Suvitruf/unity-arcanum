@@ -45,7 +45,7 @@ namespace Arcanum.Formats.Tests
             var flight = new WeaponProjectile(Origin, Aim, 6, _shooter, _target, true);
             _target.Tile = new Vector2Int(12, 10);
             Place(new Vector2Int(11, 10));
-            Assert.IsTrue(flight.Advance(1, Tile, _world.ObjectsAt, null, AssertUnexpectedIntercept));
+            Assert.IsTrue(flight.Advance(int.MaxValue, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
             Assert.AreSame(_target, flight.Struck);
             Assert.AreEqual(_target.Tile, flight.Tile);
             Assert.IsFalse(flight.Diverted);
@@ -63,10 +63,11 @@ namespace Arcanum.Formats.Tests
             var flight = new WeaponProjectile(Origin, Aim, 6, _shooter, _target, true);
             _target.Tile += Vector2Int.up;
             WorldObject bystander = Place(Aim + Vector2Int.right);
-            Assert.IsFalse(flight.Advance(0.61f, Tile, _world.ObjectsAt, null, () => true));
+            Assert.IsFalse(flight.Advance(20, Tile, _world.ObjectsAt, () => true));
             var restored = new WeaponProjectile(Origin, Aim, 6, _shooter, _target, true);
-            restored.Restore(flight.Sample, flight.Tile, flight.OnTarget, flight.TestEdges, flight.Progress);
-            Assert.IsTrue(restored.Advance(1, Tile, _world.ObjectsAt, null, () => true));
+            restored.Restore(flight.Sample, flight.Tile, flight.OnTarget, flight.TestEdges);
+            Assert.AreEqual(flight.Offset, restored.Offset);
+            Assert.IsTrue(restored.Advance(int.MaxValue, Tile, _world.ObjectsAt, () => true));
             Assert.AreSame(bystander, restored.Struck);
             Assert.IsTrue(restored.Diverted);
         }
@@ -79,7 +80,7 @@ namespace Arcanum.Formats.Tests
             dead.IsDead = true;
             int attempts = 0;
             Place(new Vector2Int(13, 10));
-            Assert.IsTrue(flight.Advance(1, Tile, _world.ObjectsAt, null, () => { attempts++; return false; }));
+            Assert.IsTrue(flight.Advance(int.MaxValue, Tile, _world.ObjectsAt, () => { attempts++; return false; }));
             Assert.AreEqual(1, attempts);
             Assert.IsNull(flight.Struck);
             Assert.IsTrue(flight.Expired);
@@ -92,9 +93,79 @@ namespace Arcanum.Formats.Tests
             var flight = new WeaponProjectile(Origin, Aim, 6, _shooter, null, false, groundTarget: true);
             WorldObject barrier = Place(new Vector2Int(12, 10), ObjectType.Scenery);
             Place(new Vector2Int(11, 10));
-            Assert.IsTrue(flight.Advance(1, Tile, _world.ObjectsAt, null, AssertUnexpectedIntercept));
+            Assert.IsTrue(flight.Advance(int.MaxValue, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
             Assert.AreSame(barrier, flight.Struck);
             Assert.IsTrue(flight.Diverted);
+        }
+
+        [TestCase(0u)]
+        [TestCase(0x30u, TestName = "A shut gate stops it, whatever can be seen through it")]
+        public void AShutDoorStopsWhateverTestsTheEdges(uint flags)
+        {
+            WorldObject door = Place(new Vector2Int(12, 10), ObjectType.Portal);
+            door.ObjectFlags = flags;
+            door.Facing = 5; // at the edge that it flies over
+            var flight = new WeaponProjectile(Origin, Aim, 6, _shooter, null, false, groundTarget: true);
+            Assert.IsTrue(flight.Advance(int.MaxValue, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
+            Assert.AreSame(door, flight.Struck);
+
+            door.IsOpen = true;
+            flight = new WeaponProjectile(Origin, Aim, 6, _shooter, null, false, groundTarget: true);
+            Assert.IsTrue(flight.Advance(int.MaxValue, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
+            Assert.IsNull(flight.Struck);
+            Assert.AreEqual(Aim, flight.Tile);
+        }
+
+        // The tenth sample takes it off the tile of the target. With that a step of two is done, one of four goes on to the twelfth.
+        [TestCase(2, -10, -5)]
+        [TestCase(4, -30, -15)]
+        public void ABoomerangTurnsAtTheEndOfItsStepAndPassesEverybodyOnItsWayBack(int stride, float x, float y)
+        {
+            const float pixels = 1f;
+            _target.Tile = new Vector2Int(12, 10);
+            var flight = new WeaponProjectile(Origin, Aim, 6, _shooter, _target, true);
+            Assert.IsTrue(flight.Advance(int.MaxValue, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
+            Vector3 struck = flight.PlaceAt(pixels);
+
+            Place(new Vector2Int(11, 10));
+            Assert.AreEqual(10, flight.Sample);
+            WeaponProjectile back = flight.Back(Origin, stride);
+            Assert.AreEqual(new Vector3(x, y), back.PlaceAt(pixels) - struck);
+            Assert.AreEqual(new Vector2Int(13, 10), back.Tile);
+            Assert.IsFalse(back.Advance(1, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
+            Assert.AreEqual(new Vector3(x + 9f, y + 5f), back.PlaceAt(pixels) - struck);
+            Assert.IsTrue(back.Advance(int.MaxValue, Tile, _world.ObjectsAt, AssertUnexpectedIntercept));
+            Assert.IsNull(back.Struck);
+            Assert.AreEqual(Origin, back.Tile);
+        }
+
+        // Four tiles along the x axis are 160 pixels to the left and 80 down: 17 samples, then the same again.
+        [TestCase(1, -9, 5)]
+        [TestCase(16, -159, 80)]
+        [TestCase(17, -160, 80)]
+        [TestCase(18, -169, 85)]
+        public void ItIsWhereTheOriginalSamplesThePath(int samples, int x, int y)
+        {
+            _target.Tile += 5 * Vector2Int.up;
+            var flight = new WeaponProjectile(Origin, Aim, 6, _shooter, _target, true);
+            Assert.IsFalse(flight.Advance(samples, Tile, _world.ObjectsAt, () => false));
+            Assert.AreEqual(new Vector2Int(x, y), flight.Offset);
+            Assert.AreEqual(1f, flight.Scale);
+        }
+
+        [Test]
+        public void WhatIsThrownIsLargestInTheMiddleOfItsWay()
+        {
+            var sizes = new System.Collections.Generic.List<int>();
+            var flight = new WeaponProjectile(Origin, Origin + 8 * Vector2Int.right, 20, _shooter, null, true, groundTarget: true, grows: true);
+            for (int samples = 0; !flight.Advance(samples, Tile, _world.ObjectsAt, AssertUnexpectedIntercept); samples++)
+            {
+                int size = Mathf.RoundToInt(flight.Scale * 100f);
+                if (sizes.Count == 0 || sizes[sizes.Count - 1] != size) sizes.Add(size);
+            }
+
+            // Seven tiles before the aim 6 * 150 / 8 is cut to 112.
+            CollectionAssert.AreEqual(new[] { 100, 50, 88, 125, 163, 200, 163, 125, 88 }, sizes);
         }
     }
 }

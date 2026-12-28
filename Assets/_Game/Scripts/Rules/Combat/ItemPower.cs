@@ -33,6 +33,11 @@ namespace Arcanum.Runtime.Combat
             return complexity > 0 ? scaled : value - scaled;
         }
 
+        /// <summary>item_aptitude_crit_failure_chance (0x461700): a technological item fails in the hands of
+        /// a magickal owner. Checked before the attack is rolled.</summary>
+        public static int MisfireChance(int complexity, int? ownerAptitude)
+            => complexity >= 0 || ownerAptitude == null || ownerAptitude.Value <= 0 ? 0 : -complexity * ownerAptitude.Value / 100;
+
         /// <summary>sub_461620 (0x461620): the resistance ratio a target's OPPOSING aptitude imposes on an
         /// item's effect — a tech-y target shrugs off a magick item (and vice versa), softened when the
         /// source leans the same way as the item. 0 when either side isn't a critter.</summary>

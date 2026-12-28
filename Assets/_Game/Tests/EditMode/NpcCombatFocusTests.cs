@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using Arcanum.Formats.Objects;
+using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
@@ -24,9 +25,8 @@ namespace Arcanum.Formats.Tests
             _randomState = Random.state;
             _root = new GameObject("Combat focus test");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            typeof(ArcanumSectorDemo).GetField("_worldState", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(_world, new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _actor = Body("actor", 0);
         }
 
@@ -119,6 +119,117 @@ namespace Arcanum.Formats.Tests
             peer.LeaderOid = pc.Oid;
             _world.RememberAttack(peer, follower, true);
             CollectionAssert.AreEqual(new[] { _actor.Oid }, follower.CombatMemory.Enemies);
+        }
+
+        [Test]
+        public void IdleOneTakesUpTheTroublesOfItsOwn()
+        {
+            WorldObject friend = Body("friend", 1), foe = Body("foe", 2);
+            _actor.Faction = friend.Faction = 7;
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+            Fight(friend, foe);
+            // Without a leader on either side the two "have the same leader" (0x4ADD4B), and nobody attacks its own party.
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+            foe.LeaderOid = Body("boss", 3).Oid;
+            Assert.AreSame(foe, _world.FindNearbyEnemy(_actor));
+            friend.NpcFlags &= ~CombatScriptCallbacks.FightingFlag;
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+            friend.CritterFlags |= WorldObject.OcfSurrendered;
+            friend.FleeingFromOid = foe.Oid;
+            Assert.AreSame(foe, _world.FindNearbyEnemy(_actor));
+            friend.CritterFlags &= ~WorldObject.OcfSurrendered;
+            friend.IsDead = true;
+            foe.LeaderOid = null; // the killer of a friend is taken whoever leads it
+            Assert.AreSame(foe, _world.FindNearbyEnemy(_actor));
+            _actor.Faction = 8;
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+        }
+
+        [Test]
+        public void OneWhoFightsOrFleesDoesNotTalkAndOneWhoGaveUpDoes()
+        {
+            Assert.IsFalse(AiKos.IsAtOdds(_actor));
+            _actor.NpcFlags |= CombatScriptCallbacks.FightingFlag;
+            Assert.IsTrue(AiKos.IsAtOdds(_actor));
+            _actor.CritterFlags |= WorldObject.OcfSurrendered; // comes before the fight in ai_danger_source
+            Assert.IsFalse(AiKos.IsAtOdds(_actor));
+            _actor.CritterFlags |= WorldObject.OcfFleeing;
+            Assert.IsTrue(AiKos.IsAtOdds(_actor));
+        }
+
+        [Test]
+        public void KillerOnSightTakesTheNearestStrangerAndTheOthersLeaveCalmOnesAlone()
+        {
+            WorldObject calm = Body("calm", 2), kin = Body("kin", 1);
+            _actor.Faction = kin.Faction = 7;
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+            _actor.NpcFlags |= AiKos.OnfKos;
+            Assert.AreSame(calm, _world.FindNearbyEnemy(_actor));
+            WorldObject closer = Body("closer", 1);
+            Assert.AreSame(closer, _world.FindNearbyEnemy(_actor));
+            _actor.NpcFlags |= AiKos.OnfKosOverride;
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+            _actor.NpcFlags &= ~AiKos.OnfKosOverride;
+            _actor.NameIndex = 6719; // the clockwork decoy
+            Assert.IsNull(_world.FindNearbyEnemy(_actor));
+        }
+
+        [Test]
+        public void FightEndsWalkAndNoneBeginsInIt()
+        {
+            _world.ScriptedMover(_actor).Go(_world, _actor, _world.RenderPixelsPerUnit, new Vector2Int(5, 0), false,
+                new List<Vector2Int> { new Vector2Int(1, 0), new Vector2Int(2, 0) });
+            Assert.IsTrue(_world.ScriptedMover(_actor).IsMoving);
+            Fight(_actor, Body("enemy", 3));
+            Assert.IsFalse(_world.ScriptedMover(_actor).IsMoving);
+            _world.ActionMoveTo(_actor, 9, 9, false);
+            Assert.IsFalse(_world.ScriptedMover(_actor).enabled);
+        }
+
+        [TestCase(0, 9, 9, true)]
+        [TestCase(0, 1, 0, true)]    // one step is a walk as well
+        [TestCase(0, 0, 0, false)]   // there already
+        [TestCase(0x20, 9, 9, false)] // OCF_STUNNED
+        public void AScriptOrdersAWalkOnlyOfWhoCanAct(int critterFlags, int x, int y, bool isWalking)
+        {
+            _actor.Tile = Vector2Int.zero;
+            _actor.CritterFlags |= critterFlags;
+            ScriptedMoveController walk = _world.ScriptedMover(_actor);
+            walk.enabled = false;
+            _world.ActionMoveTo(_actor, x, y, false);
+            Assert.AreEqual(isWalking, walk.enabled);
+        }
+
+        [TestCase(0, 0, true)]
+        [TestCase(WorldObject.OcfFleeing, 0, false)]
+        [TestCase(WorldObject.OcfSurrendered, 0, false)]
+        [TestCase(ArcanumSectorDemo.OcfSleeping, 0, false)]
+        [TestCase(0, WorldObject.OnfNoAttack, false)]
+        [TestCase(0x20, 0, false)] // OCF_STUNNED
+        [TestCase(0, MonsterGenerators.Generator, false)]
+        public void OnlyOneAtPeaceTakesUpTheTroublesOfItsOwn(int flags, int npcFlags, bool joins)
+        {
+            const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+            WorldObject player = Body("player", 20, ObjectType.Pc), friend = Body("friend", 1), foe = Body("foe", 2);
+            typeof(ArcanumSectorDemo).GetField("_playerObject", Hidden).SetValue(_world, player);
+            typeof(ArcanumSectorDemo).GetField("_localPlayer", Hidden).SetValue(_world, new LocalPlayer { Character = new PlayerCharacter(player, CritterStats.Default()) });
+            _actor.Faction = friend.Faction = 7;
+            foe.LeaderOid = Body("boss", 3).Oid;
+            Fight(friend, foe);
+            _actor.CritterFlags |= flags;
+            _actor.NpcFlags |= npcFlags;
+            typeof(ArcanumSectorDemo).GetMethod("ConsiderKos", Hidden).Invoke(_world, new object[] { _actor, player.Tile });
+            NpcCombatant.TryGet(_actor, out NpcCombatant brain);
+            Assert.AreEqual(joins, (bool)brain);
+            Assert.AreSame(joins ? foe : null, brain ? brain.CurrentTarget : null);
+        }
+
+        // The brain reports itself when it is switched on, which nothing here ever is.
+        private void Fight(WorldObject who, WorldObject whom)
+        {
+            var brain = who.gameObject.AddComponent<NpcCombatant>();
+            brain.Init(_world, _world.RenderPixelsPerUnit, whom, considerFlight: false);
+            ((IFighterWorld)_world).TrackCombatant(brain, true);
         }
 
         [Test]

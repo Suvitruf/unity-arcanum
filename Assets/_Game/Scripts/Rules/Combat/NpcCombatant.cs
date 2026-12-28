@@ -28,8 +28,10 @@ namespace Arcanum.Runtime.Combat
         private float _clipMoveSpeed;
         private System.Func<int, int, bool> _isWalkable;
         private int _lastDecisionHp;
-        private ArcanumSectorDemo _world;
+        private IFighterWorld _world;
         private WorldObject _self;
+
+        internal WorldObject Body => _self;
         private Critter _critter;
         private WorldObject _target;
         private Critter _targetCritter;
@@ -40,7 +42,7 @@ namespace Arcanum.Runtime.Combat
         private Vector2Int _prevTile;
         private bool _stepStarted;
         private readonly List<Vector2Int> _path = new List<Vector2Int>();
-        private int _facing = 3, _clipAnim = -1, _clipFacing = -1;
+        private int _clipAnim = -1, _clipFacing = -1;
         private bool _weaponActionPending;
         private float _nextMagicDecision, _nextFocusCheck, _nextMovementDecision;
         internal const int BackingOff = 0x10000000;
@@ -67,9 +69,18 @@ namespace Arcanum.Runtime.Combat
                     if (target == _target || ((_self.SpellFlags & FollowerRules.MindControlled) == 0
                         && CombatGeometry.TileDistance(CurrentTile(), TargetTile) <= _world.AiParamsFor(_self).Values[4])) return;
                 }
-                else if (target != _target && _world.ChooseCombatTarget(_self, _target, target) == _target) return;
+                else if (target != _target && _world.ChooseCombatTarget(_self, _target, target) == _target)
+                {
+                    // sub_4AA620. A surrendered NPC that rejects this attacker still cries out and runs from it.
+                    if (_self.HasSurrendered)
+                    {
+                        if (CombatStats.CanAct(_critter)) CombatScriptCallbacks.World.StartedFleeing(_self, target);
+                        SetDanger(target, true);
+                    }
+                    return;
+                }
             }
-            SetDanger(target, target && _world && _world.ShouldFlee(_self, target));
+            SetDanger(target, target && HasWorld && _world.ShouldFlee(_self, target));
         }
 
         internal void CheckMoraleAfterDamage()
@@ -98,7 +109,7 @@ namespace Arcanum.Runtime.Combat
             if (target && _anim) _world.BeginNpcAction(_self, _anim);
             // ai.c:1661 — an NPC that turns to flee cries out, unless it was already fleeing or had surrendered.
             if (flee && (_self.CritterFlags & (WorldObject.OcfFleeing | WorldObject.OcfSurrendered)) == 0)
-                CombatScriptCallbacks.StartedFleeing?.Invoke(_self, target);
+                CombatScriptCallbacks.World.StartedFleeing(_self, target);
             _world.RecordCombatAction(_self, target ? (flee ? "flee" : "focus") : "disengage", target, target ? target.Tile : _self.Tile);
             _target = target;
             _targetCritter = target ? target.EnsureCritter() : null;
@@ -127,16 +138,16 @@ namespace Arcanum.Runtime.Combat
 
         public void RefreshArt()
         {
-            int animation = _clipAnim < 0 || _clipAnim == ArcanumSectorDemo.ConcealAnim ? AnimStand : _clipAnim;
+            int animation = _clipAnim < 0 || _clipAnim == Concealment.Anim ? AnimStand : _clipAnim;
             _clipAnim = -1;
-            if (_world && _self && _anim) SetClip(animation);
+            if (HasWorld && _self && _anim) SetClip(animation);
         }
 
         public void RefreshEquipment()
         {
             if (!_self) return;
             _weapon = WeaponResolver.For(_self, Weapon.Unarmed());
-            if (_world) _self.ArtId = CombatAnim.WieldArt(_self, _world,
+            if (HasWorld) _self.ArtId = CombatAnim.WieldArt(_self, _world,
                 (_self.CritterFlags & CombatScriptCallbacks.CombatModeFlag) != 0);
             RefreshArt();
         }
@@ -151,7 +162,7 @@ namespace Arcanum.Runtime.Combat
             Reposition();
         }
 
-        public void Init(ArcanumSectorDemo world, float ppu, WorldObject target = null, bool panic = false, bool considerFlight = true)
+        public void Init(IFighterWorld world, float ppu, WorldObject target = null, bool panic = false, bool considerFlight = true)
         {
             _world = world; _ppu = ppu;
             _isWalkable = world.IsWalkable;
@@ -179,20 +190,21 @@ namespace Arcanum.Runtime.Combat
         /// bought a spell through its auto-level scheme).</summary>
         public void ReseedSpells() => _world.LearnNpcSpells(_self);
 
+        // Null before Init, and gone a moment before its creatures when the game ends.
+        private bool HasWorld => _world != null && _world.IsThere;
+
         private void OnEnable()
         {
-            if (_world) _world.TrackCombatant(this, true);
-            if (_self) _self.ActiveCombatant = this;
+            if (HasWorld && _self) _world.TrackCombatant(this, true);
         }
 
         // Leaving combat — including dying, DropDead disables the brain first — sheathes the weapon
         // (engine combat.c: deactivating combat mode sets NO_WEAPON/no-shield before any death anim).
         private void OnDisable()
         {
-            if (_world) _world.TrackCombatant(this, false);
-            if (_self && _self.ActiveCombatant == this) _self.ActiveCombatant = null;
-            if (_self && _world)
+            if (_self && HasWorld)
             {
+                _world.TrackCombatant(this, false);
                 _self.ArtId = CombatAnim.WieldArt(_self, _world, combatMode: false);
                 _clipAnim = -1;
             }
@@ -200,7 +212,7 @@ namespace Arcanum.Runtime.Combat
 
         private void Update()
         {
-            if (!_world || !_self || _self.IsDead) { enabled = false; return; }
+            if (!HasWorld || !_self || _self.IsDead) { enabled = false; return; }
 
             if (_world.IsChangingMap) return;
             CombatManager cm = _world.Combat;
@@ -219,8 +231,7 @@ namespace Arcanum.Runtime.Combat
                 if (!_self || !enabled || cm.Current != _critter) return;
             }
 
-            // Stunned / knocked down / unconscious → can't act (ticked every frame, even mid-swing).
-            _critter.Status.Tick(Time.deltaTime);
+            // Stunned / knocked down / unconscious → can't act (ArcanumSectorDemo.Falls counts it down).
             if (!CombatStats.CanAct(_critter))
             { Stand(); if (tb && cm.Current == _critter) cm.EndTurn(); return; }
 
@@ -266,12 +277,6 @@ namespace Arcanum.Runtime.Combat
                 Retreat(playerTile);
                 if (tb && !_world.IsCastingSpell(_critter) && cm.Current == _critter && cm.Ap(_critter) <= 0) cm.EndTurn();
                 return;
-            }
-
-            if (_weapon.UsesAmmo && !Ammunition.Has(_self, _weapon))
-            {
-                _self.NpcFlags |= 0x0A000080; // ai_switch_weapon requests a new weapon and ammunition.
-                _weapon = Weapon.Unarmed();
             }
 
             if (decide)
@@ -362,7 +367,7 @@ namespace Arcanum.Runtime.Combat
                 _path.Clear();
                 _stepStarted = false;
                 Vector2Int tile = action.Target == _target ? TargetTile : action.Target.Tile;
-                if (action.Target != _self) _facing = IsoProjection.DirFromDelta(tile.x - CurrentTile().x, tile.y - CurrentTile().y);
+                if (action.Target != _self) _self.Facing = IsoProjection.DirFromDelta(tile.x - CurrentTile().x, tile.y - CurrentTile().y);
                 SetClip(AnimStand);
                 _nextMagicDecision = Time.time + _world.NpcDecisionDelay(_self);
             }
@@ -378,7 +383,7 @@ namespace Arcanum.Runtime.Combat
                 return;
             }
             _path.Clear();
-            _facing = IsoProjection.DirFromDelta(TargetTile.x - CurrentTile().x, TargetTile.y - CurrentTile().y);
+            _self.Facing = IsoProjection.DirFromDelta(TargetTile.x - CurrentTile().x, TargetTile.y - CurrentTile().y);
             SetClip(AnimStand);
 
             CombatManager cm = _world.Combat;
@@ -387,7 +392,7 @@ namespace Arcanum.Runtime.Combat
                 && (weapon.SourceItem.ItemFlags & 0x20) == 0;
             if (!throwsItem && !cm.CanSpend(_critter, CombatAction.AttackCost(weapon, _critter))) { WaitForNextTurn(); return; }
             _weaponActionPending = true;
-            if (_world.TryWeaponAttack(_self, playerObj, weapon, _anim, _facing,
+            if (_world.TryWeaponAttack(_self, playerObj, weapon, _anim, _self.Facing,
                 onDone: () => _weaponActionPending = false, canRepeat: () => CurrentTarget == playerObj && !Panicked && _world.ValidCombatFocus(_self, playerObj)))
                 _scriptDecisionPending = true;
             else
@@ -438,7 +443,7 @@ namespace Arcanum.Runtime.Combat
                 return;
             }
             _stepStarted = true;
-            _facing = IsoProjection.DirFromDelta(t.x - _prevTile.x, t.y - _prevTile.y);
+            _self.Facing = IsoProjection.DirFromDelta(t.x - _prevTile.x, t.y - _prevTile.y);
             SetClip(gait);
 
             Vector2 delta = new Vector2(t.x - _pos.x, t.y - _pos.y);
@@ -453,7 +458,6 @@ namespace Arcanum.Runtime.Combat
                 if (_path.Count == 0) _scriptDecisionPending = true;
                 _self.Tile = t;
                 Reposition();
-                _world.NotifyFootstep(_self, t);
                 movement.FinishStep(t, this);
                 return;
             }
@@ -496,8 +500,8 @@ namespace Arcanum.Runtime.Combat
             {
                 _fleeSourceTile = danger;
                 Vector2Int away = here - danger;
-                _facing = IsoProjection.LocationRot(away.x, away.y);
-                _fleeGoal = danger + IsoProjection.DirDelta[_facing] * FleeRange;
+                _self.Facing = IsoProjection.LocationRot(away.x, away.y);
+                _fleeGoal = danger + IsoProjection.DirDelta[_self.Facing] * FleeRange;
                 if (CombatGeometry.TileDistance(here, danger) > FleeRange)
                 {
                     FinishGoal();
@@ -534,8 +538,29 @@ namespace Arcanum.Runtime.Combat
             if (cm.TurnBasedActive && cm.Current == _critter) cm.EndTurn();
             if (!_self || _self.IsDead || !enabled || (_target && !Panicked)) return;
             _world.ReleaseCombatant(_self);
+            Retire();
+        }
+
+        // Destroyed at the end of the frame. Until then Unity still finds it, and one who is hit in this very frame
+        // would get back a brain that is gone in the next.
+        private bool _isRetired;
+
+        internal void Retire()
+        {
+            _isRetired = true;
             enabled = false;
             Destroy(this);
+        }
+
+        /// <summary>The combat brain of <paramref name="body"/>, enabled or not, without one that is being destroyed.</summary>
+        internal static bool TryGet(Component body, out NpcCombatant brain)
+        {
+            if (!body.TryGetComponent(out brain)) return false;
+            if (!brain._isRetired) return true;
+            brain = null;
+            foreach (NpcCombatant other in body.GetComponents<NpcCombatant>())
+                if (!other._isRetired) brain = other;
+            return brain;
         }
 
         private void Stand() { _path.Clear(); SetClip(AnimStand); }
@@ -544,22 +569,17 @@ namespace Arcanum.Runtime.Combat
 
         private void SetClip(int anim)
         {
-            if (anim == AnimStand) anim = ArcanumSectorDemo.StandAnimOf(_self);
-            if (anim == _clipAnim && _facing == _clipFacing) return;
-            uint artId = CritterArtResolver.WithAnimRotation(_self.ArtId, anim, _facing);
+            if (anim == AnimStand) anim = Concealment.StandAnimOf(_self);
+            if (anim == _clipAnim && _self.Facing == _clipFacing) return;
+            uint artId = CritterArtResolver.WithAnimRotation(_self.ArtId, anim, _self.Facing);
             // Walk art ships only for the sheathed pose; the resolvers' missing-art table (name.c
             // fix_missing_art) substitutes it, so the art id keeps its weapon.
             if (!_world.TryLoadCombatAnim(artId, out Sprite[] frames, out float fps, out ArtFrame[] motion)) return;
-            _clipMoveSpeed = CritterMovement.Speed(motion, fps, _facing, MoveSpeed);
+            _clipMoveSpeed = CritterMovement.Speed(motion, fps, _self.Facing, MoveSpeed);
             _anim.SetClip(frames, fps, artId: artId);
-            _clipAnim = anim; _clipFacing = _facing;
+            _clipAnim = anim; _clipFacing = _self.Facing;
         }
 
-        private void Reposition()
-        {
-            transform.localPosition = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
-            int gx = Mathf.RoundToInt(_pos.x), gy = Mathf.RoundToInt(_pos.y);
-            _self.SortAt((gx + gy) * 2 + 1);
-        }
+        private void Reposition() => DrawOrder.Put(_self, _pos, _ppu, _world.World);
     }
 }

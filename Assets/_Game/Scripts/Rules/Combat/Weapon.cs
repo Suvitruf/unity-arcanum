@@ -35,12 +35,23 @@ namespace Arcanum.Runtime.Combat
         public int MaterialId;       // OBJ_F_MATERIAL — the melee-matrix hit-sound class
         public int Weight;           // OBJ_F_ITEM_WEIGHT — heavy-metal sound demotion threshold
         public bool IsUnarmed;
+        public bool MagicSuppressed; // the target's opposite aptitude cancelled the magick for this blow
         public WorldObject SourceItem; // exact wielded instance for weapon script attachment points
 
         /// <summary>Needs ammo items to fire (bows/guns; thrown weapons and melee don't).</summary>
         public bool UsesAmmo => AmmoType != 10000;
 
         public bool IsRanged => Range > 1;
+
+        /// <summary>This weapon for a blow whose magick the target cancelled (combat flag 0x20000): no
+        /// magickal bonus to hit, to critical chances or to damage.</summary>
+        public Weapon WithoutMagic()
+        {
+            var plain = (Weapon)MemberwiseClone();
+            plain.MagicSuppressed = true;
+            if (SourceItem && SourceItem.WeaponData != null) plain.BonusToHit = SourceItem.WeaponData.BonusToHit;
+            return plain;
+        }
 
         /// <summary>Bare hands: melee, range 1, baseline 1–5 normal and fatigue damage.</summary>
         public static Weapon Unarmed()

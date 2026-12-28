@@ -8,8 +8,9 @@ namespace Arcanum.Runtime.Saves
     {
         [JsonProperty] public string ActorOid, ImpactOid;
         [JsonProperty] public int StartX, StartY, LandingX, LandingY, Range, Sample, CurrentX, CurrentY;
-        [JsonProperty] public bool Miss, Critical, Preparing, OnTarget, TestEdges;
-        [JsonProperty] public float Progress;
+        [JsonProperty] public bool Miss, Critical, Preparing, OnTarget, TestEdges, Fumble;
+        [JsonProperty] public int Location; // HitLocation
+        [JsonProperty] public uint DamageFlags;
         [JsonProperty] public int PreviousSlot = -1;
 
         public ThrownItemRecord Clone() => (ThrownItemRecord)MemberwiseClone();

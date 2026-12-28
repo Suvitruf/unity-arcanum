@@ -22,8 +22,8 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("Follower combat fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            typeof(ArcanumSectorDemo).GetField("_worldState", Instance).SetValue(_world, new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _leader = Actor("leader", ObjectType.Pc);
             typeof(ArcanumSectorDemo).GetField("_playerObject", Instance).SetValue(_world, _leader);
             _follower = Follows(Actor("follower"), _leader);
@@ -174,6 +174,56 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(0, ally.NpcFlags & NpcCombatant.BackingOff);
             check.Invoke(_world, null);
             Assert.IsFalse(_world.Combat.CombatActive);
+        }
+
+        [Test]
+        public void SentAwayInAFightFightsOnAndDoesNotTalk()
+        {
+            WorldObject ally = _follower.GetComponent<WorldObject>();
+            _follower.ConsiderCombatTarget(_enemy);
+            _world.DisbandFollower((NpcCharacter)ally.Critter);
+            Assert.IsFalse(ally.IsFollower);
+            Assert.AreNotEqual(0, ally.NpcFlags & CombatScriptCallbacks.FightingFlag);
+            Assert.AreSame(_enemy, ally.GetComponent<NpcCombatant>().CurrentTarget);
+            CollectionAssert.Contains(_world.Combat.Fighters, ally.Critter);
+            Assert.AreEqual(2, _world.AiCanSpeak(ally, false), "AI_SPEAK_COMBAT");
+        }
+
+        [Test]
+        public void SentAwayWithoutAnEnemyLeavesTheFightOfTheParty()
+        {
+            WorldObject ally = _follower.GetComponent<WorldObject>();
+            _world.Combat.Join(_leader.Critter);
+            _world.Combat.Join(ally.Critter);
+            _world.Combat.Join(_enemy.Critter);
+            _world.DisbandFollower((NpcCharacter)ally.Critter);
+            CollectionAssert.DoesNotContain(_world.Combat.Fighters, ally.Critter);
+            Assert.AreEqual(0, _world.AiCanSpeak(ally, false), "AI_SPEAK_OK");
+        }
+
+        [Test]
+        public void WhoIsInTheMiddleOfABlowOrOnTheGroundDoesNotTalk()
+        {
+            const int ok = 0, engaged = 3;
+            WorldObject ally = _follower.GetComponent<WorldObject>();
+            var texture = new Texture2D(2, 2);
+            var picture = Sprite.Create(texture, new Rect(0, 0, 2, 2), Vector2.zero);
+            Sprite[] frames = { picture, picture, picture };
+            SpriteFrameAnimator body = ally.GetComponent<SpriteFrameAnimator>();
+            body.Init(frames, 10f, artId: 0u);
+            Assert.AreEqual(ok, _world.AiCanSpeak(ally, false), "standing");
+            Assert.IsTrue(body.Fidget(null));
+            Assert.AreEqual(ok, _world.AiCanSpeak(ally, false), "a fidget gives way");
+            body.PlayOnce(frames, 10f, null, actionFrame: 1);
+            Assert.AreEqual(engaged, _world.AiCanSpeak(ally, false), "a blow");
+            Assert.AreEqual(ok, _world.AiCanSpeak(ally, true), "asked without the look at what it does");
+            body.InterruptAttack();
+            body.Fall(frames, 10f, instant: true, posed: true);
+            Assert.AreEqual(ok, _world.AiCanSpeak(ally, false), "a pose");
+            body.Fall(frames, 10f, instant: true);
+            Assert.AreEqual(engaged, _world.AiCanSpeak(ally, false), "knocked down");
+            Object.DestroyImmediate(picture);
+            Object.DestroyImmediate(texture);
         }
 
         [Test]

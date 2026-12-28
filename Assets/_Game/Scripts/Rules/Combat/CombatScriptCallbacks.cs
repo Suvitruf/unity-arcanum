@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
@@ -11,32 +10,24 @@ namespace Arcanum.Runtime.Combat
     {
         public const int FightingFlag = 0x1;
         public const int CombatModeFlag = 0x40000;
-        public static Func<WorldObject, WorldObject, Sap, WorldObject, bool> Execute;
-        public static Action<WorldObject> ProcessAi;
-        public static Func<WorldObject, bool> IsLocalPlayer;
 
-        /// <summary>A critter's health just fell below a fifth (combat.c:1774: the ratio was at least 20 %
-        /// before the damage and is under it now) — a follower of a PC says so.</summary>
-        public static Action<WorldObject> NearDeath;
-        public static Func<WorldObject, WorldObject, bool> WeaponHitVisual;
-        public static Action<WorldObject, WorldObject, Weapon> ItemHit;
-        public static Action<WorldObject, WorldObject, uint> EquipmentEvent;
+        private static ICombatWorld _world = NoCombatWorld.Instance;
+
+        /// <summary>The world the blows fall in. The running game sets it while a session lasts.</summary>
+        public static ICombatWorld World
+        {
+            get => _world;
+            set => _world = value ?? NoCombatWorld.Instance;
+        }
+
         public const uint ParentStunned = 0x04000000, ParentGoingUnconscious = 0x08000000;
         public const uint TargetGoingUnconscious = 0x00080000, ParentDying = 0x00100000, ParentAttacking = 0x00400000;
-
-        /// <summary>An attack by a PC was a critical hit (false) or a critical miss (true) on the target
-        /// (combat_process_taunts, 0x4B6B90) — one of the PC's followers may comment.</summary>
-        public static Action<WorldObject, WorldObject, bool> PcCritical;
-
-        /// <summary>An NPC that was neither fleeing nor surrendered has just started to flee from the
-        /// second object (ai.c:1661) — it cries out.</summary>
-        public static Action<WorldObject, WorldObject> StartedFleeing;
 
         public const int NearDeathPercent = 20; // combat.c:1785
         private static bool _takingDamage;
 
         public static bool Run(WorldObject triggerer, WorldObject attachee, Sap sap, WorldObject extra = null)
-            => !attachee || Execute == null || Execute(triggerer, attachee, sap, extra);
+            => !attachee || World.RunScript(triggerer, attachee, sap, extra);
 
         /// <summary>combat.c:1420: one process-wide guard suppresses recursive damage scripts, while
         /// the nested damage itself still happens. A skipped default vetoes the outer damage only.</summary>
@@ -48,8 +39,8 @@ namespace Arcanum.Runtime.Combat
             finally { _takingDamage = false; }
         }
 
-        /// <summary>combat.c:1510: worn armor receives critical damage notification with its wearer
-        /// as EXTRA_OBJECT; armor-script return values do not cancel the wearer's damage.</summary>
+        /// <summary>Retail 0x4B479A: worn armor hears of a critical hit on its wearer, who is
+        /// EXTRA_OBJECT (arcanum-ce shows the TAKING_DAMAGE point there); armor-script return values do not cancel the wearer's damage.</summary>
         public static void CriticalArmorDamage(WorldObject attacker, WorldObject target)
         {
             if (!target || target.Inventory == null) return;
@@ -57,7 +48,7 @@ namespace Arcanum.Runtime.Combat
             for (int slot = 1000; slot <= 1008; slot++)
                 foreach (WorldObject item in worn)
                     if (item && item.Type == ObjectType.Armor && item.InvLocation == slot)
-                        Run(attacker, item, Sap.TakingDamage, target);
+                        Run(attacker, item, Sap.CriticalHit, target);
         }
 
         /// <summary>combat.c:736/1000: weapon HIT/MISS and CRITICAL_* use attacker as triggerer and
@@ -65,7 +56,7 @@ namespace Arcanum.Runtime.Combat
         public static void AttackResolved(WorldObject attacker, WorldObject target, WorldObject weapon,
             bool hit, bool critical)
         {
-            if (!hit && target && target.Type == ObjectType.Npc) ProcessAi?.Invoke(target);
+            if (!hit && target && target.Type == ObjectType.Npc) World.ProcessAi(target);
             if (weapon)
             {
                 Run(attacker, weapon, hit ? Sap.Hit : Sap.Miss, target);
@@ -114,7 +105,7 @@ namespace Arcanum.Runtime.Combat
         /// <summary>combat.c:3270: only non-local-player subturns run END, with self as triggerer.</summary>
         public static void EndSubturn(WorldObject actor)
         {
-            if (!actor || (IsLocalPlayer?.Invoke(actor) ?? actor.Type == ObjectType.Pc)) return;
+            if (!actor || World.IsLocalPlayer(actor)) return;
             Run(actor, actor, Sap.EndCombat);
         }
     }

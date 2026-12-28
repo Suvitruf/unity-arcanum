@@ -15,10 +15,10 @@ namespace Arcanum.Runtime.World
 
         private void CollectTurnActors(List<Critter> actors)
         {
-            if (!_playerObject || _worldState == null || LocalCritter == null) return;
-            _worldState.TrackPlayerSector(_playerObject, PlayerTile);
+            if (!_playerObject || _map.State == null || LocalCritter == null) return;
+            _map.State.TrackPlayerSector(_playerObject, PlayerTile);
             int radius = System.Math.Max(10, LocalCritter.Stats.Effective(Stat.Perception) / 2 + 5);
-            _worldState.CollectTurnActors(PlayerTile, radius, actors);
+            _map.State.CollectTurnActors(PlayerTile, radius, actors);
         }
 
         private void CompletedCombatRound()
@@ -28,7 +28,7 @@ namespace Arcanum.Runtime.World
         }
 
         private static bool HasCombatController(WorldObject body)
-            => (body.TryGetComponent(out NpcCombatant enemy) && enemy.isActiveAndEnabled)
+            => (NpcCombatant.TryGet(body, out NpcCombatant enemy) && enemy.isActiveAndEnabled)
                 || (body.TryGetComponent(out FollowerController follower) && follower.isActiveAndEnabled);
 
         private void OnTurnStarted(Critter actor)
@@ -65,7 +65,7 @@ namespace Arcanum.Runtime.World
             if (Combat.Current == actor) Combat.EndTurn();
         }
 
-        public void WireCombatScriptCallbacks()
+        private void WireCombat()
         {
             Combat.LocalPlayer = () => LocalCritter;
             Combat.CollectNearby = CollectTurnActors;
@@ -73,29 +73,6 @@ namespace Arcanum.Runtime.World
             Combat.RoundElapsed = CompletedCombatRound;
             Combat.TurnStarted -= OnTurnStarted;
             Combat.TurnStarted += OnTurnStarted;
-            CombatScriptCallbacks.Execute = RunAttachedScript;
-            CombatScriptCallbacks.ProcessAi = ProcessCombatAiCycle;
-            CombatScriptCallbacks.IsLocalPlayer = IsLocalCombatPlayer;
-            CombatScriptCallbacks.WeaponHitVisual = PlayWeaponHitVisual;
-            CombatScriptCallbacks.ItemHit = NotifySpellHit;
-            CombatScriptCallbacks.EquipmentEvent = NotifyWornItems;
-            CombatScriptCallbacks.NearDeath = SayNearDeath;
-            CombatScriptCallbacks.PcCritical = TauntPcCritical;
-            CombatScriptCallbacks.StartedFleeing = CryOutFleeing;
-        }
-
-        public void ClearCombatScriptCallbacks()
-        {
-            Combat.TurnStarted -= OnTurnStarted;
-            if (CombatScriptCallbacks.Execute == RunAttachedScript) CombatScriptCallbacks.Execute = null;
-            if (CombatScriptCallbacks.ProcessAi == ProcessCombatAiCycle) CombatScriptCallbacks.ProcessAi = null;
-            if (CombatScriptCallbacks.IsLocalPlayer == IsLocalCombatPlayer) CombatScriptCallbacks.IsLocalPlayer = null;
-            if (CombatScriptCallbacks.WeaponHitVisual == PlayWeaponHitVisual) CombatScriptCallbacks.WeaponHitVisual = null;
-            if (CombatScriptCallbacks.ItemHit == NotifySpellHit) CombatScriptCallbacks.ItemHit = null;
-            if (CombatScriptCallbacks.EquipmentEvent == NotifyWornItems) CombatScriptCallbacks.EquipmentEvent = null;
-            if (CombatScriptCallbacks.NearDeath == SayNearDeath) CombatScriptCallbacks.NearDeath = null;
-            if (CombatScriptCallbacks.PcCritical == TauntPcCritical) CombatScriptCallbacks.PcCritical = null;
-            if (CombatScriptCallbacks.StartedFleeing == CryOutFleeing) CombatScriptCallbacks.StartedFleeing = null;
         }
 
         private const int NearDeathRange = 5500;    // dialog_copy_npc_near_death_msg
@@ -112,13 +89,13 @@ namespace Arcanum.Runtime.World
         }
 
         // combat_process_taunts (0x4B6B90) + ai_npc_witness_pc_critical (0x4AE9E0): with the Combat Taunts
-        // option, a PC's critical hit or critical miss on anyone outside its own party is commented on —
+        // option, a PC's critical hit outside its own party or a melee fumble is commented on —
         // half the time, by one direct follower picked at random (forced ones included), and only if
         // the one picked is in a state to act. There is no second pick.
         private void TauntPcCritical(WorldObject attacker, WorldObject target, bool isMiss)
         {
             if (!Gameplay.CombatTaunts || attacker != _playerObject || !target) return;
-            if (FollowerRules.PcLeader(target, FindNpcLeader) == attacker) return;
+            if (!isMiss && FollowerRules.PcLeader(target, FindNpcLeader) == attacker) return;
             if (UnityEngine.Random.Range(1, 3) == 1) return;
             var followers = new List<WorldObject>(DirectFollowersOf(attacker));
             if (followers.Count == 0) return;
@@ -129,8 +106,6 @@ namespace Arcanum.Runtime.World
         private void CryOutFleeing(WorldObject npc, WorldObject danger)
             => FloatFollowerLine(npc, FleeingRange, listener: danger ? danger : _playerObject);
 
-        private bool IsLocalCombatPlayer(WorldObject actor) => actor == _playerObject;
-
         /// <summary>The script portion of ai_process. Called by native heartbeat/decision boundaries,
         /// surviving damage, and misses; it is deliberately independent of the render-frame loop.</summary>
         public void ProcessCombatAiCycle(WorldObject actor) => ProcessCombatAiCycle(actor, false);
@@ -138,6 +113,13 @@ namespace Arcanum.Runtime.World
         private void ProcessCombatAiCycle(WorldObject actor, bool allowHealing)
         {
             if (!actor || actor.Type != ObjectType.Npc || (_playerObject && _playerObject.Off)) return;
+            if (actor == _dialogWith)
+            {
+                // sub_4A8570 (0x4A8570). The same question that lets a talk begin (AiCanSpeak), so none is opened and
+                // closed at once.
+                if (AiKos.IsAtOdds(actor) && !_dialogStartsFight) CloseConversation();
+                return;
+            }
             if ((actor.NpcFlags & WorldObject.OnfDemaintainSpells) != 0)
             {
                 WorldObject leader = FindNpcLeader(actor);
@@ -147,12 +129,12 @@ namespace Arcanum.Runtime.World
                     Character.Casting.Maintenance?.EndAll(actor.Critter);
                 }
             }
-            NpcCombatant hostile = actor.ActiveCombatant;
-            FollowerController follower = hostile ? null : actor.FollowerMovement;
+            NpcCombatant hostile = _controllers.FighterOf(actor);
+            FollowerController follower = hostile ? null : _controllers.FollowerOf(actor);
             WorldObject dangerSource = hostile ? hostile.CurrentTarget : follower ? follower.CurrentTarget : null;
             // The heartbeat handles idle requests. A combat goal refreshes its cached weapon itself.
             if (allowHealing && !hostile && !dangerSource && (actor.NpcFlags & (CheckWield | CheckWeapon)) != 0
-                && !actor.Off && (actor.ObjectFlags & 0x100u) == 0 && !IsAsleep(actor) && !IsGenerator(actor)
+                && !actor.Off && (actor.ObjectFlags & 0x100u) == 0 && !Interaction.IsAsleep(actor) && !IsGenerator(actor)
                 && CombatStats.CanAct(actor.EnsureCritter()))
             {
                 CheckNpcWield(actor, null);
@@ -161,7 +143,7 @@ namespace Arcanum.Runtime.World
             CombatScriptCallbacks.AiCycle(actor, dangerSource,
                 Combat.TurnBasedActive);
             if (hostile && hostile.enabled && actor && !actor.IsDead) hostile.CheckMoraleAfterDamage();
-            if (!allowHealing || dangerSource || !actor || actor.IsDead || actor.Off || IsAsleep(actor)
+            if (!allowHealing || dangerSource || !actor || actor.IsDead || actor.Off || Interaction.IsAsleep(actor)
                 || IsNpcPickupPending(actor) || !Combat.IsTurn(actor.Critter)) return;
             if (CanOfferHealing(actor) && CombatStats.CanAct(actor.EnsureCritter())
                 && ChoosePatient(actor.Critter, false, out NpcMagicAction healing))
@@ -175,6 +157,7 @@ namespace Arcanum.Runtime.World
         {
             if (!actor || !RunAttachedScript(actor, actor, Sap.Heartbeat)) return false;
             ProcessCombatAiCycle(actor);
+            if (actor && actor.IsFollower && !actor.IsDead) ConsiderKos(actor, PlayerTile); // the others: UpdateAmbientTurn
             return actor && !actor.IsDead;
         }
 
@@ -182,7 +165,7 @@ namespace Arcanum.Runtime.World
         {
             if (npc.IsFollower && npc.TryGetComponent(out FollowerController follower))
                 follower.ConsiderCombatTarget(attacker, hitByLeader: attacker.Type == ObjectType.Pc && FindNpcLeader(npc) == attacker);
-            else if (npc.TryGetComponent(out NpcCombatant brain) && brain.isActiveAndEnabled)
+            else if (NpcCombatant.TryGet(npc, out NpcCombatant brain) && brain.isActiveAndEnabled)
                 brain.SetTarget(attacker);
             else
             {
@@ -197,17 +180,21 @@ namespace Arcanum.Runtime.World
             _sim?.Register(defender);
         }
 
-        private void RespondToAttack(WorldObject attacker, WorldObject victim, int soundRadius = 8, bool accidental = false)
+        // ai_attack (0x4A9650). isTold is its flag 2: a script sends the victim against the attacker, no blow has fallen.
+        internal void RespondToAttack(WorldObject attacker, WorldObject victim, int soundRadius = 8, bool accidental = false, bool isTold = false)
         {
             // ai_attack (ai.c:921): a sleeping target is woken first — before the test below, which a
             // sleeper's "not drawn" flag would otherwise fail.
-            if (attacker && victim && attacker != victim && IsAsleep(victim) && victim.Type == ObjectType.Npc) WakeUp(victim);
+            if (attacker && victim && attacker != victim && Interaction.IsAsleep(victim) && victim.Type == ObjectType.Npc) WakeUp(victim);
             if (!attacker || !victim || attacker == victim || victim.IsDead || victim.Off || victim.Invulnerable
                 || (victim.ObjectFlags & 0x400103u) != 0 || (victim.CritterFlags2 & 0x200u) != 0 || victim.NameIndex == 6719) return;
+            if (!_dialogStartsFight && victim == _dialogWith) CloseConversation();
             RevealAttacked(victim); // ai.c:957: the one attacked stops hiding, with its party
+            if (isTold && victim.Type != ObjectType.Npc) return;
             if (victim.Type == ObjectType.Npc)
             {
                 victim.NpcFlags &= ~(int)AiKos.OnfKosOverride;
+                if (attacker.Type == ObjectType.Pc || attacker.Type == ObjectType.Npc) TurnTo(victim, LiveTileOf(attacker)); // ai.c:985
                 RememberAttack(attacker, victim, accidental);
                 // ai.c:1027-1035: an NPC struck by a player that does not lead it thinks ten points less
                 // of an accident; of a real attack, no more than the figure at which its kind attacks on
@@ -240,7 +227,7 @@ namespace Arcanum.Runtime.World
                 if (!_dialogStartsFight && _hud && _hud.IsDialogOpen) _hud.HideDialog();
                 if (_party != null) foreach (Critter member in _party.Members) Combat.Join(member);
             }
-            if (!accidental) NotifyAttack(attacker, victim, soundRadius);
+            if (!accidental && !isTold) NotifyAttack(attacker, victim, soundRadius);
         }
 
         /// <summary>critter.c:715: a PC-attributed kill notifies their followers with the victim as

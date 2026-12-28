@@ -10,20 +10,24 @@ namespace Arcanum.Runtime.Combat
     /// </summary>
     public static class CombatAction
     {
-        public static System.Action<Critter, Critter> RetaliationKilled;
         public struct Outcome
         {
             public bool Hit;
             public bool Critical;
             public int Damage;
             public bool TargetDied;
-            public string Effect;   // crit status effect applied to the target (e.g. "stunned"), or null
         }
 
         public static Outcome Attack(Critter attacker, Critter target, Weapon weapon)
         {
             if (attacker == null || target == null || weapon == null || !CombatStats.CanAttack(attacker)) return default;
-            return ApplyAttack(attacker, target, weapon, CombatMath.ResolveAttack(attacker, target, weapon, rollDamage: false));
+            AttackResult strike = CombatMath.ResolveAttack(attacker, target, weapon, rollDamage: false);
+            if (!strike.Hit && strike.Critical)
+            {
+                CriticalRules.TurnOnAttacker(ref strike, attacker, weapon);
+                target = attacker;
+            }
+            return ApplyAttack(attacker, target, weapon, strike);
         }
 
         internal static Outcome ApplyAttack(Critter attacker, Critter target, Weapon weapon, AttackResult r)
@@ -31,27 +35,27 @@ namespace Arcanum.Runtime.Combat
             var outcome = new Outcome();
             outcome.Hit = r.Hit;
             outcome.Critical = r.Critical;
+            if (r.NoMagic) weapon = weapon.WithoutMagic();
             CombatScriptCallbacks.AttackResolved(attacker.Body, target.Body, weapon.SourceItem, r.Hit, r.Critical);
-            if (r.Critical && attacker is PlayerCharacter && attacker.Body && target.Body)
-                CombatScriptCallbacks.PcCritical?.Invoke(attacker.Body, target.Body, !r.Hit);
+            // combat_process_taunts: a blow that struck its own attacker is a miss worth a remark, critical or not.
+            if (r.Hit && (r.Critical || r.Fumble) && attacker is PlayerCharacter && attacker.Body && target.Body)
+                CombatScriptCallbacks.World.CriticalByPc(attacker.Body, target.Body, r.Fumble);
             if (r.Hit)
             {
                 // Native HIT/CRITTER_HITS scripts run before combat_calc_dmg, so a script's changes
                 // to strength/effects affect this strike rather than only the next one.
                 CombatMath.ComputeDamage(attacker, target, weapon, new CombatMath.AttackOptions
-                { AttackerDamageBonus = CombatStats.DamageBonus(attacker), BackstabDamage = r.BackstabDamage }, r.Critical,
+                { AttackerDamageBonus = CombatStats.DamageBonus(attacker), BackstabDamage = r.BackstabDamage },
                     (min, max) => Random.Range(min, max + 1), r.Damage);
                 ApplyUnarmedSpellBonus(attacker, weapon, r.Damage);
-                bool processed = CombatStats.TryApplyDamage(target, r.Damage, out outcome.Damage, attacker,
-                    critical: r.Critical, combatHit: true, weapon: weapon);
+                CombatStats.TryApplyDamage(target, r.Damage, out outcome.Damage, attacker,
+                    critical: r.Critical, combatHit: true, weapon: weapon, strike: r);
                 outcome.TargetDied = CombatStats.IsDead(target);
-                if (processed && r.Critical && !outcome.TargetDied)
-                    outcome.Effect = CombatStatus.ApplyCrit(target, r.Location, attacker); // stun/cripple/knockdown
                 if (!weapon.IsRanged && target.Body && (target.Body.SpellFlags & 0x10) != 0
                     && !(attacker.Body && (attacker.Body.SpellFlags & 0x10) != 0))
                 {
                     CombatStats.ApplyDamage(attacker, new[] { 0, 0, 0, 5, 0 }, target);
-                    if (CombatStats.IsDead(attacker)) RetaliationKilled?.Invoke(attacker, target);
+                    if (CombatStats.IsDead(attacker)) Casting.World.Killed(attacker, target);
                 }
             }
             return outcome;

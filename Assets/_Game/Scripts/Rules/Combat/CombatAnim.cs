@@ -17,8 +17,15 @@ namespace Arcanum.Runtime.Combat
     {
         private const int AnimAttack = 20;    // TIG_ART_ANIM_ATTACK
         private const int AnimFallDown = 7;    // TIG_ART_ANIM_FALL_DOWN — the collapse/corpse anim (filename letter 'a'+7='h')
+        private const int AnimDecapitation = 17, AnimSeveredLeg = 19;
         private const int AnimBlownOutChunk = 18; // TIG_ART_ANIM_BLOWN_OUT_CHUNK — the engine's missing-death-art default
         private const int WeaponUnarmed = 1;  // TIG_ART_WEAPON_TYPE_UNARMED (0 = NO_WEAPON, the sheathed pose)
+
+        /// <summary>Whether no new clip can start on the critter (<c>sub_42CB10</c>, retail 0x42CB10): it is
+        /// turned to stone, paralysed or stunned.</summary>
+        public static bool IsHeldStill(WorldObject critter)
+            => critter && ((critter.SpellFlags & 0x10000) != 0 || (critter.CritterFlags & 0x60) != 0
+                || critter.Critter?.Status.IsStunned == true);
 
         /// <summary>
         /// The art a critter wears for its combat state — ports item.c <c>sub_465020</c> (0x465020) +
@@ -27,7 +34,7 @@ namespace Arcanum.Runtime.Combat
         /// NO_WEAPON pose. Steps down to fists / the original art when the composed set doesn't ship
         /// (the engine's wield check refuses art that doesn't exist).
         /// </summary>
-        public static uint WieldArt(WorldObject critter, ArcanumSectorDemo world, bool combatMode)
+        public static uint WieldArt(WorldObject critter, IActorArt world, bool combatMode)
         {
             uint art = critter != null ? critter.ArtId : 0u;
             if (critter == null || world == null) return art;
@@ -56,18 +63,18 @@ namespace Arcanum.Runtime.Combat
         private static uint WithWield(uint art, int weapon, int shield)
             => (art & ~0xFu & ~(1u << 19)) | (uint)(weapon & 0xF) | ((uint)(shield & 1) << 19);
 
-        private static bool StandExists(ArcanumSectorDemo world, uint artId)
+        private static bool StandExists(IActorArt world, uint artId)
             => world.TryLoadCombatAnim(CritterArtResolver.WithAnimRotation(artId, 0, CritterArtResolver.RotationOf(artId)),
                 out _, out _);
 
         /// <summary>Starts an attack after its ART is resolved and its cost accepted. The completion
         /// callback also releases the caller's action when setup fails or another animation interrupts it.</summary>
-        public static bool PlayAttack(SpriteFrameAnimator anim, ArcanumSectorDemo world, uint artId, int facing,
+        public static bool PlayAttack(SpriteFrameAnimator anim, IActorArt world, uint artId, int facing,
             Critter owner, Weapon weapon, Action onImpact, Action onDone = null, WorldObject target = null,
             Func<bool> canRepeat = null, Func<bool> onStart = null)
         {
             uint attackArt = CritterArtResolver.WithAnimRotation(artId, AttackAnimation(weapon, target), facing);
-            if (!anim || !world || !world.TryLoadCombatAnim(attackArt, out Sprite[] frames, out float fps, out _, out int actionFrame)
+            if (!anim || world == null || !world.TryLoadCombatAnim(attackArt, out Sprite[] frames, out float fps, out _, out int actionFrame)
                 || (onStart != null && !onStart()))
             {
                 onDone?.Invoke();
@@ -83,7 +90,7 @@ namespace Arcanum.Runtime.Combat
             return true;
         }
 
-        public static void PlayAttack(SpriteFrameAnimator anim, ArcanumSectorDemo world, uint artId, int facing, Action onImpact)
+        public static void PlayAttack(SpriteFrameAnimator anim, IActorArt world, uint artId, int facing, Action onImpact)
             => PlayAttack(anim, world, artId, facing, null, null, onImpact);
 
         // sub_42B9C0 selects the clip from the target's size or posture. In retail
@@ -100,11 +107,34 @@ namespace Arcanum.Runtime.Combat
                 ? 21 : AnimAttack;
         }
 
-        /// <summary>Collapse animation, frozen on the final frame as the corpse pose. Tries the fallback
-        /// chain in <see cref="TryDeathClip"/>; with no death art at all, <paramref name="onDone"/> still
-        /// fires so death proceeds (the corpse keeps its last pose).</summary>
-        public static void PlayDeath(SpriteFrameAnimator anim, ArcanumSectorDemo world, uint artId, int facing, Action onDone)
+        /// <summary>The clip a killing blow asks for (combat.c:1852, 0x4B5306): over 20 points of damage tear the
+        /// body apart where they hit, anything less and an outright death fell it.</summary>
+        internal static int DeathClip(int damage, HitLocation location, DamageFlags flags)
         {
+            if ((flags & DamageFlags.Death) != 0 || damage <= 20) return AnimFallDown;
+            return location == HitLocation.Head ? AnimDecapitation
+                : location == HitLocation.Leg ? AnimSeveredLeg : AnimBlownOutChunk;
+        }
+
+        internal static bool IsBloodyDeath(int anim) => anim >= AnimDecapitation && anim <= AnimSeveredLeg;
+
+        /// <summary>The way a body faces: the clip it shows knows it, its art id only the way it was placed.</summary>
+        internal static int FacingOf(WorldObject body, SpriteFrameAnimator anim)
+            => CritterArtResolver.RotationOf((anim ? anim.StanceArt : null) ?? body.ArtId);
+
+        /// <summary>Collapse animation, frozen on the final frame as the corpse pose. The death is the one the art id names. Tries the fallback
+        /// chain in <see cref="TryDeathClip"/>; with no death art at all, <paramref name="onDone"/> still
+        /// fires so death proceeds (the corpse keeps its last pose). A body that is falling or lies already
+        /// does not fall a second time (AG_DYING, 0x5A93D0: critter_is_prone goes straight to the end).</summary>
+        public static void PlayDeath(SpriteFrameAnimator anim, IActorArt world, uint artId, int facing, Action onDone)
+        {
+            if (anim && anim.IsLying)
+            {
+                anim.StayDown();
+                onDone?.Invoke();
+                return;
+            }
+
             if (anim != null && world != null && TryDeathClip(world, artId, facing, out Sprite[] frames, out float fps))
                 anim.PlayOnce(frames, fps, null, onDone, impactFraction: 1f, holdLast: true);
             else
@@ -115,7 +145,7 @@ namespace Arcanum.Runtime.Combat
         /// <c>critter_kill</c>'s editor path). For objects that are already dead on load (script <c>SAT_KILL</c>),
         /// so you don't watch them fall. Returns false if the critter has no death art at all (caller keeps
         /// the current sprite).</summary>
-        public static bool SetCorpse(SpriteFrameAnimator anim, ArcanumSectorDemo world, uint artId, int facing)
+        public static bool SetCorpse(SpriteFrameAnimator anim, IActorArt world, uint artId, int facing)
         {
             if (anim == null || world == null) return false;
             if (!TryDeathClip(world, artId, facing, out Sprite[] frames, out _)) return false;
@@ -123,14 +153,16 @@ namespace Arcanum.Runtime.Combat
             return true;
         }
 
-        // The death-art fallback chain: FALL_DOWN on the current art; FALL_DOWN sheathed (the engine drops
+        // The death-art fallback chain: the death of the art id (FALL_DOWN when it names none); the same sheathed (the engine drops
         // combat mode — weapon/shield art — before the death anim, and many sets only ship an unarmed
         // collapse); then the engine's missing-death-art default BLOWN_OUT_CHUNK (anim.c sub_42BC10,
         // "Missing Death Art: Using Default").
-        private static bool TryDeathClip(ArcanumSectorDemo world, uint artId, int facing, out Sprite[] frames, out float fps)
+        private static bool TryDeathClip(IActorArt world, uint artId, int facing, out Sprite[] frames, out float fps)
         {
             uint sheathed = artId & ~0xFu & ~(1u << 19);
-            (uint art, int anim)[] chain = { (artId, AnimFallDown), (sheathed, AnimFallDown), (sheathed, AnimBlownOutChunk) };
+            int death = (int)((artId >> 6) & 0x1F);
+            if (!IsBloodyDeath(death)) death = AnimFallDown;
+            (uint art, int anim)[] chain = { (artId, death), (sheathed, death), (sheathed, AnimBlownOutChunk) };
             foreach ((uint art, int anim) in chain)
             {
                 uint clip = CritterArtResolver.WithAnimRotation(art, anim, facing);

@@ -21,7 +21,7 @@ namespace Arcanum.Runtime.UI
 
         [SerializeField] private GameObject _panel; // the strip background (builder-placed, hidden by default)
 
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.ArcanumSectorDemo _demo;
 
         private readonly List<GameObject> _cells = new List<GameObject>();
         private readonly (Critter Actor, int Ap)[] _shown = new (Critter, int)[MaxCells];

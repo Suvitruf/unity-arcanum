@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ApanasikDI;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Controls;
 using Arcanum.Runtime.World;
@@ -19,6 +20,8 @@ namespace Arcanum.Runtime.Combat
     /// </summary>
     public sealed class CombatHud : MonoBehaviour
     {
+        [Inject] private InputMap _keys;
+
         // Sizes in the classic interface's 800×600 units.
         private const float BarWidth = 26f, BarHeight = 3f, HeadOffset = 1.4f;
         private const float StripTop = 102f, StripWidth = 236f, StripHeight = 14f, ButtonHeight = 15f;
@@ -53,7 +56,6 @@ namespace Arcanum.Runtime.Combat
         private void Awake()
         {
             _world = GetComponent<ArcanumSectorDemo>();
-            if (!_world) _world = FindFirstObjectByType<ArcanumSectorDemo>();
             _cam = Camera.main;
         }
 
@@ -81,6 +83,7 @@ namespace Arcanum.Runtime.Combat
             {
                 Critter critter = combatants[i];
                 if (critter == null || !critter.Body || critter.Body.IsDead) continue;
+                if (critter.Body.View && critter.Body.View.forceRenderingOff) continue; // under a roof
                 Vector3 screen = _cam.WorldToScreenPoint(critter.Body.transform.position + Vector3.up * HeadOffset);
                 if (screen.z <= 0f) continue; // behind the camera
                 if (used == _bars.Count) _bars.Add(new Bar(_barLayer));
@@ -104,9 +107,8 @@ namespace Arcanum.Runtime.Combat
         // The buttons say which keys do the same; the keys can be rebound.
         private void NameButtons()
         {
-            InputMap map = InputMap.Instance;
-            _toggleLabel.text = $"Toggle Mode ({ControlNames.KeyName(map.BindingOf(GameAction.ToggleCombatMode))})";
-            _endTurnLabel.text = $"End Turn ({ControlNames.KeyName(map.BindingOf(GameAction.EndTurn))})";
+            _toggleLabel.text = $"Toggle Mode ({ControlNames.KeyName(_keys.BindingOf(GameAction.ToggleCombatMode))})";
+            _endTurnLabel.text = $"End Turn ({ControlNames.KeyName(_keys.BindingOf(GameAction.EndTurn))})";
         }
 
         private void OnToggleMode()

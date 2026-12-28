@@ -8,14 +8,6 @@ namespace Arcanum.Runtime.World
 {
     public sealed partial class ArcanumSectorDemo
     {
-        private readonly List<FollowerController> _boundCombatFollowers = new List<FollowerController>();
-
-        internal void RegisterCombatFollower(FollowerController follower, bool active)
-        {
-            if (!active) _boundCombatFollowers.Remove(follower);
-            else if (!_boundCombatFollowers.Contains(follower)) _boundCombatFollowers.Add(follower);
-        }
-
         // ai_attack forwards the opponent to the direct followers on each side before notifying witnesses.
         internal void NotifyFollowerCombatFocus(WorldObject attacker, WorldObject victim)
         {
@@ -33,7 +25,7 @@ namespace Arcanum.Runtime.World
 
         private void NotifyDirectCombatFollowers(WorldObject leader, WorldObject opponent, bool attacking)
         {
-            if (_boundCombatFollowers.Count == 0) return;
+            if (_controllers.Followers.Count == 0) return;
             using (ListPool<FollowerController>.Get(out List<FollowerController> followers))
             {
                 if (leader.FollowerOids != null)
@@ -48,7 +40,7 @@ namespace Arcanum.Runtime.World
                 else
                 {
                     // Legacy saves predate the ordered follower array. Only active follow goals can assist.
-                    foreach (FollowerController follower in _boundCombatFollowers)
+                    foreach (FollowerController follower in _controllers.Followers)
                         if (follower && follower.enabled && follower.Leader == leader) followers.Add(follower);
                 }
 
@@ -80,7 +72,7 @@ namespace Arcanum.Runtime.World
                 if (controller ? controller == leader : FollowerRules.PcLeader(actor, FindNpcLeader)) return 0;
             }
             if (FindNpcLeader(opponent) == leader) return 4800;
-            if (leader && GetStat(actor, 19) > 0 && GetStat(opponent, 19) >= AiParamsFor(actor).Values[12]) return 4900;
+            if (leader && StatLevels.Of(actor, 19) > 0 && StatLevels.Of(opponent, 19) >= AiParamsFor(actor).Values[12]) return 4900;
             if (AiKos.OriginSame(actor, opponent)) return 5000;
             if (AiKos.FactionSame(actor, opponent, this)) return 5100;
             return 0;

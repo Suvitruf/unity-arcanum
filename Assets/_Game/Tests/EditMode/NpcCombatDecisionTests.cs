@@ -26,8 +26,8 @@ namespace Arcanum.Formats.Tests
             Random.InitState(714);
             _root = new GameObject("Combat decision fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            SetField("_worldState", new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _actor = Body("actor");
             _enemy = Body("enemy");
             _actor.Critter.RestoreAptitudePoints(10, null);
@@ -66,7 +66,7 @@ namespace Arcanum.Formats.Tests
             row[13] = defensiveThreshold;
             row[14] = healChance;
             var entries = new List<KeyValuePair<int, string>> { new KeyValuePair<int, string>(0, string.Join(" ", row)) };
-            SetField("_aiParams", AiParamsTable.Read(new MesFile(entries)));
+            TestServices.TablesOf(_world).AiPackets = AiParamsTable.Read(new MesFile(entries));
         }
 
         private NpcMagicAction Choose() => _world.ChooseCombatMagic(_actor.Critter, _enemy, out NpcMagicAction action) ? action : default;

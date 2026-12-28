@@ -1,4 +1,3 @@
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
 using UnityEngine;
@@ -16,13 +15,12 @@ namespace Arcanum.Runtime.World
     public sealed partial class ArcanumSectorDemo
     {
         // object_list_vicinity: a rectangle the size of the game's window (800x600) around the critter.
-        private const float VicinityHalfWidth = 400f, VicinityHalfHeight = 300f;
+        internal const float VicinityHalfWidth = 400f, VicinityHalfHeight = 300f;
 
         private const int CannotExitCombatLine = 24;    // intgame.mes: "You cannot exit combat-mode when under attack."
         private const int CannotRestInCombatLine = 9;   // sleepui.mes
         private const int CannotTravelInCombatLine = 600; // WorldMap.mes
 
-        private MesFile _intgameMes, _sleepUiMes;
 
         /// <summary>The player is in combat mode: weapon drawn, and a left click on a creature attacks it.</summary>
         public bool CombatEngaged { get; private set; }
@@ -47,7 +45,7 @@ namespace Arcanum.Runtime.World
             if (!Combat.IsTurn(LocalCritter)) return;
             if (!CombatEngaged) EnterCombatMode();
             else if (CanExitCombatMode()) ExitCombatMode();
-            else ShowHudMessage(UI.UiMessageKind.Feedback, InterfaceLine(CannotExitCombatLine)); // intgame.c:3208
+            else _messages.Hint(_texts.Interface(CannotExitCombatLine)); // intgame.c:3208
         }
 
         /// <summary><c>combat_can_exit_combat_mode</c> (0x4B3D90): not while the player is attacking, and
@@ -58,8 +56,8 @@ namespace Arcanum.Runtime.World
             Critter pc = LocalCritter;
             if (pc == null || !CombatStats.IsActive(pc)) return true; // !critter_is_active
             if (_playerCtrl && _playerCtrl.IsAttacking) return false;
-            if (_worldState == null) return true;
-            System.Collections.Generic.IReadOnlyList<WorldObject> objects = _worldState.Objects;
+            if (_map.State == null) return true;
+            System.Collections.Generic.IReadOnlyList<WorldObject> objects = _map.State.Objects;
             for (int i = 0; i < objects.Count; i++)
             {
                 WorldObject body = objects[i];
@@ -113,14 +111,14 @@ namespace Arcanum.Runtime.World
 
         // Death and another map take the player out of combat mode without asking (critter.c:679,
         // teleport.c:505).
-        private void DropCombatMode()
+        internal void DropCombatMode()
         {
             CombatEngaged = false;
             Combat.LeavePlayerMode();
             if (_party != null)
                 foreach (Critter member in new System.Collections.Generic.List<Critter>(_party.Members))
-                    if (member.Body && member.Body.IsFollower && member.Body.ActiveCombatant)
-                        member.Body.ActiveCombatant.StopFighting();
+                    if (member.Body && member.Body.IsFollower && _controllers.FighterOf(member.Body))
+                        _controllers.FighterOf(member.Body).StopFighting();
             Combat.EndCombat();
             if (_playerObject) _playerObject.CritterFlags &= ~CombatScriptCallbacks.CombatModeFlag;
         }
@@ -137,11 +135,11 @@ namespace Arcanum.Runtime.World
         }
 
         /// <summary>The line the rest panel shows when the party is under attack.</summary>
-        public string CannotRestInCombatText => MesLine(ref _sleepUiMes, "mes/sleepui.mes", CannotRestInCombatLine);
+        public string CannotRestInCombatText => _texts.Sleep(CannotRestInCombatLine);
 
         /// <summary>The line the map shows when the party is under attack.</summary>
         public string CannotTravelInCombatText
-            => WorldMapText != null && WorldMapText.TryGet(CannotTravelInCombatLine, out string line) ? line : "";
+            => _townMaps.Line(CannotTravelInCombatLine);
 
         /// <summary>A swing begins (anim.c <c>sub_42B9C0</c>, step 5 of the attack): the one swinging is in
         /// combat mode, and so is the player when the swing is at the player or at a follower.</summary>
@@ -160,8 +158,7 @@ namespace Arcanum.Runtime.World
         private bool IsFightingParty(WorldObject npc)
         {
             if ((npc.NpcFlags & CombatScriptCallbacks.FightingFlag) == 0) return false;
-            var brain = npc.GetComponent<NpcCombatant>();
-            if (!brain || !brain.enabled) return false;
+            if (!NpcCombatant.TryGet(npc, out NpcCombatant brain) || !brain.enabled) return false;
             WorldObject focus = brain.CurrentTarget;
             return focus && (focus == _playerObject || focus.IsFollower);
         }
@@ -171,18 +168,7 @@ namespace Arcanum.Runtime.World
             => critter.Status.IsStunned
                 || (critter.Body && ((critter.Body.SpellFlags & 0x10000) != 0 || (critter.Body.CritterFlags & 0x60) != 0));
 
-        // The main picker always excludes walls. Alt lifts the party/corpse filter only.
-        private System.Func<WorldObject, bool> _combatFilter;
-        private static readonly System.Func<WorldObject, bool> WallFilter = obj => obj.Type == Formats.Objects.ObjectType.Wall;
-
-        internal WorldObject MainPointerTarget(Vector3 point, bool alt)
-        {
-            System.Func<WorldObject, bool> filter = CombatEngaged && !alt ? (_combatFilter ??= SkipCombatTarget) : WallFilter;
-            return SleeperFor(_worldState.ObjectUnder(point, filter));
-        }
-
-        private bool SkipCombatTarget(WorldObject obj) => WallFilter(obj) || obj.Type == Formats.Objects.ObjectType.Npc
-            && (obj.IsDead || CombatPcLeader(obj) == _playerObject);
+        private bool IsFinger => _input.PointerDevice == Controls.InputDeviceKind.Touch;
 
         private bool InVicinity(WorldObject other)
         {
@@ -191,10 +177,5 @@ namespace Arcanum.Runtime.World
             return Mathf.Abs(delta.x) <= VicinityHalfWidth && Mathf.Abs(delta.y) <= VicinityHalfHeight;
         }
 
-        private string MesLine(ref MesFile file, string path, int line)
-        {
-            file ??= LoadMesIfExists(path);
-            return file != null && file.TryGet(line, out string text) ? text : "";
-        }
     }
 }

@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Reflection;
 using NUnit.Framework;
 using Arcanum.Formats.Text;
 using Arcanum.Formats.World;
@@ -38,10 +37,9 @@ namespace Arcanum.Formats.Tests
 
         private static ArcanumSectorDemo World(GameObject root, AiParamsTable table = null)
         {
-            var world = root.AddComponent<ArcanumSectorDemo>();
+            var world = root.AddServed<ArcanumSectorDemo>();
             if (table != null)
-                typeof(ArcanumSectorDemo).GetField("_aiParams", BindingFlags.NonPublic | BindingFlags.Instance)
-                    .SetValue(world, table);
+                TestServices.TablesOf(world).AiPackets = table;
             return world;
         }
 

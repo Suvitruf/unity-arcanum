@@ -7,15 +7,15 @@ namespace Arcanum.Runtime.World
 {
     public sealed partial class ArcanumSectorDemo
     {
-        internal void DamageWeaponObstacle(WorldObject attacker, WorldObject target, Weapon weapon, bool critical)
+        internal void DamageWeaponObstacle(WorldObject attacker, WorldObject target, Weapon weapon)
         {
             if (!attacker || !target || weapon == null) return;
             var amounts = new int[Weapon.DamageTypeCount];
             CombatMath.ComputeDamage(attacker.Critter, null, weapon, new CombatMath.AttackOptions
-            { AttackerDamageBonus = CombatStats.DamageBonus(attacker.Critter) }, critical,
+            { AttackerDamageBonus = CombatStats.DamageBonus(attacker.Critter) },
                 (a, b) => UnityEngine.Random.Range(a, b + 1), amounts);
             bool ignore = weapon.SourceItem && ((weapon.SourceItem.WeaponData?.Flags ?? 0) & 0x80) != 0;
-            DamageObstacle(attacker, target, amounts, weapon.IsRanged, ignore);
+            ApplyObstacleDamage(attacker, attacker, target, amounts, weapon.IsRanged, ignore, weapon: weapon);
         }
 
         // combat_dmg runs TAKING_DAMAGE even on a wall or an invulnerable object. The callback
@@ -24,7 +24,7 @@ namespace Arcanum.Runtime.World
             => ApplyObstacleDamage(attacker, attacker, target, damage, ranged, ignoreResistance, fullHealth);
 
         private void ApplyObstacleDamage(WorldObject attacker, WorldObject responsible, WorldObject target, int[] damage,
-            bool ranged, bool ignoreResistance = false, bool fullHealth = false)
+            bool ranged, bool ignoreResistance = false, bool fullHealth = false, Weapon weapon = null)
         {
             if (!target || damage == null || !CombatScriptCallbacks.BeforeDamage(attacker, target) || !target || target.Invulnerable
                 || (target.ObjectFlags & 0x00400001) != 0 || target.Type == ObjectType.Wall) return;
@@ -37,11 +37,19 @@ namespace Arcanum.Runtime.World
             }
             int amount = fullHealth ? target.HpPoints + target.HpAdjustment - target.HpDamage
                 : Resisted(DamageType.Normal, 0) + Resisted(DamageType.Electrical, 2) + Resisted(DamageType.Fire, 1);
+            // combat.c:1477 — the difficulty scales what a player's character deals, before the material's share.
+            if (attacker && attacker.Critter is Character.PlayerCharacter player)
+                amount = Character.GameDifficultyRules.Scale(amount, player.Difficulty);
             if (target.Type == ObjectType.Portal || target.Type == ObjectType.Container)
                 amount -= target.Material switch { 0 or 1 or 5 or 11 => 10, 2 => 5, _ => 0 };
             target.HpDamage = Math.Max(0, target.HpDamage + Math.Max(0, amount));
+            ReportObjectPoints(target, Math.Max(0, amount));
             if (target.HpDamage < target.HpPoints + target.HpAdjustment)
+            {
                 NotifyPropertyGuards(responsible, target, true);
+                // A blow that breaks the object leaves the weapon whole (combat.c:1925).
+                if (amount > 0 && attacker) CombatStatus.WearStrikingWeapon(this, attacker.Critter, target, weapon);
+            }
             else BreakFromDamage(target, attacker, responsible, ranged);
         }
     }

@@ -71,6 +71,73 @@ namespace Arcanum.Formats.Tests
             Assert.That(CombatExperience.DamageAward(worth, pool, maxHp, damage), Is.EqualTo(expected));
         }
 
+        // combat.c:1477 (retail 0x4B45BB): the hit point damage a player's character deals gains a half on
+        // easy and loses a quarter on hard, after the resistances; fatigue and poison are left alone.
+        [TestCase(GameDifficulty.Easy, 21, 31)]
+        [TestCase(GameDifficulty.Normal, 21, 21)]
+        [TestCase(GameDifficulty.Hard, 21, 16)]
+        [TestCase(GameDifficulty.Hard, 3, 3)]
+        public void DifficultyScalesTheHitPointDamageOfThePlayer(GameDifficulty difficulty, int damage, int expected)
+        {
+            PlayerCharacter pc = Player();
+            pc.DifficultySource = () => difficulty;
+            NpcCharacter victim = Victim();
+
+            CombatStats.ApplyDamage(victim, new[] { damage, 0, 0, 0, 10 }, pc, ignoreResistance: true);
+
+            Assert.That(victim.Stats.HpDamage, Is.EqualTo(expected));
+            Assert.That(victim.Stats.FatigueDamage, Is.EqualTo(10));
+        }
+
+        [Test]
+        public void DifficultyScalesTheSumOfTheThreeHitPointKinds()
+        {
+            PlayerCharacter pc = Player();
+            pc.DifficultySource = () => GameDifficulty.Hard;
+            NpcCharacter victim = Victim();
+
+            // normal 3, electrical 3, fire 3: nine in all, less two; kind by kind nothing would be taken.
+            CombatStats.ApplyDamage(victim, new[] { 3, 0, 3, 3, 0 }, pc, ignoreResistance: true);
+
+            Assert.That(victim.Stats.HpDamage, Is.EqualTo(7));
+        }
+
+        [Test]
+        public void DifficultyLeavesTheDamageOfOthersAlone()
+        {
+            PlayerCharacter pc = Player();
+            pc.DifficultySource = () => GameDifficulty.Hard;
+            NpcCharacter attacker = Victim(), victim = Victim();
+
+            CombatStats.ApplyDamage(pc, new[] { 20, 0, 0, 0, 0 }, attacker, ignoreResistance: true);
+            CombatStats.ApplyDamage(victim, new[] { 20, 0, 0, 0, 0 }, attacker, ignoreResistance: true);
+            // Credited to the player, dealt by nobody (a script) or by another object (a trap).
+            NpcCharacter scripted = Victim(), trapped = Victim();
+            CombatStats.ApplyDamage(scripted, new[] { 20, 0, 0, 0, 0 }, pc, ignoreResistance: true, creditOnly: true);
+            CombatStats.TryApplyDamage(trapped, new[] { 20, 0, 0, 0, 0 }, out _, pc, ignoreResistance: true,
+                damageSource: Body(ObjectType.Trap));
+
+            Assert.That(pc.Stats.HpDamage, Is.EqualTo(20));
+            Assert.That(victim.Stats.HpDamage, Is.EqualTo(20));
+            Assert.That(scripted.Stats.HpDamage, Is.EqualTo(20));
+            Assert.That(trapped.Stats.HpDamage, Is.EqualTo(20));
+        }
+
+        [Test]
+        public void ExperienceFollowsTheScaledDamage()
+        {
+            PlayerCharacter pc = Player();
+            pc.DifficultySource = () => GameDifficulty.Easy;
+            NpcCharacter victim = Victim(worth: 100, pool: 100, maxHp: 100);
+
+            CombatStats.ApplyDamage(victim, new[] { 20, 0, 0, 0, 0 }, pc, ignoreResistance: true);
+
+            // 30 damage is 30 % of the worth, and the award itself gains a half on easy.
+            Assert.That(victim.Stats.HpDamage, Is.EqualTo(30));
+            Assert.That(victim.Body.ExperiencePool, Is.EqualTo(70));
+            Assert.That(pc.Xp, Is.EqualTo(45));
+        }
+
         [TestCase(157, 31)]
         [TestCase(4, 0)]
         [TestCase(5, 1)]

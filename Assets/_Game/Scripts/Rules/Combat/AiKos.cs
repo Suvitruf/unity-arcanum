@@ -27,7 +27,7 @@ namespace Arcanum.Runtime.Combat
         private const uint OcfMonstrous = 0x4u | 0x8u | 0x8000u | 0x20000000u;
         private const int StatAlignment = 19;    // STAT_ALIGNMENT (stat.h) — index into OBJ_F_CRITTER_STAT_BASE
 
-        public static KosReason Check(WorldObject npc, WorldObject target, ArcanumSectorDemo world)
+        public static KosReason Check(WorldObject npc, WorldObject target, IKosWorld world)
         {
             if (npc == null || target == null || npc == target || world == null) return KosReason.No;
             if (npc.IsDead || npc.Off || target.IsDead || target.Off) return KosReason.No;
@@ -65,10 +65,24 @@ namespace Arcanum.Runtime.Combat
             return world.GuardKos(npc, target);
         }
 
+        /// <summary>False for a calm neighbour that <see cref="Check"/> would answer "no" to whether it is noticed or not. It
+        /// spares the look at it, a line of sight for every pair in a crowd.</summary>
+        internal static bool MayConcern(WorldObject npc, WorldObject target, IKosWorld world)
+        {
+            if (target.Type != Formats.Objects.ObjectType.Npc || IsInTrouble(target)) return true;
+            if (target.IsDead) return false;
+            if (npc.WillKosScriptNum > 0) return true; // the script runs for whoever is noticed
+            if ((npc.NpcFlags & (OnfKos | OnfKosOverride)) == OnfKos && !FactionSame(npc, target, world)) return true;
+            AiParams p = world.AiParamsFor(npc);
+            return p != AiParamsTable.DefaultRow
+                    && Math.Abs(AlignmentOf(npc, world) - AlignmentOf(target, world)) >= p.KosAlignmentDiff
+                || world.IsCombatDecoy(npc, target);
+        }
+
         /// <summary>Ports <c>critter_faction_same</c> (critter.c): a PC is same-faction with its own
         /// followers and with any faction a reputation grants membership of (reputation_check_faction);
         /// NPCs match when both follow the PC (one party) or share the same nonzero faction number.</summary>
-        public static bool FactionSame(WorldObject a, WorldObject b, ArcanumSectorDemo world)
+        public static bool FactionSame(WorldObject a, WorldObject b, IKosWorld world)
         {
             if (a == null || b == null) return false;
             bool aIsPc = a.Type == Formats.Objects.ObjectType.Pc, bIsPc = b.Type == Formats.Objects.ObjectType.Pc;
@@ -90,6 +104,22 @@ namespace Arcanum.Runtime.Combat
         public static bool IsMonstrous(WorldObject critter)
             => critter != null && ((uint)critter.CritterFlags & OcfMonstrous) != 0;
 
+        /// <summary>The NPC fights, flees or has given up, or somebody killed it: what others of its own look for around them
+        /// (<c>ai_danger_source</c> and <c>sub_4AE450</c> in <c>ai_find_target</c>).</summary>
+        public static bool IsInTrouble(WorldObject npc)
+        {
+            if (npc.Type != Formats.Objects.ObjectType.Npc) return false;
+            if (npc.IsDead) return !string.IsNullOrEmpty(npc.CombatMemory?.Focus);
+            return (npc.NpcFlags & CombatScriptCallbacks.FightingFlag) != 0
+                || (npc.CritterFlags & (WorldObject.OcfFleeing | WorldObject.OcfSurrendered)) != 0;
+        }
+
+        /// <summary>The NPC fights or flees (<c>ai_danger_source</c>, 0x4AAB00, answers COMBAT_FOCUS or FLEE): it does not
+        /// talk. One that has given up does.</summary>
+        public static bool IsAtOdds(WorldObject npc)
+            => (npc.CritterFlags & WorldObject.OcfFleeing) != 0
+                || ((npc.CritterFlags & WorldObject.OcfSurrendered) == 0 && (npc.NpcFlags & CombatScriptCallbacks.FightingFlag) != 0);
+
         /// <summary>The engine's three loudnesses as the distances its table gives them
         /// (<c>dword_5B50C0</c> = 2, 8, 15): silent, ordinary, loud.</summary>
         public const int LoudnessSilent = 2, LoudnessNormal = 8, LoudnessLoud = 15;
@@ -99,10 +129,10 @@ namespace Arcanum.Runtime.Combat
         public const int Never = 1000;
 
         /// <summary>Whether the observer notices the target: it hears it at the given loudness, or sees it.</summary>
-        public static bool Perceives(WorldObject npc, WorldObject target, ArcanumSectorDemo world, int soundRadius = LoudnessNormal)
+        public static bool Perceives(WorldObject npc, WorldObject target, IKosWorld world, int soundRadius = LoudnessNormal)
             => HearShortfall(npc, target, world, soundRadius) == 0 || SeeShortfall(npc, target, world) == 0;
 
-        internal static bool CanSee(WorldObject npc, WorldObject target, ArcanumSectorDemo world)
+        internal static bool CanSee(WorldObject npc, WorldObject target, IKosWorld world)
             => SeeShortfall(npc, target, world) == 0;
 
         /// <summary><c>ai_can_see</c> (ai.c:4008, retail 0x4AF260): 0 when the observer sees the target,
@@ -110,7 +140,7 @@ namespace Arcanum.Runtime.Combat
         /// <c>clamp(Perception, 1, 10)</c> tiles within the front five of the eight facings; a target
         /// that is concealed takes its Prowling's share off that Perception first; anything standing in
         /// the line adds one.</summary>
-        public static int SeeShortfall(WorldObject observer, WorldObject target, ArcanumSectorDemo world)
+        public static int SeeShortfall(WorldObject observer, WorldObject target, IKosWorld world)
         {
             if (!observer || !target || world == null) return Never;
             int perception = PerceptionOf(observer);
@@ -135,7 +165,7 @@ namespace Arcanum.Runtime.Combat
         /// <c>(loudness − 2 + clamp(Perception − 4, 1, 10)) / 2</c> tiles in every direction, less what
         /// walls, shut doors and soundproof floors between the two cost; a sleeper hears with half its
         /// Perception, and one who moves silently takes its Prowling's share off it.</summary>
-        public static int HearShortfall(WorldObject observer, WorldObject target, ArcanumSectorDemo world, int loudness = LoudnessNormal)
+        public static int HearShortfall(WorldObject observer, WorldObject target, IKosWorld world, int loudness = LoudnessNormal)
         {
             if (!observer || !target || world == null) return Never;
             if ((observer.CritterFlags & 0x20) != 0) return Never; // stunned
@@ -158,8 +188,7 @@ namespace Arcanum.Runtime.Combat
         {
             if (!observer || !target || (observer.CritterFlags & 0x10A0) != 0) return false;
             if (observer.Critter != null && CombatStats.IsUnconscious(observer.Critter)) return false;
-            bool invisible = (target.ObjectFlags & 0x200) != 0 || (target.SpellFlags & 1) != 0;
-            return !invisible || perception >= 20 || (observer.SpellFlags & 0x200) != 0;
+            return !target.IsInvisible || perception >= 20 || (observer.SpellFlags & 0x200) != 0;
         }
 
         private static int ClampPerception(int v) => v < 1 ? 1 : (v > 10 ? 10 : v); // ai_perception_distance
@@ -178,14 +207,14 @@ namespace Arcanum.Runtime.Combat
         public static bool OriginSame(WorldObject a, WorldObject b)
             => a != null && b != null && a.Origin != 0 && a.Origin == b.Origin;
 
-        private static int ReactionOf(WorldObject npc, ArcanumSectorDemo world)
+        private static int ReactionOf(WorldObject npc, IKosWorld world)
             => npc.EnsureCritter() is NpcCharacter c
                 ? ReputationRules.EffectiveReaction(c, world.LocalCritter as PlayerCharacter, forAi: true) : 50;
 
-        private static CharacterStory StoryOf(ArcanumSectorDemo world)
+        private static CharacterStory StoryOf(IKosWorld world)
             => world.LocalCritter is PlayerCharacter pc ? pc.Story : null;
 
-        private static int AlignmentOf(WorldObject critter, ArcanumSectorDemo world)
+        private static int AlignmentOf(WorldObject critter, IKosWorld world)
         {
             if (critter == world.Player && world.LocalCritter is PlayerCharacter pc) return pc.Story.Alignment;
             int[] stats = critter.StatBase;

@@ -5,6 +5,7 @@ using Arcanum.Formats.Script;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
@@ -18,17 +19,17 @@ namespace Arcanum.Formats.Tests
         private GameObject _root;
         private ArcanumSectorDemo _world;
         private WorldObject _actor, _item;
-        private System.Func<WorldObject, WorldObject, Sap, WorldObject, bool> _oldCallback;
+        private CombatWorldProbe _combat;
 
         [SetUp]
         public void SetUp()
         {
-            _oldCallback = CombatScriptCallbacks.Execute;
+            CombatScriptCallbacks.World = _combat = new CombatWorldProbe();
             _root = new GameObject("Thrown item fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
             var state = new WorldState();
-            typeof(ArcanumSectorDemo).GetField("_worldState", PrivateInstance).SetValue(_world, state);
+            _world.Map = new LoadedMap(null, state);
             _actor = Body("thrower", ObjectType.Npc);
             _item = Body("projectile", ObjectType.Generic);
             _actor.EnsureCritter().Stats.SetBase(Stat.Strength, 10);
@@ -37,7 +38,7 @@ namespace Arcanum.Formats.Tests
         [TearDown]
         public void TearDown()
         {
-            CombatScriptCallbacks.Execute = _oldCallback;
+            CombatScriptCallbacks.World = null;
             Object.DestroyImmediate(_root);
         }
 
@@ -76,7 +77,7 @@ namespace Arcanum.Formats.Tests
         public void RestoredItemLandsOnceAndRunsTheItemCallbackAtItsFinalLocation(int target, int range, int landing, Sap sap)
         {
             var calls = new List<Sap>();
-            CombatScriptCallbacks.Execute = (actor, item, attachment, extra) =>
+            _combat.RunScript = (actor, item, attachment, extra) =>
             {
                 Assert.AreSame(_actor, actor);
                 Assert.AreSame(_item, item);
@@ -108,13 +109,13 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void SavedFlightCopiesOwnTheirCheckpoint()
         {
-            var record = new ItemRecord { PendingThrow = new ThrownItemRecord { ActorOid = _actor.Oid, Sample = 5, Progress = 0.25f } };
+            var record = new ItemRecord { PendingThrow = new ThrownItemRecord { ActorOid = _actor.Oid, Sample = 5, CurrentX = 2 } };
             ItemSaveMapper.Apply(record, _item);
             ItemRecord copy = ItemSaveMapper.Capture(_item).Clone();
             record.PendingThrow.Sample = 9;
             Assert.AreEqual(5, copy.PendingThrow.Sample);
-            copy.PendingThrow.Progress = 0.5f;
-            Assert.AreEqual(0.25f, ItemSaveMapper.Capture(_item).PendingThrow.Progress);
+            copy.PendingThrow.CurrentX = 3;
+            Assert.AreEqual(2, ItemSaveMapper.Capture(_item).PendingThrow.CurrentX);
         }
 
         [Test]
@@ -131,11 +132,11 @@ namespace Arcanum.Formats.Tests
                 Spell = new Spell(),
             };
             var component = new SpellComponent { ApplyTargets = new SpellTargetParameters { Flags = SpellTargetFlags.Self } };
-            MethodInfo resolve = typeof(ArcanumSectorDemo).GetMethod("ResolveSpellComponentTargets", PrivateInstance);
-            var selected = (IEnumerable<WorldObject>)resolve.Invoke(_world, new object[] { run, component });
+            var targets = TestServices.PartOf<SpellTargets>(_world);
+            IEnumerable<WorldObject> selected = targets.OfComponent(run, component);
             CollectionAssert.AreEqual(new[] { _item }, selected);
             run.SourceItem = run.SourceObject = null; // A prior component destroyed the grenade.
-            selected = (IEnumerable<WorldObject>)resolve.Invoke(_world, new object[] { run, component });
+            selected = targets.OfComponent(run, component);
             CollectionAssert.DoesNotContain(new List<WorldObject>(selected), _actor);
         }
 
@@ -144,7 +145,7 @@ namespace Arcanum.Formats.Tests
         {
             var fallback = new Spell { Id = 16 };
             fallback.StageTargets[(int)SpellStage.Begin] = new SpellTargetParameters { Radius = 2 };
-            typeof(ArcanumSectorDemo).GetField("_spellCatalog", PrivateInstance).SetValue(_world, new List<Spell> { fallback });
+            TestServices.TablesOf(_world).PutSpells(new List<Spell> { fallback });
             _item.ItemSpell = 175;
             Assert.Zero(_world.ThrowRadius(_item));
             _item.ItemSpell = -1;

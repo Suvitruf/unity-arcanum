@@ -26,15 +26,15 @@ namespace Arcanum.Runtime.World
         // Retail executable 0x466244: only an empty first item slot takes the radius branch.
         // Its sentinel 10000 is masked to eight bits by mt_item_spell_to_magictech_spell.
         public int ThrowRadius(WorldObject item) => !item || item.ItemSpell >= 0 ? 0
-            : FindSpell(10000 & 255)?.StageTargets[(int)SpellStage.Begin]?.Radius ?? 0;
+            : _tables.FindSpell(10000 & 255)?.StageTargets[(int)SpellStage.Begin]?.Radius ?? 0;
 
         public bool TryThrowItem(WorldObject actor, WorldObject item, Vector2Int tile, bool removeOnOrder = false)
             => TryThrowItem(actor, item, tile, removeOnOrder, 0);
 
         private bool TryThrowItem(WorldObject actor, WorldObject item, Vector2Int tile, bool removeOnOrder, int quantity)
         {
-            if (quantity > StackSize(item)) return false;
-            if (!actor || !item || !IsItem(item.Type) || actor.IsDead || !Combat.IsTurn(actor.Critter)
+            if (quantity > ItemRules.StackSize(item)) return false;
+            if (!actor || !item || !Interaction.IsItemType(item.Type) || actor.IsDead || !Combat.IsTurn(actor.Critter)
                 || (item.ItemFlags & 0x20) != 0 || !(actor.Inventory?.Contains(item) ?? false)
                 || !CombatStats.CanAct(actor.EnsureCritter()) || IsWeaponActionPending(actor) || IsThrowPending(actor)) return false;
             GameObject visual = actor.View ? actor.View.gameObject : actor.gameObject;
@@ -42,8 +42,9 @@ namespace Arcanum.Runtime.World
             if (animator && animator.IsPlayingOnce) return false;
             Vector2Int here = LiveTileOf(actor);
             Vector2Int delta = tile - here;
-            uint art = actor == Player && _playerCtrl ? _playerCtrl.CombatArt : actor.ArtId;
-            uint clip = CritterArtResolver.WithAnimRotation(art, 14, IsoProjection.LocationRot(delta.x, delta.y));
+            uint art = actor == Player && _playerCtrl ? _playerCtrl.Body.ArtId : actor.ArtId;
+            int towards = IsoProjection.LocationRot(delta.x, delta.y);
+            uint clip = CritterArtResolver.WithAnimRotation(art, 14, towards);
             if (!TryLoadCombatAnim(clip, out Sprite[] frames, out float fps, out _, out int actionFrame)) return false;
             if (!animator) animator = visual.AddComponent<SpriteFrameAnimator>();
             _throwActors[actor] = item;
@@ -73,17 +74,17 @@ namespace Arcanum.Runtime.World
                 WorldObject projectile = item;
                 if (quantity > 0)
                 {
-                    int available = StackSize(item);
+                    int available = ItemRules.StackSize(item);
                     if (quantity > available) return;
                     if (quantity < available)
                     {
                         int before = Encumbrance.Level(actor, actor.EnsureCritter());
-                        projectile = SplitStack(item, quantity);
+                        projectile = _packs.SplitStack(item, quantity);
                         if (!projectile) return;
                         projectile.transform.SetParent(transform, true);
                         projectile.Tile = LiveTileOf(actor);
                         ReweighLoad(actor, before, quiet: false);
-                        InventoryChanged?.Invoke(actor);
+                        _packs.NoteChange(actor);
                     }
                 }
                 airborne = true;
@@ -93,6 +94,7 @@ namespace Arcanum.Runtime.World
                     if (finished) EndThrow(actor, item);
                 });
             }
+            if (actor != Player) SetRotation(actor, towards); // it stays turned after the throw
             RecordCombatAction(actor, "throw", null, tile, item.PrototypeNumber);
             animator.PlayOnce(frames, fps, Release, Complete, artId: clip, actionFrame: actionFrame);
             return true;
@@ -100,7 +102,7 @@ namespace Arcanum.Runtime.World
 
         private bool DetachForThrow(WorldObject actor, WorldObject item, Vector2Int tile, ThrownItemRecord reservation = null)
         {
-            InventoryOperations.Remove(item, actor);
+            _packs.Remove(item, actor);
             if (!item || (item.ObjectFlags & 1) != 0 || (item.ParentOid != actor.Oid && !string.IsNullOrEmpty(item.ParentOid))
                 || (actor.Inventory?.Contains(item) ?? false)) return false;
             // item_force_remove leaves OF_INVENTORY and ITEM_PARENT observable by SAP_THROW.
@@ -109,7 +111,7 @@ namespace Arcanum.Runtime.World
             item.transform.SetParent(transform, true);
             item.Tile = tile;
             if (reservation != null)
-                _worldItems.Capture(item, _mapFolder, null, tile + _worldDeltas.RenderOrigin, false);
+                _worldItems.Capture(item, _map.Folder, null, tile + _worldDeltas.RenderOrigin, false);
             return true;
         }
 
@@ -120,7 +122,7 @@ namespace Arcanum.Runtime.World
             item.Off = false;
             item.ObjectFlags &= ~2u;
             NotifyItemDropped(item, actor ? LiveTileOf(actor) : item.Tile);
-            if (actor) TryTransferItem(item, actor, slot);
+            if (actor) _packs.Transfer(item, actor, slot);
         }
 
         private void LaunchThrownItem(WorldObject actor, WorldObject item, Vector2Int tile, System.Action done)
@@ -136,17 +138,27 @@ namespace Arcanum.Runtime.World
             if (held && !DetachForThrow(actor, item, from)) { done(); return; }
             if (!allowed || !actor) { ReturnReservedThrow(item, actor); done(); return; }
             Critter thrower = actor.EnsureCritter();
-            SpellGeometry.Trace(from, tile, _worldState.ObjectsAt, null, true, true, out int cover, out WorldObject obstruction);
+            SpellGeometry.Trace(from, tile, _map.State.ObjectsAt, null, true, true, out int cover, out WorldObject obstruction);
             bool hit = obstruction;
             bool critical = false;
             if (!obstruction)
             {
                 SkillActionEnvironment env = CreateSkillEnvironment();
                 env.TileCoverPenalty = (_, _) => cover;
-                env.TileLuminance = destination => _vfs != null ? CaptureRouteLighting().Luminance(destination) : (int?)null;
+                env.TileLuminance = destination => _vfs != null ? _light.Capture().Luminance(destination) : (int?)null;
                 SkillActionResult roll = SkillActions.Invoke(thrower, null, item, (int)BasicSkill.Throwing, 0, env, _skillRandom, targetTile: tile);
                 hit = roll.Success;
                 critical = roll.Critical;
+            }
+            // combat_process_crit_miss: a badly fumbled throw comes down on the thrower.
+            var strike = new AttackResult { Location = CombatMath.RandomHitLocation(CriticalRules.Rng) };
+            if (!hit && critical)
+            {
+                CriticalRules.TurnOnAttacker(ref strike, thrower, ThrownWeapon(item));
+                hit = true;
+                critical = strike.Critical;
+                obstruction = actor;
+                tile = from;
             }
             if (!hit && ((item.WeaponData?.Flags ?? 0) & 0x40) == 0)
             {
@@ -165,7 +177,11 @@ namespace Arcanum.Runtime.World
                 Range = SkillActions.ThrowingDistance(thrower, item),
                 Miss = !hit,
                 Critical = critical,
+                Fumble = strike.Fumble,
+                Location = (int)strike.Location,
+                DamageFlags = (uint)strike.Flags,
             };
+            _events?.Combat.RaiseWeaponReleased(actor, ThrownWeapon(item), true);
             item.Off = true;
             item.ObjectFlags |= 2u;
             NotifyItemDropped(item, from);
@@ -180,11 +196,28 @@ namespace Arcanum.Runtime.World
                 WorldObject item = _restoredThrows[i];
                 _restoredThrows.RemoveAt(i);
                 if (!item || item.PendingThrow == null) continue;
-                WorldObject actor = FindSpellObject(item.PendingThrow.ActorOid);
-                if (item.PendingThrow.Preparing) { ReturnReservedThrow(item, actor); continue; }
-                if (actor) _throwActors[actor] = item;
-                AdvanceThrownItem(item, () => { if (!ReferenceEquals(actor, null)) EndThrow(actor, item); });
+                try
+                {
+                    RestoreThrow(item);
+                }
+                catch (System.Exception e)
+                {
+                    ReportFault("The flight", item, e);
+                }
             }
+        }
+
+        private void RestoreThrow(WorldObject item)
+        {
+            WorldObject actor = FindSpellObject(item.PendingThrow.ActorOid);
+            if (item.PendingThrow.Preparing)
+            {
+                ReturnReservedThrow(item, actor);
+                return;
+            }
+
+            if (actor) _throwActors[actor] = item;
+            AdvanceThrownItem(item, () => { if (!ReferenceEquals(actor, null)) EndThrow(actor, item); });
         }
 
         private void AdvanceThrownItem(WorldObject item, System.Action done)
@@ -194,18 +227,16 @@ namespace Arcanum.Runtime.World
             var start = new Vector2Int(record.StartX, record.StartY) - origin;
             var aim = new Vector2Int(record.LandingX, record.LandingY) - origin;
             WorldObject actor = FindSpellObject(record.ActorOid), target = FindSpellObject(record.ImpactOid);
-            var shot = new WeaponProjectile(start, aim, record.Range, actor, target, !record.Miss, string.IsNullOrEmpty(record.ImpactOid));
-            float previous = record.Progress;
-            if (previous > 0f)
-                shot.Restore(record.Sample, new Vector2Int(record.CurrentX, record.CurrentY) - origin, record.OnTarget, record.TestEdges, previous);
+            var shot = new WeaponProjectile(start, aim, record.Range, actor, target, !record.Miss, string.IsNullOrEmpty(record.ImpactOid),
+                grows: item.Type != ObjectType.Weapon);
+            int before = record.Sample;
+            if (before > 0) shot.Restore(before, new Vector2Int(record.CurrentX, record.CurrentY) - origin, record.OnTarget, record.TestEdges);
             System.Func<WorldObject, Vector2Int> liveTile = LiveTileOf;
-            System.Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt = _worldState.ObjectsAt;
-            bool Advance(float fraction)
+            System.Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt = _map.State.SightObjectsAt;
+            bool Advance(int samples)
             {
                 if (!item || item.PendingThrow != record || (item.ObjectFlags & 1u) != 0) return true;
-                bool arrived = shot.Advance(Mathf.Lerp(previous, 1f, fraction), liveTile, objectsAt, Player,
-                    () => Random.Range(0, 3) == 0);
-                record.Progress = shot.Progress;
+                bool arrived = shot.Advance(samples == int.MaxValue ? samples : before + samples, liveTile, objectsAt, Intercept);
                 record.Sample = shot.Sample;
                 record.CurrentX = shot.Tile.x + origin.x;
                 record.CurrentY = shot.Tile.y + origin.y;
@@ -222,10 +253,9 @@ namespace Arcanum.Runtime.World
                 }
                 done();
             }
-            Vector2 at = Vector2.Lerp(start, shot.End, previous);
             int missileAid = item.WeaponData?.MissileAid ?? -1;
-            FireProjectile(missileAid, IsoProjection.TileToWorld(at.x, at.y, PixelsPerUnit),
-                IsoProjection.TileToWorld(shot.End.x, shot.End.y, PixelsPerUnit), item.ArtId, Arrive, Advance);
+            uint art = MissileArt.Turn(missileAid >= 0 ? (uint)missileAid : item.ArtId, MissileArt.Direction(aim.x - start.x, aim.y - start.y));
+            ShowMissile(shot, art, item, Advance, Arrive);
         }
 
         private void LandThrownItem(WorldObject item, Vector2Int tile, WorldObject struck, bool miss, bool accidental = false)
@@ -245,11 +275,13 @@ namespace Arcanum.Runtime.World
                 {
                     Hit = true,
                     Critical = flight.Critical,
-                    Location = HitLocation.Torso,
+                    Location = accidental ? HitLocation.Torso : (HitLocation)flight.Location,
+                    Fumble = flight.Fumble,
+                    Flags = accidental ? DamageFlags.None : (DamageFlags)flight.DamageFlags,
                     Damage = new int[Weapon.DamageTypeCount],
                 };
                 int flags = item.WeaponData?.Flags ?? 0;
-                RespondToAttack(actor, struck, (flags & 1) != 0 ? 15 : (flags & 2) != 0 ? 2 : 8, accidental);
+                if (struck != actor) RespondToAttack(actor, struck, (flags & 1) != 0 ? 15 : (flags & 2) != 0 ? 2 : 8, accidental);
                 CombatAction.Outcome outcome = CombatAction.ApplyAttack(actor.EnsureCritter(), victim, weapon, result);
                 PublishAttack(actor, struck, weapon, true, outcome.Critical);
                 if (outcome.TargetDied) KillCritter(struck, actor, animate: true);
@@ -258,7 +290,7 @@ namespace Arcanum.Runtime.World
             {
                 if (struck && !miss && !accidental) NotifyFollowerCombatFocus(actor, struck);
                 CombatScriptCallbacks.AttackResolved(actor, struck, item, !miss, flight.Critical);
-                if (struck && actor) DamageWeaponObstacle(actor, struck, ThrownWeapon(item), flight.Critical);
+                if (struck && actor) DamageWeaponObstacle(actor, struck, ThrownWeapon(item));
             }
             if (item && (item.ObjectFlags & 1) == 0) InvokeThrownItemTriggers(actor, item, triggerTile);
         }
@@ -266,7 +298,7 @@ namespace Arcanum.Runtime.World
         private static Weapon ThrownWeapon(WorldObject item)
         {
             Weapon weapon = item.WeaponData != null ? Weapon.FromFields(item.WeaponData) : new Weapon();
-            if (item.Type != ObjectType.Weapon) weapon.Skill = WeaponSkill.Throwing;
+            weapon.Skill = WeaponSkill.Throwing; // combat_throw (0x4B3C00): a thrown sword too
             weapon.Range = Mathf.Max(2, weapon.Range);
             weapon.SourceItem = item;
             return weapon;
@@ -278,7 +310,7 @@ namespace Arcanum.Runtime.World
             {
                 int id = item.ItemSpellAt(slot);
                 if (id < 0) break;
-                Spell spell = FindSpell(id & 255);
+                Spell spell = _tables.FindSpell(id & 255);
                 if (spell == null || (spell.ItemTriggers & ParentAttacksLocation) == 0 || !RollItemTrigger(spell.ItemTriggers)) continue;
                 // No extra attacker object is supplied for this event. An attacker-object selector wins
                 // over the tile selector and has no target in mt_item.c handle_item_event_func.

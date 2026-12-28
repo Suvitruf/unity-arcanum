@@ -8,6 +8,7 @@ using Arcanum.Formats.World;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -26,12 +27,12 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("Property guards");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            typeof(ArcanumSectorDemo).GetField("_worldState", Instance).SetValue(_world, new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _pc = Place("player", ObjectType.Pc);
             typeof(ArcanumSectorDemo).GetField("_playerObject", Instance).SetValue(_world, _pc);
             _property = Place("door", ObjectType.Portal);
-            _property.ArtId = 0x10000400; // portal with a separate broken state
+            _property.ArtId = 0x30000000; // a window: it is broken and stays
             _property.HpPoints = 10;
             _property.Material = 0;
         }
@@ -66,8 +67,6 @@ namespace Arcanum.Formats.Tests
             var guard = Place("guard", ObjectType.Npc);
             guard.SocialClass = AiKos.SocialClassGuard;
             _property.NotifyNpc = -1;
-            // The test world has no file system for skill feedback.
-            typeof(ArcanumSectorDemo).GetField("_skillUiMes", Instance).SetValue(_world, MesReader.Read(""));
             var attempt = typeof(ArcanumSectorDemo).GetMethod("LockPickAttempted", Instance);
             attempt.Invoke(_world, new object[] { _pc.EnsureCritter(), _property, true });
             Assert.AreEqual(30, Stored(guard));
@@ -118,17 +117,22 @@ namespace Arcanum.Formats.Tests
             Assert.IsNull(guard.CombatMemory);
 
             var row = AiParamsTable.Read(MesReader.Read("{0}{0 0 0 0 0 0 0 0 0 0 30 2001 0 0 0 0 0}"));
-            typeof(ArcanumSectorDemo).GetField("_aiParams", Instance).SetValue(_world, row);
+            TestServices.TablesOf(_world).AiPackets = row;
             offender.LeaderOid = _pc.Oid;
             var item = Place("projectile trap", ObjectType.Scenery);
-            var old = CombatScriptCallbacks.Execute;
             WorldObject source = null;
-            CombatScriptCallbacks.Execute = (triggerer, target, sap, extra) =>
-            { if (sap == Sap.TakingDamage) source = triggerer; return true; };
+            CombatScriptCallbacks.World = new CombatWorldProbe
+            {
+                RunScript = (triggerer, target, sap, extra) =>
+                {
+                    if (sap == Sap.TakingDamage) source = triggerer;
+                    return true;
+                },
+            };
             try
             {
                 typeof(ArcanumSectorDemo).GetMethod("ApplyObstacleDamage", Instance).Invoke(_world,
-                    new object[] { item, offender, _property, new[] { 1, 0, 0, 0, 0 }, true, false, false });
+                    new object[] { item, offender, _property, new[] { 1, 0, 0, 0, 0 }, true, false, false, null });
                 Assert.AreSame(item, source);
                 // Twenty points lost, which is the packet's figure for an attack; attacking, the guard takes
                 // the offender's whole party for enemies, and what it thinks of the leader reads 0 from then on.
@@ -136,7 +140,7 @@ namespace Arcanum.Formats.Tests
                 Assert.AreEqual(0, Reaction(guard));
                 Assert.AreEqual(offender.Oid, guard.CombatMemory.LastAttacker);
             }
-            finally { CombatScriptCallbacks.Execute = old; }
+            finally { CombatScriptCallbacks.World = null; }
         }
 
         [Test]
@@ -203,19 +207,23 @@ namespace Arcanum.Formats.Tests
                 ItemTrigger = anonymous ? 0u : 0x00800000u,
                 Spell = new Spell()
             };
-            var old = CombatScriptCallbacks.Execute;
             WorldObject source = _pc;
-            CombatScriptCallbacks.Execute = (triggerer, target, sap, extra) =>
-            { if (sap == Sap.TakingDamage) source = triggerer; return true; };
+            CombatScriptCallbacks.World = new CombatWorldProbe
+            {
+                RunScript = (triggerer, target, sap, extra) =>
+                {
+                    if (sap == Sap.TakingDamage) source = triggerer;
+                    return true;
+                },
+            };
             try
             {
-                typeof(ArcanumSectorDemo).GetMethod("DamageSpellObject", Instance).Invoke(_world,
-                    new object[] { run, new SpellComponent { Min = 11, Max = 11 }, _property });
+                TestServices.PartOf<SpellEffects>(_world).DamageThing(run, new SpellComponent { Min = 11, Max = 11 }, _property);
                 Assert.AreEqual(1, _property.HpDamage);
                 Assert.AreSame(anonymous ? null : grenade, source);
                 Assert.AreEqual(anonymous ? 50 : 30, Reaction(guard));
             }
-            finally { CombatScriptCallbacks.Execute = old; }
+            finally { CombatScriptCallbacks.World = null; }
         }
 
         [Test]
@@ -229,10 +237,11 @@ namespace Arcanum.Formats.Tests
             string table = null;
             var generated = new GeneratedDialog(name =>
             { table = name; return MesReader.Read("{4000}{@pcname@! This is @npcname@.}"); });
-            typeof(ArcanumSectorDemo).GetField("_generatedDialog", Instance).SetValue(_world, generated);
-            object text = typeof(ArcanumSectorDemo).GetMethod("PropertyWarning", Instance).Invoke(_world, new object[] { guard, follower });
+            ((GameTexts)typeof(ArcanumSectorDemo).GetField("_texts", Instance).GetValue(_world)).Generated = generated;
+            var warning = (SpokenLine)typeof(ArcanumSectorDemo).GetMethod("PropertyWarning", Instance).Invoke(_world, new object[] { guard, follower });
             Assert.AreEqual("gd_npc_f2m", table);
-            Assert.AreEqual("Virgil! This is Guard.", text);
+            Assert.AreEqual("Virgil! This is Guard.", warning.Text);
+            Assert.IsTrue(warning.Speech.IsNone, "a line of the common tables has no recording");
         }
     }
 }

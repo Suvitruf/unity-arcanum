@@ -1,5 +1,6 @@
 using System;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.World;
 
 namespace Arcanum.Runtime.Combat
 {
@@ -16,6 +17,10 @@ namespace Arcanum.Runtime.Combat
         public int[] Damage;         // per DamageType, post-resistance
         public int TotalDamage;      // sum across types
         public int BackstabDamage;   // what a backstab adds to the normal damage of this strike
+        public bool Aimed;           // a called shot (CF_AIM): its critical hits are more severe
+        public bool Fumble;          // a critical miss, turned on the attacker (combat flag 0x8)
+        public bool NoMagic;         // the target cancelled the weapon's magick (0x20000)
+        public DamageFlags Flags;    // decided before the damage step, by a critical miss
     }
 
     /// <summary>A strike from behind with a blade (combat.c:370): none, one where the target merely
@@ -34,6 +39,9 @@ namespace Arcanum.Runtime.Combat
     /// </summary>
     public static class CombatMath
     {
+        private const uint FatigueLimiting = 0x80000000; // OCF_FATIGUE_LIMITING
+        private const int FatigueDraining = 0x8;         // OCF2_FATIGUE_DRAINING
+
         public struct AttackOptions
         {
             public int TargetAc;        // 0..95 (engine object_get_ac); caller computes until step 2 derives it
@@ -85,27 +93,11 @@ namespace Arcanum.Runtime.Combat
                 result.BackstabDamage = Advancement.SkillLevel(attacker, BasicSkill.Backstab) * (opt.Backstab == Backstab.Unaware ? 5 : 1);
             opt.BackstabDamage = result.BackstabDamage;
 
-            int effectiveness = ToHitEffectiveness(attacker, weapon, target);
-            int difficulty = ToHitDifficulty(attacker, target, weapon, opt, effectiveness);
-
+            result.Aimed = opt.Aimed;
             result.Location = opt.Aimed ? opt.AimLocation : RandomHitLocation(rng);
-            result.Hit = difficulty + rng(1, 100) <= effectiveness;
-            if (!result.Hit)
-            {
-                result.Critical = IsFumble(effectiveness, rng, attacker, weapon);
-                if (weapon.Skill == WeaponSkill.Melee && attacker.Skills.BasicTraining(BasicSkill.Melee) == SkillTraining.Master)
-                    result.Critical = false;
-            }
-            else
-            {
-                result.Critical = IsCriticalHit(effectiveness, weapon, opt, rng, attacker, target);
-                if (Dodge(target, rng, out bool fumble))
-                {
-                    result.Hit = false;
-                    result.Dodged = true;
-                    result.Critical = fumble;
-                }
-            }
+            if (Misfires(attacker, weapon, rng)) result.Critical = true;
+            else if (!ShrugsOff(attacker, target, ref weapon, rng, out result.NoMagic))
+                RollSkill(attacker, target, weapon, opt, rng, ref result);
 
             // combat.c:964 (retail 0x4B36A6 / 0x4B36E4), once the roll, the critical and the dodge are
             // settled: a player's armed fate turns its attack into a critical hit — a miss and a dodged
@@ -126,9 +118,79 @@ namespace Arcanum.Runtime.Combat
             }
 
             if (!result.Hit || !rollDamage) return result;
-            ComputeDamage(attacker, target, weapon, opt, result.Critical, rng, result.Damage);
+            ComputeDamage(attacker, target, weapon, opt, rng, result.Damage);
             for (int i = 0; i < result.Damage.Length; i++) result.TotalDamage += result.Damage[i];
             return result;
+        }
+
+        /// <summary>An attack on something that is not a creature: it always lands, unless the weapon
+        /// misfires. The player's armed fate overrules a misfire here as well (retail 0x4B367C).</summary>
+        public static AttackResult ResolveObjectAttack(Critter attacker, Weapon weapon, HitLocation aimLocation, Func<int, int, int> rng)
+        {
+            bool aimed = aimLocation != HitLocation.Torso;
+            var result = new AttackResult
+            {
+                Hit = true,
+                Aimed = aimed,
+                Location = aimed ? aimLocation : RandomHitLocation(rng),
+                Damage = new int[Weapon.DamageTypeCount]
+            };
+            if (Misfires(attacker, weapon, rng))
+            {
+                result.Hit = false;
+                result.Critical = true;
+            }
+            if (FateRules.Resolve(attacker, Fate.CritHit)) result.Hit = result.Critical = true;
+            return result;
+        }
+
+        /// <summary>combat.c:866: a technological weapon in a magickal hand may fail before anything is
+        /// rolled, against an object as well as against a creature. That is a critical miss.</summary>
+        public static bool Misfires(Critter attacker, Weapon weapon, Func<int, int, int> rng)
+        {
+            WorldObject item = weapon.SourceItem;
+            if (!item || weapon.Skill == WeaponSkill.Throwing) return false;
+            int chance = ItemPower.MisfireChance(item.ItemComplexity, attacker.MagickAptitude);
+            return chance > 0 && rng(1, 100) <= chance;
+        }
+
+        // combat.c:887: a target of the opposite aptitude shrugs the weapon off. A magickal melee weapon
+        // then strikes as plain steel; anything else misses, with no dodge and no critical.
+        private static bool ShrugsOff(Critter attacker, Critter target, ref Weapon weapon, Func<int, int, int> rng, out bool noMagic)
+        {
+            noMagic = false;
+            WorldObject item = weapon.SourceItem;
+            if (!item || weapon.Skill == WeaponSkill.Throwing) return false;
+            int chance = ItemPower.AdjustmentRatio(item.ItemComplexity, attacker.MagickAptitude, target?.MagickAptitude);
+            if (chance <= 0 || rng(1, 100) > chance) return false;
+            if (weapon.Skill != WeaponSkill.Melee || item.ItemComplexity <= 0) return true;
+            noMagic = true;
+            weapon = weapon.WithoutMagic();
+            return false;
+        }
+
+        private static void RollSkill(Critter attacker, Critter target, Weapon weapon, AttackOptions opt,
+            Func<int, int, int> rng, ref AttackResult result)
+        {
+            int effectiveness = ToHitEffectiveness(attacker, weapon, target);
+            int difficulty = ToHitDifficulty(attacker, target, weapon, opt, effectiveness);
+            result.Hit = difficulty + rng(1, 100) <= effectiveness;
+            if (!result.Hit)
+            {
+                result.Critical = IsFumble(effectiveness, rng, attacker, weapon);
+                if (weapon.Skill == WeaponSkill.Melee && attacker.Skills.BasicTraining(BasicSkill.Melee) == SkillTraining.Master)
+                    result.Critical = false;
+            }
+            else
+            {
+                result.Critical = IsCriticalHit(effectiveness, weapon, opt, rng, attacker, target);
+                if (Dodge(target, rng, out bool fumble))
+                {
+                    result.Hit = false;
+                    result.Dodged = true;
+                    result.Critical = fumble;
+                }
+            }
         }
 
         // skill.c:771 — attacker success rate by weapon skill.
@@ -222,16 +284,17 @@ namespace Arcanum.Runtime.Combat
                 if (attacker.Skills.BasicTraining(BasicSkill.Backstab) == SkillTraining.Master) chance += 20;
             }
 
-            return rng(1, 100) <= SkillActions.CriticalHitChance(attacker, weapon?.SourceItem, chance);
+            return rng(1, 100) <= SkillActions.CriticalHitChance(attacker, weapon?.SourceItem, chance, weapon?.MagicSuppressed ?? false);
         }
 
         // skill.c:2131 — fumble: d100 ≤ (100−effectiveness)/divisor, min 2%. Combat skills /7.
         public static bool IsFumble(int effectiveness, Func<int, int, int> rng, Critter attacker = null, Weapon weapon = null)
-            => rng(1, 100) <= SkillActions.FumbleChance(attacker, weapon?.SourceItem, effectiveness, 7);
+            => rng(1, 100) <= SkillActions.FumbleChance(attacker, weapon?.SourceItem, effectiveness, 7, weapon?.MagicSuppressed ?? false);
 
-        // combat.c:2606 / item.c:3399 — per-type damage, then resistance.
+        // combat.c:2606 / item.c:3399 — per-type damage, then resistance. What a critical hit adds is worked
+        // out when the damage is taken (CombatStats.TryApplyDamage).
         public static void ComputeDamage(Critter attacker, Critter target, Weapon weapon, AttackOptions opt,
-            bool critical, Func<int, int, int> rng, int[] outDamage)
+            Func<int, int, int> rng, int[] outDamage)
         {
             for (int t = 0; t < Weapon.DamageTypeCount; t++)
             {
@@ -240,8 +303,11 @@ namespace Arcanum.Runtime.Combat
 
                 int dam = rng(Math.Min(min, max), Math.Max(min, max));
                 if (t == (int)DamageType.Normal) dam += opt.BackstabDamage;
-
-                if (critical) dam *= 2; // ⚠ simplification of the +50/100/200% crit-damage flags (combat.c)
+                if (t == (int)DamageType.Fatigue && target?.Body && dam > 0)
+                {
+                    if ((target.Body.CritterFlags2 & FatigueDraining) != 0) dam *= 4;
+                    if (((uint)target.Body.CritterFlags & FatigueLimiting) != 0) dam /= 4;
+                }
 
                 int resist = Resistance(target, (DamageType)t);
                 if (t == (int)DamageType.Fatigue) resist = 3 * resist / 4; // fatigue resist ×¾

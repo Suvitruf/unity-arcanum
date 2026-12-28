@@ -3,6 +3,7 @@ using UnityEngine;
 using Arcanum.Formats.Objects;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.World;
 
 namespace Arcanum.Formats.Tests
@@ -248,11 +249,9 @@ namespace Arcanum.Formats.Tests
         public void AirForm_PreventsAttacksExceptForElementals()
         {
             var npc = MakeNpc(out var go);
-            var oldReader = Casting.ReadObjectFlags;
             try
             {
                 npc.Body.SpellFlags = 4;
-                Casting.ReadObjectFlags = (body, field) => body.CritterFlags2;
                 Assert.IsFalse(CombatStats.CanAttack(npc));
                 Assert.IsTrue(CombatStats.CanMove(npc));
                 npc.Body.CritterFlags2 = 0x400;
@@ -260,7 +259,6 @@ namespace Arcanum.Formats.Tests
             }
             finally
             {
-                Casting.ReadObjectFlags = oldReader;
                 Object.DestroyImmediate(go);
             }
         }
@@ -269,22 +267,22 @@ namespace Arcanum.Formats.Tests
         public void TempusSpeed_UsesEnvironmentFlagAndIndividualMembershipBeforeEffects()
         {
             var npc = MakeNpc(out var go);
-            var oldEnvironment = CombatStats.EnvironmentSpellFlags;
+            uint everywhere = 0x04000000;
+            Casting.World = new CastingWorldProbe { EnvironmentSpellFlags = () => everywhere };
             try
             {
                 npc.Stats.SetBase(Stat.Dexterity, 15);
-                CombatStats.EnvironmentSpellFlags = () => 0x04000000;
                 Assert.AreEqual(5, CombatStats.Speed(npc));
                 npc.Body.SpellFlags = 0x04000000;
                 Assert.AreEqual(25, CombatStats.Speed(npc));
                 npc.Body.CritterFlags = 0x400;
                 Assert.AreEqual(20, CombatStats.Speed(npc));
-                CombatStats.EnvironmentSpellFlags = () => 0;
+                everywhere = 0;
                 Assert.AreEqual(10, CombatStats.Speed(npc));
             }
             finally
             {
-                CombatStats.EnvironmentSpellFlags = oldEnvironment;
+                Casting.World = null;
                 Object.DestroyImmediate(go);
             }
         }
@@ -327,9 +325,9 @@ namespace Arcanum.Formats.Tests
                 var weapon = WeaponResolver.For(attacker.Body, Weapon.Unarmed());
                 var options = new CombatMath.AttackOptions { AttackerDamageBonus = strengthBonus };
                 var damage = new int[Weapon.DamageTypeCount];
-                CombatMath.ComputeDamage(attacker, attacker, weapon, options, false, (low, high) => low, damage);
+                CombatMath.ComputeDamage(attacker, attacker, weapon, options, (low, high) => low, damage);
                 CollectionAssert.AreEqual(new[] { min, 0, 0, 0, min }, damage);
-                CombatMath.ComputeDamage(attacker, attacker, weapon, options, false, (low, high) => high, damage);
+                CombatMath.ComputeDamage(attacker, attacker, weapon, options, (low, high) => high, damage);
                 CollectionAssert.AreEqual(new[] { max, 0, 0, 0, max }, damage);
             }
             finally { Object.DestroyImmediate(go); }
@@ -356,13 +354,13 @@ namespace Arcanum.Formats.Tests
                 var damage = new int[Weapon.DamageTypeCount];
                 var options = new CombatMath.AttackOptions { AttackerDamageBonus = 3 };
                 var fists = WeaponResolver.For(attacker.Body, Weapon.Unarmed());
-                CombatMath.ComputeDamage(attacker, attacker, fists, options, false, (low, high) => low, damage);
+                CombatMath.ComputeDamage(attacker, attacker, fists, options, (low, high) => low, damage);
                 CollectionAssert.AreEqual(new[] { 7, 1, 1, 4, 5 }, damage);
-                CombatMath.ComputeDamage(attacker, attacker, fists, options, false, (low, high) => high, damage);
+                CombatMath.ComputeDamage(attacker, attacker, fists, options, (low, high) => high, damage);
                 CollectionAssert.AreEqual(new[] { 9, 2, 3, 7, 8 }, damage);
 
                 attacker.Body.NaturalDamage = null;
-                CombatMath.ComputeDamage(attacker, attacker, fists, options, false, (low, high) => high, damage);
+                CombatMath.ComputeDamage(attacker, attacker, fists, options, (low, high) => high, damage);
                 CollectionAssert.AreEqual(new int[5], damage);
             }
             finally { Object.DestroyImmediate(go); }
