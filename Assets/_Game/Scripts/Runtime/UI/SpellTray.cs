@@ -26,9 +26,13 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button[] _slots = new Button[5];
         [SerializeField] private Image[] _slotIcons = new Image[5];
 
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private World.Hotkeys _hotkeys;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private Controls.GameInput _input;
 
         private int _college;
         private bool _bound;
@@ -49,7 +53,7 @@ namespace Arcanum.Runtime.UI
                 _collegeBtns[i].onClick.AddListener(() => SelectCollege(college));
                 _collegeBtns[i].gameObject.AddComponent<UiHover>().Changed += show =>
                 {
-                    if (BookHint) BookHint.text = show && _demo ? _demo.CollegeName(college) : "";
+                    if (BookHint) BookHint.text = show ? _messages.CollegeName(college) : "";
                 };
             }
             for (int i = 0; i < _slots.Length; i++)
@@ -85,7 +89,7 @@ namespace Arcanum.Runtime.UI
             if (!_itemMode || !_demo) return;
             if (!_item || !_demo.Player || _item.ParentOid != _demo.Player.Oid || (_item.ObjectFlags & 1u) != 0)
                 Open(false, null);
-            else if (_charges != _item.SpellMana || _identified != _demo.IsIdentified(_item)) Refresh();
+            else if (_charges != _item.SpellMana || _identified != NpcItemServices.IsIdentified(_item)) Refresh();
         }
 
         private void SelectCollege(int college)
@@ -99,11 +103,11 @@ namespace Arcanum.Runtime.UI
 
         private Spell SlotSpell(int slot)
         {
-            if (!_demo || _demo.SpellCatalog == null) return null;
+            if (!_demo || _tables.LearnableSpells == null) return null;
             if (_itemMode) return _demo.ItemSpellAt(_item, slot);
-            foreach (Spell spell in _demo.SpellCatalog)
+            foreach (Spell spell in _tables.LearnableSpells)
                 if (spell != null && (int)spell.College == _college && spell.Level == slot + 1)
-                    return _demo.KnowsTraySpell(spell) ? spell : null;
+                    return _hotkeys.Knows(spell) ? spell : null;
             return null;
         }
 
@@ -123,7 +127,7 @@ namespace Arcanum.Runtime.UI
             if (_itemMode && _demo && _item)
             {
                 _charges = _item.SpellMana;
-                _identified = _demo.IsIdentified(_item);
+                _identified = NpcItemServices.IsIdentified(_item);
                 if (ChargeCount) ChargeCount.text = _identified && _charges >= 0 ? _charges.ToString() : "";
             }
 
@@ -163,12 +167,11 @@ namespace Arcanum.Runtime.UI
             _events?.Ui.Raise(UiSound.ButtonClick);
             if (_itemMode)
             {
-                Controls.GameInput input = Controls.GameInput.Instance;
-                _demo.ActivateItemSpell(_item, spell.Id, input.KeyHeld(KeyCode.LeftShift) || input.KeyHeld(KeyCode.RightShift));
+                _demo.ActivateItemSpell(_item, spell.Id, _input.KeyHeld(KeyCode.LeftShift) || _input.KeyHeld(KeyCode.RightShift));
             }
             else
             {
-                _demo.RememberAction(HotkeyKind.Spell, spell.Id);
+                _hotkeys.Remember(HotkeyKind.Spell, spell.Id);
                 _demo.CastSpell(spell);
             }
         }

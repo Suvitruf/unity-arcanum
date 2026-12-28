@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Arcanum.Formats.Objects;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
@@ -16,14 +17,14 @@ namespace Arcanum.Formats.Tests
         private const int HumanRace = 64, ClassWithIntelligence = 78, Female = 330;
 
         private readonly List<GameObject> _made = new List<GameObject>();
-        private System.Func<int, int, Effect> _factoryBefore;
+        private CastingWorldProbe _magick;
 
         [SetUp]
         public void SetUp()
         {
-            _factoryBefore = WorldObject.AuthoredEffectFactory;
+            Casting.World = _magick = new CastingWorldProbe();
             // rules/effect.mes: 78 "st +1, in +4, pe +1", 330 "st -1, cn +1", 158 "speed -2"; 64 is empty.
-            WorldObject.AuthoredEffectFactory = (number, cause) => number switch
+            _magick.BuildAuthoredEffect = (number, cause) => number switch
             {
                 ClassWithIntelligence => Stats(number, cause, (Stat.Strength, 1), (Stat.Intelligence, 4), (Stat.Perception, 1)),
                 Female => Stats(number, cause, (Stat.Strength, -1), (Stat.Constitution, 1)),
@@ -40,7 +41,7 @@ namespace Arcanum.Formats.Tests
         [TearDown]
         public void TearDown()
         {
-            WorldObject.AuthoredEffectFactory = _factoryBefore;
+            Casting.World = null;
             foreach (GameObject go in _made)
                 if (go) Object.DestroyImmediate(go);
             _made.Clear();
@@ -119,7 +120,7 @@ namespace Arcanum.Formats.Tests
         public void WithoutAListOrWithoutTheFileNothingIsLaidOn()
         {
             Assert.That(Npc(9, null, null).EnsureCritter().Stats.Effective(Stat.Intelligence), Is.EqualTo(9));
-            WorldObject.AuthoredEffectFactory = null;
+            _magick.BuildAuthoredEffect = null;
             Critter bare = Npc(9, new[] { ClassWithIntelligence }, new[] { CauseClass }).EnsureCritter();
             Assert.That(bare.Stats.Effective(Stat.Intelligence), Is.EqualTo(9));
             Assert.That(bare.Effects.Active, Is.Empty);
@@ -154,11 +155,11 @@ namespace Arcanum.Formats.Tests
 
             // The next weighing takes one off; the save then holds one, and the load ends with one —
             // not with the two the object was made with.
-            critter.Effects.SetCount(Encumbrance.EffectId, 1, () => WorldObject.AuthoredEffectFactory(Encumbrance.EffectId, CauseItem));
+            critter.Effects.SetCount(Encumbrance.EffectId, 1, () => _magick.BuildAuthoredEffect(Encumbrance.EffectId, CauseItem));
             List<ActiveEffectRecord> saved = SpellSaveMapper.CaptureEffects(critter);
             Critter rebuilt = Npc(9, new[] { HumanRace, Encumbrance.EffectId, Encumbrance.EffectId },
                 new[] { CauseRace, CauseItem, CauseItem }).EnsureCritter();
-            SpellSaveMapper.RestoreEffects(saved, rebuilt, null, (id, duration) => WorldObject.AuthoredEffectFactory(id, CauseItem));
+            SpellSaveMapper.RestoreEffects(saved, rebuilt, null, (id, duration) => _magick.BuildAuthoredEffect(id, CauseItem));
             Assert.That(rebuilt.Effects.Count(Encumbrance.EffectId), Is.EqualTo(1));
         }
 
@@ -189,7 +190,7 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
-        public void ThePlayersRaceBackgroundAndMarksAreStillLeftToTheirOwnRecords()
+        public void ThePlayersRaceAndBackgroundAreStillLeftToTheirOwnRecords()
         {
             // The profile lays the player's race and background on at a load, bound to their source.
             Critter pc = Npc(9, null, null).EnsureCritter();
@@ -201,7 +202,24 @@ namespace Arcanum.Formats.Tests
             // Script 30155 (the barbarian armour) lays effect 245 on with the cause "race": saved.
             pc.Effects.Add(new Effect { Id = 245, Cause = EffectCause.Race });
             List<ActiveEffectRecord> saved = SpellSaveMapper.CaptureEffects(pc);
-            Assert.That(saved.ConvertAll(record => record.Id), Is.EquivalentTo(new[] { 200, 245 }));
+            Assert.That(saved.ConvertAll(record => record.Id), Is.EqualTo(new[] { 4, 9, 200, 245 }));
+        }
+
+        [TestCase(true, 0)]
+        [TestCase(false, 1)]
+        public void AMarksEffectComesFromTheListAndFromTheJournalOnlyInAnOlderProfile(bool withMarks, int expected)
+        {
+            // The load lays the journal's marks on first. This one's effect was taken off by a script.
+            Critter pc = Npc(9, null, null).EnsureCritter();
+            pc.Effects.Add(new Effect { Id = 4, Cause = EffectCause.Bless, Source = new object() });
+            var saved = new List<ActiveEffectRecord>
+            {
+                SpellSaveMapper.CaptureEffect(new Effect { Id = 50, Cause = EffectCause.Item }),
+                SpellSaveMapper.CaptureEffect(new Effect { Id = 50, Cause = EffectCause.Injury }),
+            };
+            SpellSaveMapper.RestoreEffects(saved, pc, withMarks: withMarks);
+            Assert.AreEqual(expected, pc.Effects.Count(4));
+            Assert.AreEqual(2, pc.Effects.Count(50));
         }
 
         [Test]
@@ -228,7 +246,7 @@ namespace Arcanum.Formats.Tests
         {
             // stat_level_get cuts to stat_level_max (0x4B0FD0): 104 placed guards have strength 20 and a
             // class effect of +2 — they read 20; a half-ogre may read 24, an ogre 26.
-            WorldObject.AuthoredEffectFactory = (number, cause) => Stats(number, cause, (Stat.Strength, 6));
+            _magick.BuildAuthoredEffect = (number, cause) => Stats(number, cause, (Stat.Strength, 6));
             WorldObject guard = Npc(9, new[] { 80 }, new[] { CauseClass });
             guard.StatBase[(int)Stat.Strength] = 20;
             Assert.That(guard.EnsureCritter().Stats.Effective(Stat.Strength), Is.EqualTo(20));
@@ -249,7 +267,7 @@ namespace Arcanum.Formats.Tests
         {
             // The body comes from the prototype (race 70 half-orc + class 78); the record holds the
             // follower's own list (class 78 + human 64).
-            WorldObject.AuthoredEffectFactory = (number, cause) => number switch
+            _magick.BuildAuthoredEffect = (number, cause) => number switch
             {
                 ClassWithIntelligence => Stats(number, cause, (Stat.Intelligence, 4)),
                 70 => Stats(number, cause, (Stat.Strength, 1), (Stat.Beauty, -2)),

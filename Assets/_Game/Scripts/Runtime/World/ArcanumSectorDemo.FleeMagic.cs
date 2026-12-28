@@ -125,8 +125,8 @@ namespace Arcanum.Runtime.World
             if (target == caster.Body) return true;
             bool checkFailure = spell.Id / 5 != (int)MagickCollege.NecromanticWhite
                 || (HpPercent(target.EnsureCritter()) > 30 && (!item || fatiguePercent < 80));
-            if (checkFailure && AiSpellFailure(item ? FindSpell(item.ItemSpell) : spell, target) >= 38) return false;
-            return _worldState == null || SpellGeometry.CanReach(LiveTileOf(caster.Body), LiveTileOf(target), _worldState.ObjectsAt,
+            if (checkFailure && AiSpellFailure(item ? _tables.FindSpell(item.ItemSpell) : spell, target) >= 38) return false;
+            return _map.State == null || SpellGeometry.CanReach(LiveTileOf(caster.Body), LiveTileOf(target), _map.State.ObjectsAt,
                 target, aiSelection: true);
         }
 
@@ -145,7 +145,7 @@ namespace Arcanum.Runtime.World
                 else if (resistance > 40) return 100;
             }
             if (spell.ResistStat < 0) return resistance;
-            int stat = StatLevel(target, spell.ResistStat); // stat_level_get, not the script's reading (magictech.c:3518)
+            int stat = StatLevels.Of(target, spell.ResistStat); // stat_level_get, not the script's reading (magictech.c:3518)
             if (spell.ResistStat == (int)Stat.Willpower && stat >= 20) return 100;
             int difficulty = stat + spell.ResistValue - bonus;
             if (difficulty > 0 && Random.Range(1, 21) <= difficulty)
@@ -178,6 +178,8 @@ namespace Arcanum.Runtime.World
 
         private void AddMagicItem(Critter caster, WorldObject item, bool hasPcLeader, NpcMagicCategory category, List<(Spell Spell, WorldObject Item)> entries)
         {
+            // A follower does not drink what somebody asked for: the quest potions are ordinary ones with a name of their own.
+            if (hasPcLeader && item.Type == ObjectType.Food && item.NameIndex != (_protos.Get(item.PrototypeNumber)?.NameIndex ?? 0)) return;
             int artType = ArtId.Type(item.ArtId) == ArtId.TypeItem ? (int)(item.ArtId & 0xF) : 0;
             bool identified = (item.ItemFlags & 1) != 0;
             if (item.SpellMana != 0 && (!hasPcLeader || identified || artType == 4 || artType == 5)
@@ -186,7 +188,7 @@ namespace Arcanum.Runtime.World
                 for (int slot = 0; slot < 5 && entries.Count < MaxMagicTechAiEntries; slot++)
                 {
                     int id = item.ItemSpellAt(slot);
-                    Spell candidate = id >= 0 ? FindSpell(id) : null;
+                    Spell candidate = id >= 0 ? _tables.FindSpell(id) : null;
                     if (candidate != null && Priority(candidate, category) != -1) entries.Add((candidate, item));
                 }
             }
@@ -195,7 +197,7 @@ namespace Arcanum.Runtime.World
         }
 
         internal bool IsAiItemUse(WorldObject item)
-            => item && item.SpellMana != 0 && (item.ItemSpell < 0 || (FindSpell(item.ItemSpell)?.ItemTriggers ?? 0) != 0
+            => item && item.SpellMana != 0 && (item.ItemSpell < 0 || (_tables.FindSpell(item.ItemSpell)?.ItemTriggers ?? 0) != 0
                 || (item.ItemFlags & ValidItemAiAction) != 0);
 
         // item_use_on_obj passes the item as attachee, the user as triggerer and the target as extra.
@@ -211,7 +213,7 @@ namespace Arcanum.Runtime.World
             if (!item || !self || self.IsDead) return;
             if (item.SpellMana != 0 || (item.ItemFlags & 4) != 0)
             {
-                Spell primary = FindSpell(item.ItemSpell);
+                Spell primary = _tables.FindSpell(item.ItemSpell);
                 if (primary != null && primary.ItemTriggers == 0)
                 {
                     DispatchSpell(actor, primary, usedOn, sourceItem: item, consumeItem: false, admitted: FinishUse);

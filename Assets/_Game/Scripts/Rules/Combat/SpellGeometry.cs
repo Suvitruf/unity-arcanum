@@ -14,7 +14,8 @@ namespace Arcanum.Runtime.Combat
         public static bool CanReach(Vector2Int source, Vector2Int target,
             Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt, WorldObject targetObject = null, bool aiSelection = false, bool ignoreCoverCost = false)
         {
-            return Trace(source, target, objectsAt, targetObject, aiSelection, ignoreCoverCost, out _, out _);
+            return (ignoreCoverCost || CombatGeometry.HasStraightPath(source, target))
+                && Trace(source, target, objectsAt, targetObject, aiSelection, ignoreCoverCost, out _, out _);
         }
 
         internal static bool Trace(Vector2Int source, Vector2Int target, Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt,
@@ -33,7 +34,7 @@ namespace Arcanum.Runtime.Combat
                 if (twice > -dy) { error -= dy; x += sx; }
                 if (twice < dx) { error += dx; y += sy; }
                 int rotation = IsoProjection.DirFromDelta(x - from.x, y - from.y);
-                if (!Traverse(from, rotation, rotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, ref cost, ref blocker))
+                if (!Traverse(from, rotation, rotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, false, ref cost, ref blocker))
                     return !aiSelection && blocker && (blocker.ObjectFlags & ShootThrough) != 0 && cost < 100;
                 if (!ignoreCoverCost && cost >= 100) return false;
             }
@@ -103,35 +104,37 @@ namespace Arcanum.Runtime.Combat
         }
 
         // A live projectile tests its outgoing edge including objects on the next tile. Cover costs
-        // do not stop it (combat.c:640); only an actual blocking handle intercepts.
+        // do not stop it (combat.c:640); only an actual blocking handle intercepts. A shut door is one, a gate or
+        // a curtain too (flags 0xD at 0x4B2BFE). A creature is not: they are all OF_SHOOT_THROUGH.
         internal static WorldObject ProjectileObstacle(Vector2Int from, Vector2Int to,
             Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt)
         {
             int rotation = IsoProjection.DirFromDelta(to.x - from.x, to.y - from.y);
             int cost = 0;
             WorldObject blocker = null;
-            Traverse(from, rotation, rotation, from, null, objectsAt, true, true, ref cost, ref blocker);
+            Traverse(from, rotation, rotation, from, null, objectsAt, true, true, true, ref cost, ref blocker);
             return blocker;
         }
 
         private static bool Traverse(Vector2Int from, int rotation, int originalRotation, Vector2Int target,
-            WorldObject targetObject, Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt, bool aiSelection, bool ignoreCoverCost, ref int cost, ref WorldObject blocker)
+            WorldObject targetObject, Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt, bool aiSelection, bool ignoreCoverCost,
+            bool doorsBlock, ref int cost, ref WorldObject blocker)
         {
             if ((rotation & 1) == 0)
             {
                 int ccw = (rotation + 7) % 8, cw = (rotation + 1) % 8;
-                return Traverse(from, ccw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, ref cost, ref blocker)
-                    && Traverse(from + IsoProjection.DirDelta[ccw], cw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, ref cost, ref blocker)
-                    && Traverse(from, cw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, ref cost, ref blocker)
-                    && Traverse(from + IsoProjection.DirDelta[cw], ccw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, ref cost, ref blocker);
+                return Traverse(from, ccw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, doorsBlock, ref cost, ref blocker)
+                    && Traverse(from + IsoProjection.DirDelta[ccw], cw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, doorsBlock, ref cost, ref blocker)
+                    && Traverse(from, cw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, doorsBlock, ref cost, ref blocker)
+                    && Traverse(from + IsoProjection.DirDelta[cw], ccw, originalRotation, target, targetObject, objectsAt, aiSelection, ignoreCoverCost, doorsBlock, ref cost, ref blocker);
             }
             Vector2Int to = from + IsoProjection.DirDelta[rotation];
-            return Inspect(objectsAt(from), rotation, originalRotation, true, false, targetObject, aiSelection, ignoreCoverCost, ref cost, ref blocker)
-                && Inspect(objectsAt(to), (rotation + 4) % 8, originalRotation, false, to == target, targetObject, aiSelection, ignoreCoverCost, ref cost, ref blocker);
+            return Inspect(objectsAt(from), rotation, originalRotation, true, false, targetObject, aiSelection, ignoreCoverCost, doorsBlock, ref cost, ref blocker)
+                && Inspect(objectsAt(to), (rotation + 4) % 8, originalRotation, false, to == target, targetObject, aiSelection, ignoreCoverCost, doorsBlock, ref cost, ref blocker);
         }
 
-        private static bool Inspect(IReadOnlyList<WorldObject> objects, int edge, int originalRotation,
-            bool wallsOnly, bool skipObjects, WorldObject targetObject, bool aiSelection, bool ignoreCoverCost, ref int cost, ref WorldObject blocker)
+        private static bool Inspect(IReadOnlyList<WorldObject> objects, int edge, int originalRotation, bool wallsOnly,
+            bool skipObjects, WorldObject targetObject, bool aiSelection, bool ignoreCoverCost, bool doorsBlock, ref int cost, ref WorldObject blocker)
         {
             if (objects == null) return true;
             foreach (WorldObject obj in objects)
@@ -170,7 +173,7 @@ namespace Arcanum.Runtime.Combat
                     obstacle = true;
                 }
                 if (!obstacle) continue;
-                if ((obj.ObjectFlags & ShootThrough) == 0) { blocker = obj; return false; }
+                if ((obj.ObjectFlags & ShootThrough) == 0 || (doorsBlock && obj.Type == ObjectType.Portal)) { blocker = obj; return false; }
                 cost += (obj.ObjectFlags & SeeThrough) == 0 ? 50 : (obj.ObjectFlags & Cover) != 0 ? 20 : 0;
                 if (!ignoreCoverCost && cost >= 100) return false;
             }

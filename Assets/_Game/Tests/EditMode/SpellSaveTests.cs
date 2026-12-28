@@ -19,19 +19,13 @@ namespace Arcanum.Formats.Tests
         public void SetUp()
         {
             Casting.Maintenance = null;
-            Casting.FlagChanged = null;
-            Casting.ReadObjectFlags = null;
-            Casting.WriteObjectFlags = null;
-            Casting.RestoreTrait = null;
-            Casting.IsCollegeMastered = null;
-            Casting.ExecuteWorldComponent = null;
+            Casting.World = null;
         }
 
         [TearDown]
         public void TearDown()
         {
             Casting.Maintenance = null;
-            Casting.FlagChanged = null;
             foreach (GameObject obj in _objects) if (obj) Object.DestroyImmediate(obj);
             _objects.Clear();
         }
@@ -73,17 +67,22 @@ namespace Arcanum.Formats.Tests
             Assert.AreNotEqual(retired.Id, reused.Id);
             reused.ProjectileTicks = 11;
             reused.ProjectileElapsed = 0.14f;
-            var saved = Json(SpellSaveMapper.CaptureRuns(before, "map", default, 100));
+            reused.ProjectileFrom = new Vector2Int(3, 4);
+            reused.ProjectileTo = new Vector2Int(5, -6);
+            var saved = Json(SpellSaveMapper.CaptureRuns(before, "map", new Vector2Int(100, 200), 100));
             var after = new SpellMaintenance();
             foreach (var record in saved) after.ReserveSlot(record.Id, record.Slot, record.HudSlot);
             var byId = new Dictionary<string, WorldObject> { { "first", first }, { "target", target }, { "second", second } };
             var bound = SpellSaveMapper.RestoreRun(saved[1], after, id => spell, oid => byId[oid]);
             Assert.AreEqual(3, bound.HudSlot);
             Assert.AreEqual(2, after.Add(second.Critter, target.Critter, spell).Slot);
-            var rebound = SpellSaveMapper.RestoreRun(saved[0], after, id => spell, oid => byId[oid]);
+            Assert.IsNull(bound.ProjectileFrom);
+            var rebound = SpellSaveMapper.RestoreRun(saved[0], after, id => spell, oid => byId[oid], new Vector2Int(90, 200));
             Assert.AreSame(rebound, after.Active[0]);
             Assert.AreEqual(11, rebound.ProjectileTicks);
             Assert.AreEqual(0.14f, rebound.ProjectileElapsed);
+            Assert.AreEqual(new Vector2Int(13, 4), rebound.ProjectileFrom);
+            Assert.AreEqual(new Vector2Int(15, -6), rebound.ProjectileTo);
             Assert.IsTrue(after.StopSpell(target, 15));
             Assert.IsTrue(rebound.Ended);
             Assert.IsFalse(bound.Ended);
@@ -250,7 +249,7 @@ namespace Arcanum.Formats.Tests
             body.ArtId = 0;
             PlayerSaveMapper.Apply(save, pc);
             Assert.That(body.ArtId, Is.EqualTo((uint)Arcanum.Formats.Art.ArtId.TypeMonster << 28));
-            Assert.That(body.ObjectFlags, Is.Zero);
+            Assert.That(body.ObjectFlags, Is.EqualTo(WorldObject.CreatureFlags), "those of every creature, which older saves lack");
             Assert.That(body.SpellFlags, Is.EqualTo(0x2000000u));
             Assert.That(body.CritterFlags2, Is.EqualTo(0x400u));
             PlayerSaveMapper.Apply(new PlayerSaveData(), pc);
@@ -263,21 +262,19 @@ namespace Arcanum.Formats.Tests
             var scene = new GameObject("visual map test");
             scene.SetActive(false);
             _objects.Add(scene);
-            ArcanumSectorDemo world = scene.AddComponent<ArcanumSectorDemo>();
-            const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
-            typeof(ArcanumSectorDemo).GetField("_mapFolder", Private).SetValue(world, "maps/new");
+            ArcanumSectorDemo world = scene.AddServed<ArcanumSectorDemo>();
+            world.Map = new LoadedMap("maps/new", null);
             WorldObject target = Body("traveller");
             var saved = new SpellVisualRecord { Map = "maps/old", TargetOid = target.Oid, Spell = 5, Slot = 3, Loop = true };
-            typeof(ArcanumSectorDemo).GetMethod("QueueStandaloneSpellVisuals", Private)
-                .Invoke(world, new object[] { new List<SpellVisualRecord> { saved } });
-            System.Type visualType = typeof(ArcanumSectorDemo).GetNestedType("SpellVisual", BindingFlags.NonPublic);
+            SpellPictures pictures = TestServices.PartOf<SpellPictures>(world);
+            pictures.QueueStandalone(new List<SpellVisualRecord> { saved });
+            System.Type visualType = typeof(SpellPictures).GetNestedType("SpellVisual", BindingFlags.NonPublic);
             object visual = System.Activator.CreateInstance(visualType);
             visualType.GetField("Run").SetValue(visual, new MaintainedSpell { Ended = true, Spell = new Spell { Id = 5 } });
             visualType.GetField("Target").SetValue(visual, target);
             visualType.GetField("Saved").SetValue(visual, saved);
-            ((System.Collections.IList)typeof(ArcanumSectorDemo).GetField("_spellVisuals", Private).GetValue(world)).Add(visual);
-            var records = (List<SpellVisualRecord>)typeof(ArcanumSectorDemo).GetMethod("CaptureStandaloneSpellVisuals", Private)
-                .Invoke(world, null);
+            ((System.Collections.IList)typeof(SpellPictures).GetField("_shown", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pictures)).Add(visual);
+            List<SpellVisualRecord> records = pictures.CaptureStandalone();
             Assert.That(records.Count, Is.EqualTo(1));
             Assert.That(records[0].Map, Is.EqualTo("maps/new"));
             Assert.That(records[0].TargetOid, Is.EqualTo(target.Oid));
@@ -329,10 +326,9 @@ namespace Arcanum.Formats.Tests
             var scene = new GameObject("spell world test");
             scene.SetActive(false);
             _objects.Add(scene);
-            ArcanumSectorDemo world = scene.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo world = scene.AddServed<ArcanumSectorDemo>();
             var state = new WorldState();
-            typeof(ArcanumSectorDemo).GetField("_worldState", BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(world, state);
+            world.Map = new LoadedMap(null, state);
             WorldObject target = Body("target"), weapon = Body("weapon"), other = Body("loose");
             state.RegisterByOid(target);
             weapon.Type = ObjectType.Weapon;
@@ -343,8 +339,7 @@ namespace Arcanum.Formats.Tests
             target.Inventory.Add(other);
             var component = new SpellComponent { Type = SpellComponentType.Damage, DamageFlags = 0x2000 };
             var run = new MaintainedSpell { Caster = target.Critter, Spell = new Spell() };
-            typeof(ArcanumSectorDemo).GetMethod("ExecuteSpellWorldComponent", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(world, new object[] { run, component, target });
+            TestServices.PartOf<SpellEffects>(world).Execute(run, component, target);
             Assert.That(target.Inventory, Is.EqualTo(new[] { other }));
             Assert.That(weapon.ParentOid, Is.Null);
             Assert.That(weapon.InvLocation, Is.EqualTo(-1));

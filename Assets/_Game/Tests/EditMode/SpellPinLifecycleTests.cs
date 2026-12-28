@@ -11,6 +11,8 @@ namespace Arcanum.Formats.Tests
 {
     public sealed class SpellPinLifecycleTests
     {
+        private const uint DoorArt = (3u << 28) | (1u << 10);
+
         private GameObject _root;
         private ArcanumSectorDemo _world;
         private WorldState _state;
@@ -23,14 +25,14 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("spell pin lifecycle");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
             _state = new WorldState();
-            typeof(ArcanumSectorDemo).GetField("_worldState", PrivateInstance).SetValue(_world, _state);
+            _world.Map = new LoadedMap(null, _state);
             _pins = Field<HashSet<WorldObject>>("_pinnedSpellObjects");
             var sectorRoot = new GameObject("sector");
             sectorRoot.transform.SetParent(_root.transform, false);
             _sector = new SectorHandle { Sector = Vector2Int.zero, Root = sectorRoot };
-            Field<Dictionary<Vector2Int, SectorHandle>>("_sectors").Add(Vector2Int.zero, _sector);
+            _world.Map.Sectors.Add(Vector2Int.zero, _sector);
             _state.MarkSectorLoaded(Vector2Int.zero);
             Casting.Maintenance = new SpellMaintenance();
         }
@@ -71,7 +73,7 @@ namespace Arcanum.Formats.Tests
             body.IsDead = true;
             Assert.That(_world.ShouldExpireEncounter(body, far), Is.False);
             _state.MarkSectorUnloaded(_sector.Sector);
-            Field<Dictionary<Vector2Int, SectorHandle>>("_sectors").Clear();
+            _world.Map.Sectors.Clear();
             Release();
             Assert.That(_pins.Contains(body), Is.True);
             Assert.That(_world.ShouldExpireEncounter(body, Vector2Int.zero), Is.True);
@@ -82,7 +84,7 @@ namespace Arcanum.Formats.Tests
             Assert.That(_world.ShouldExpireEncounter(body, far), Is.False);
             _world.Combat.LeavePlayerMode();
             _state.MarkSectorLoaded(_sector.Sector);
-            Field<Dictionary<Vector2Int, SectorHandle>>("_sectors").Add(_sector.Sector, _sector);
+            _world.Map.Sectors.Add(_sector.Sector, _sector);
             Release();
             Assert.That(_pins, Is.Empty);
             Assert.That(_sector.Objects, Is.EqualTo(new[] { body }));
@@ -166,6 +168,7 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject body = Body();
             body.Type = ObjectType.Portal;
+            body.ArtId = DoorArt;
             body.IsOpen = open;
             body.ObjectFlags = flags;
             body.Off = (flags & 2) != 0;
@@ -204,6 +207,7 @@ namespace Arcanum.Formats.Tests
         {
             WorldObject body = Body();
             body.Type = ObjectType.Portal;
+            body.ArtId = DoorArt;
             Assert.That(_state.IsWalkable(0, 0), Is.True);
             Release();
             Assert.That(_state.IsWalkable(0, 0), Is.False);

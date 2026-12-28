@@ -85,6 +85,11 @@ namespace Arcanum.Magick
                 int sound = ParseNamed(_spellEyeCandy.Get(spellNum * Step) ?? "", "Sound:", -1);
                 if (sound >= 0) fx.Sound = sound + SoundOffsets[fxType];
             }
+            if (fx?.ArtPath != null && fxType == SpellFxType.Projectile)
+            {
+                fx.FlightArtPaths = new string[4];
+                for (int part = 0; part < 4; part++) fx.FlightArtPaths[part] = ArtPath(fx.ArtNumber + part, SuffixOf(fx.Layer));
+            }
             return fx;
         }
 
@@ -129,14 +134,23 @@ namespace Arcanum.Magick
             string blend = NamedToken(entry, "Blend:");
             fx.Translucent = blend != null && !string.Equals(blend, "none", StringComparison.OrdinalIgnoreCase);
 
-            string baseName = artNum > 0 ? _eyeCandyNames?.Get(artNum)?.Trim() : null;
-            if (string.IsNullOrEmpty(baseName))
-                return fx.Sound >= 0 || fx.LightArtNumber >= 0 ? fx : null; // sound/light-only entries are valid
-
-            string suffix = underlay ? "U" : hasF ? "F" : "B";
-            fx.ArtPath = $"art/eye_candy/{baseName}_{suffix}.art";
-            if (hasF && hasB) fx.BackArtPath = $"art/eye_candy/{baseName}_B.art";
+            fx.ArtPath = ArtPath(artNum, SuffixOf(fx.Layer));
+            if (fx.ArtPath == null) return fx.Sound >= 0 || fx.LightArtNumber >= 0 ? fx : null; // sound/light-only entries are valid
+            if (hasF && hasB) fx.BackArtPath = ArtPath(artNum, "B");
             return fx;
+        }
+
+        /// <summary>The <c>Proj Speed:</c> of an entry, 0 without one. <c>rules/WeaponEyeCandy.mes</c> has entries with
+        /// nothing else in them.</summary>
+        public int ProjectileSpeed(int mesKey) => ParseNamed(_spellEyeCandy?.Get(mesKey) ?? "", "Proj Speed:", 0);
+
+        private static string SuffixOf(SpellFxLayer layer)
+            => layer == SpellFxLayer.Underlay ? "U" : layer == SpellFxLayer.Background ? "B" : "F";
+
+        private string ArtPath(int number, string suffix)
+        {
+            string name = number > 0 ? _eyeCandyNames?.Get(number)?.Trim() : null;
+            return string.IsNullOrEmpty(name) ? null : $"art/eye_candy/{name}_{suffix}.art";
         }
 
         private static int ParseScale(string entry)

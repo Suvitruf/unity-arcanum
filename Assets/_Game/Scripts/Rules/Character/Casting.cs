@@ -48,34 +48,30 @@ namespace Arcanum.Runtime.Character
     /// <summary>Runs the spell's ordered component program and records every affected target in one invocation.</summary>
     public static class Casting
     {
-        public static Func<Spell, float, Effect> EffectResolver;
-        public static Func<int, float, Effect> EffectNumberResolver;
-        public static Func<int, Spell> SpellResolver;
-        public static Func<WorldObject, Critter> ResolveCritter;
-        public delegate CastResult WorldAdmission(Critter caster, Spell spell, ref SpellTargetRow selection, SpellOrigin origin);
-        public static WorldAdmission CanCastWorld;
-        public static Func<Critter, bool, bool> SpendAction;
-        public static Func<Critter, Spell, bool> IsCollegeMastered;
-        public static Action<Critter> ConcentrationLost, MaintainTerminated;
-        public static Func<MaintainedSpell, SpellStage, IEnumerable<SpellTargetRow>> ResolveStageTargets;
-        /// <summary>Returns true when an animation/projectile will invoke ResumeBegin on arrival.</summary>
-        public static Func<MaintainedSpell, bool> BeginPresentation;
-        public static Func<WorldObject, string, int> ReadObjectValue;
-        public static Func<MaintainedSpell, SpellComponent, IEnumerable<WorldObject>> ResolveComponentTargets;
-        public static Action<MaintainedSpell, SpellComponent, WorldObject> ExecuteWorldComponent;
-        public static Func<WorldObject, string, uint> ReadObjectFlags;
-        public static Action<WorldObject, string, uint> WriteObjectFlags;
-        public static Func<MaintainedSpell, WorldObject, bool> Unlock;
-        public static Action<MaintainedSpell, WorldObject, string, uint, bool> FlagChanged;
-        public static Action<Critter, Critter> LethalDamage;
-        public static Action<MaintainedSpell, WorldObject, int> CorrodeEquipment;
-        public static Action<MaintainedSpell, WorldObject> DamageApplied;
-        public static Action<MaintainedSpell, WorldObject> TargetAffected;
-        public static Action<SpellTraitBinding> RestoreTrait;
-        public static Action<MaintainedSpell> RetiredSummons;
-        public static SpellMaintenance Maintenance;
-        public static System.Random Rng = new System.Random();
-        private static int _castDepth;
+        private static ICastingWorld _world = NoCastingWorld.Instance;
+
+        /// <summary>The world the spells work in. The running game sets it while a session lasts.</summary>
+        public static ICastingWorld World
+        {
+            get => _world;
+            set => _world = value ?? NoCastingWorld.Instance;
+        }
+
+        /// <summary>The spells under way.</summary>
+        public static SpellMaintenance Maintenance
+        {
+            get => _world.Memory.Maintenance;
+            set => _world.Memory.Maintenance = value;
+        }
+
+        public static System.Random Rng
+        {
+            get => _world.Memory.Rng;
+            set => _world.Memory.Rng = value;
+        }
+
+        /// <inheritdoc cref="CastingMemory.IsFateMaximized"/>
+        public static bool IsFateMaximized => _world.Memory.IsFateMaximized;
 
         public static CastOutcome Cast(Critter caster, Spell spell, Critter target, bool itemCast = false,
             WorldObject sourceItem = null, CastOptions options = CastOptions.None)
@@ -103,7 +99,7 @@ namespace Arcanum.Runtime.Character
         {
             var outcome = new CastOutcome();
             if (Maintenance?.Full == true) { outcome.Result = CastResult.Disallowed; return outcome; }
-            if (spell == null || _castDepth >= 512 || (caster == null && itemTrigger == 0 && (options & CastOptions.Free) == 0))
+            if (spell == null || World.Memory.Depth >= 512 || (caster == null && itemTrigger == 0 && (options & CastOptions.Free) == 0))
             { outcome.Result = CastResult.NoTarget; return outcome; }
             WorldObject parent = origin.Parent ? origin.Parent : caster?.Body;
             WorldObject source = origin.Source ? origin.Source : sourceItem ? sourceItem :
@@ -112,21 +108,18 @@ namespace Arcanum.Runtime.Character
             Critter t = castOnSelf ? caster : target;
             WorldObject obj = castOnSelf ? parent : targetObject;
             if (t == null && !obj && !tile.HasValue) { outcome.Result = CastResult.NoTarget; return outcome; }
-            if (CanCastWorld != null)
-            {
-                var selection = new SpellTargetRow(obj, tile);
-                outcome.Result = CanCastWorld(caster, spell, ref selection, new SpellOrigin(parent, source, origin.Attacker));
-                if (selection.Object != obj) t = Resolve(selection.Object);
-                obj = selection.Object;
-                tile = selection.Tile;
-                if (outcome.Result != CastResult.Ok) return outcome;
-            }
+            var selection = new SpellTargetRow(obj, tile);
+            outcome.Result = World.Admit(caster, spell, ref selection, new SpellOrigin(parent, source, origin.Attacker));
+            if (selection.Object != obj) t = Resolve(selection.Object);
+            obj = selection.Object;
+            tile = selection.Tile;
+            if (outcome.Result != CastResult.Ok) return outcome;
             if (Forbidden(parent, spell, obj)) { outcome.Result = CastResult.Disallowed; return outcome; }
             if ((options & CastOptions.WorldAction) != 0 && caster != null)
             {
                 outcome.Result = CheckCost(caster, spell, itemCast, sourceItem, options);
                 if (outcome.Result != CastResult.Ok) return outcome;
-                if (SpendAction != null && !SpendAction(caster, itemTrigger != 0))
+                if (!World.SpendAction(caster, itemTrigger != 0))
                 { outcome.Result = CastResult.NoActionPoints; return outcome; }
             }
             bool duplicate = spell.NoStack != 0 && Maintenance != null &&
@@ -148,7 +141,8 @@ namespace Arcanum.Runtime.Character
             if (resist.Resisted && spell.Components.Count == 0)
             { outcome.Result = CastResult.Resisted; return outcome; }
             outcome.DamageReduction = resist.DamageReductionPercent;
-            _castDepth++;
+            CastingMemory memory = World.Memory;
+            memory.Depth++;
             try
             {
                 MaintainedSpell run = BeginPaidCast(caster, spell, t, sourceItem, options);
@@ -171,11 +165,11 @@ namespace Arcanum.Runtime.Character
                 run.BeginCostPending = deferCost;
                 run.WorldAction = (options & CastOptions.WorldAction) != 0;
                 run.PendingBegin = true;
-                if (!(BeginPresentation?.Invoke(run) ?? false)) outcome.Result = ResumeBegin(run);
+                if (!World.BeginPresentation(run)) outcome.Result = ResumeBegin(run);
                 if (t != null && run.Resistance.TryGetValue(t, out SpellResistOutcome primary))
                     outcome.DamageReduction = primary.DamageReductionPercent;
             }
-            finally { _castDepth--; }
+            finally { memory.Depth--; }
             return outcome;
         }
 
@@ -312,7 +306,7 @@ namespace Arcanum.Runtime.Character
                 run.Caster != null && Maintenance != null &&
                 Maintenance.CountFor(run.Caster) > SpellRules.MaintainCapacity(run.Caster.Stats.Effective(Stat.Intelligence)))
             {
-                MaintainTerminated?.Invoke(run.Caster);
+                World.MaintainTerminated(run.Caster);
                 Maintenance.Expire(run); // the native begin cost/payload happen before "Maintain terminated."
                 return CastResult.TooManyMaintained;
             }
@@ -320,7 +314,7 @@ namespace Arcanum.Runtime.Character
             return CastResult.Ok;
         }
 
-        public static bool Mastered(Critter caster, Spell spell) => IsCollegeMastered?.Invoke(caster, spell) ?? false;
+        public static bool Mastered(Critter caster, Spell spell) => World.IsCollegeMastered(caster, spell);
 
         public static void Callback(MaintainedSpell run, bool endCallback = false)
         {
@@ -411,32 +405,27 @@ namespace Arcanum.Runtime.Character
 
         /// <summary>Single-target Begin calls are used while expanding an area cast. Later stages use
         /// the invocation membership, so secondary effects and authored removals stay with their owner.</summary>
-        /// <summary>The stage being run is cast "at maximum" by a fate (the engine's
-        /// <c>magictech_cur_is_fate_maximized</c>): the caster's aptitude counts as 100, and a target's
-        /// negative aptitude does not add to its resistance.</summary>
-        public static bool IsFateMaximized { get; private set; }
-        internal static MaintainedSpell CurrentRun { get; private set; }
-
         public static void ExecuteStage(MaintainedSpell run, SpellStage stage, Critter singleTarget = null,
             int damageReduction = 0)
         {
             if (run == null || run.Ended) return;
             // magictech.c:2034 (retail 0x451296): a stage with components, cast by a player itself — not
             // from an item — consumes maximum Fate. Its aptitude writes survive later stages.
-            bool maximized = !IsFateMaximized && run.Caster is PlayerCharacter && !run.SourceItem && HasStage(run.Spell, stage)
+            CastingMemory memory = World.Memory;
+            bool maximized = !memory.IsFateMaximized && run.Caster is PlayerCharacter && !run.SourceItem && HasStage(run.Spell, stage)
                 && FateRules.Resolve(run.Caster, Fate.SpellAtMaximum);
-            MaintainedSpell previous = CurrentRun;
-            CurrentRun = run;
+            MaintainedSpell previous = memory.CurrentRun;
+            memory.CurrentRun = run;
             if (maximized)
             {
                 run.ParentAptitude = run.SourceAptitude = 100;
-                IsFateMaximized = true;
+                memory.IsFateMaximized = true;
             }
             try { ExecuteStageCore(run, stage, singleTarget, damageReduction); }
             finally
             {
-                CurrentRun = previous;
-                if (maximized) IsFateMaximized = false;
+                memory.CurrentRun = previous;
+                if (maximized) memory.IsFateMaximized = false;
             }
         }
 
@@ -457,7 +446,7 @@ namespace Arcanum.Runtime.Character
             run.ReflectionChargedTargets.Clear();
             run.NotifiedTargets.Clear();
             var program = run.Spell.Components.FindAll(component => component.Stage == stage);
-            IEnumerable<SpellTargetRow> stageSelection = singleTarget == null ? ResolveStageTargets?.Invoke(run, stage) : null;
+            IEnumerable<SpellTargetRow> stageSelection = singleTarget == null ? World.StageTargets(run, stage) : null;
             var stageTargets = stageSelection != null ? new List<SpellTargetRow>(stageSelection) : new List<SpellTargetRow>();
             if (stageSelection == null)
             {
@@ -503,7 +492,7 @@ namespace Arcanum.Runtime.Character
                             continue;
                         }
                         IEnumerable<WorldObject> selected = singleTarget == null
-                            ? ResolveComponentTargets?.Invoke(run, component) : null;
+                            ? World.ComponentTargets(run, component) : null;
                         var targets = selected != null ? new List<WorldObject>(selected) : new List<WorldObject>();
                         if (selected == null)
                         {
@@ -568,7 +557,7 @@ namespace Arcanum.Runtime.Character
                 case "obj_f_critter_flags":
                 case "obj_f_npc_flags":
                 case "obj_f_item_flags": return unchecked((int)GetObjectFlags(obj, field));
-                default: return ReadObjectValue?.Invoke(obj, field) ?? 0;
+                default: return 0;
             }
         }
 
@@ -585,7 +574,7 @@ namespace Arcanum.Runtime.Character
             }
         }
 
-        private static Critter Resolve(WorldObject obj) => obj ? (ResolveCritter?.Invoke(obj) ?? obj.Critter) : null;
+        private static Critter Resolve(WorldObject obj) => obj ? World.CritterOf(obj) : null;
 
         // A save belongs to the stage row. Redirects, branches and summoned objects share its result.
         private static bool EnterTarget(MaintainedSpell run, WorldObject obj, Critter target, int initial, out int reduction)
@@ -610,8 +599,8 @@ namespace Arcanum.Runtime.Character
                 {
                     if (obj && run.Spell.Offensive && run.Spell.ResistStat == (int)Stat.Willpower &&
                         target.Stats.Effective(Stat.Willpower) >= 20 && run.NotifiedTargets.Add(obj))
-                        TargetAffected?.Invoke(run, obj);
-                    if (obj) SpellHitRules.GenericVisual?.Invoke(obj, 643);
+                        World.TargetAffected(run, obj);
+                    if (obj) World.ShowEyeCandy(obj, 643);
                     return false;
                 }
                 reduction = resist.DamageReductionPercent;
@@ -624,7 +613,7 @@ namespace Arcanum.Runtime.Character
                 run.ObjectResistance[obj] = resist;
                 if (resist.Resisted)
                 {
-                    SpellHitRules.GenericVisual?.Invoke(obj, 643);
+                    World.ShowEyeCandy(obj, 643);
                     return false;
                 }
                 reduction = resist.DamageReductionPercent;
@@ -645,19 +634,19 @@ namespace Arcanum.Runtime.Character
                 Maintenance?.IncludeObject(run, obj);
             }
             if (obj && ((run.Spell.Offensive && component.Stage != SpellStage.End) || component.Type == SpellComponentType.Damage)
-                && run.NotifiedTargets.Add(obj)) TargetAffected?.Invoke(run, obj);
+                && run.NotifiedTargets.Add(obj)) World.TargetAffected(run, obj);
             switch (component.Type)
             {
                 case SpellComponentType.Noop: return;
                 case SpellComponentType.Damage:
-                    if (target == null) { ExecuteWorldComponent?.Invoke(run, component, obj); return; }
+                    if (target == null) { World.ExecuteComponent(run, component, obj); return; }
                     ApplyComponentDamage(run, component, target, reduction);
                     return;
                 case SpellComponentType.Heal:
-                    if (target == null) { ExecuteWorldComponent?.Invoke(run, component, obj); return; }
+                    if (target == null) { World.ExecuteComponent(run, component, obj); return; }
                     // Resurrection can be vetoed by SAP_RESURRECT and native critter flags. The world
                     // transition must happen before any health changes, including a FULL heal.
-                    ExecuteWorldComponent?.Invoke(run, component, obj);
+                    World.ExecuteComponent(run, component, obj);
                     if ((target.Body && target.Body.IsDead) || target.Stats.Hp <= 0) return;
                     // combat_heal FULL sets normal healing to all HP damage. Poison/fatigue amounts
                     // were not populated by MTComponentHeal in this branch.
@@ -681,20 +670,20 @@ namespace Arcanum.Runtime.Character
                     return;
                 case SpellComponentType.Dispel:
                     Maintenance?.Dispel(obj, run);
-                    ExecuteWorldComponent?.Invoke(run, component, obj);
+                    World.ExecuteComponent(run, component, obj);
                     return;
                 case SpellComponentType.Cast:
-                    Spell chained = SpellResolver?.Invoke(component.SpellId);
+                    Spell chained = World.FindSpell(component.SpellId);
                     // Native CAST has no source, retains parent attribution, and does not debit parent fatigue.
                     if (chained != null && target != null && run.Caster != null)
                         Cast(run.Caster, chained, target, options: CastOptions.BypassKnowledge | CastOptions.Free | CastOptions.AnonymousSource);
-                    else ExecuteWorldComponent?.Invoke(run, component, obj);
+                    else World.ExecuteComponent(run, component, obj);
                     return;
                 case SpellComponentType.Terminate:
                     Maintenance?.End(run);
                     return;
                 default:
-                    ExecuteWorldComponent?.Invoke(run, component, obj);
+                    World.ExecuteComponent(run, component, obj);
                     return;
             }
         }
@@ -713,7 +702,7 @@ namespace Arcanum.Runtime.Character
             if ((owned & 0x2000) == 0 && run.ReflectionChargedTargets.Add(obj))
             {
                 MaintainedSpell shield = Maintenance?.OwnerOfFlag(obj, 0x2000);
-                if (shield?.Caster != null) SpellResources.Pay(shield.Caster, null, SpellResources.LastRequestedCost);
+                if (shield?.Caster != null) SpellResources.Pay(shield.Caster, null, World.Memory.LastRequestedCost);
             }
             if (obj == run.SourceObject || (owned & 0x2000) != 0) return true;
             if (run.SourceObject && (run.SourceObject.SpellFlags & 0x2000) != 0) return false;
@@ -727,7 +716,7 @@ namespace Arcanum.Runtime.Character
         private static void ApplyComponentDamage(MaintainedSpell run, SpellComponent component, Critter target, int reduction)
         {
             int type = component.DamageType;
-            if (type < 0 || type > 5) { ExecuteWorldComponent?.Invoke(run, component, target.Body); return; }
+            if (type < 0 || type > 5) { World.ExecuteComponent(run, component, target.Body); return; }
             bool full = (component.DamageFlags & 1) != 0;
             bool death = (component.DamageFlags & 4) != 0;
             if (death && reduction > 0) return;
@@ -738,23 +727,27 @@ namespace Arcanum.Runtime.Character
             int reduced = Math.Max(0, SpellRules.ReduceDamage(amount, reduction));
             if (type == 5)
             {
-                CorrodeEquipment?.Invoke(run, target.Body, reduced);
+                World.CorrodeEquipment(run, target.Body, reduced);
                 damage[0] = reduced / 3;
             }
             else damage[type] = reduced;
             int hpBefore = target.Stats.HpDamage, fatigueBefore = target.Stats.FatigueDamage, poisonBefore = target.Stats.PoisonLevel;
             if (!CombatStats.TryApplyDamage(target, damage, out _, run.Caster,
-                ignoreResistance: full || death || (component.DamageFlags & 0x01000000) != 0)) return;
+                ignoreResistance: full || death || (component.DamageFlags & 0x01000000) != 0,
+                strike: new AttackResult { Flags = death ? DamageFlags.Death : DamageFlags.None })) return;
             if (target.Stats.HpDamage > hpBefore || target.Stats.FatigueDamage > fatigueBefore || target.Stats.PoisonLevel > poisonBefore)
-                DamageApplied?.Invoke(run, target.Body);
-            if (target.Stats.Hp <= 0 && !(target.Body && target.Body.IsDead)) LethalDamage?.Invoke(target, run.Caster);
+                World.DamageApplied(run, target.Body);
+            // magictech.c:2293: ordinary blood whatever the kind of damage. Fatigue counts too (0x4B515D), poison does not.
+            if (target.Stats.HpDamage > hpBefore || target.Stats.FatigueDamage > fatigueBefore)
+                SpellHitRules.Wound(target, run.Caster, DamageType.Normal, target.Stats.HpDamage - hpBefore);
+            if (target.Stats.Hp <= 0 && !(target.Body && target.Body.IsDead)) World.Killed(target, run.Caster);
             if ((component.DamageFlags & ~0x01800005u) != 0)
-                ExecuteWorldComponent?.Invoke(run, component, target.Body);
+                World.ExecuteComponent(run, component, target.Body);
         }
 
         private static void AddEffect(MaintainedSpell run, Critter target, int effectId, EffectCause cause)
         {
-            Effect effect = EffectNumberResolver?.Invoke(effectId, 0) ?? EffectResolver?.Invoke(run.Spell, 0);
+            Effect effect = World.BuildEffect(effectId, 0) ?? World.BuildEffect(run.Spell, 0);
             if (effect == null) return;
             effect.Id = effectId;
             effect.Cause = cause;
@@ -773,7 +766,7 @@ namespace Arcanum.Runtime.Character
             if (spell == null || target == null) return;
             int aptitude = run?.ParentAptitude ?? caster?.MagickAptitude ?? 0;
             if (run != null && target.Body && (spell.Offensive || spell.HasDamage) && run.NotifiedTargets.Add(target.Body))
-                TargetAffected?.Invoke(run, target.Body);
+                World.TargetAffected(run, target.Body);
             if (spell.HasHeal)
                 target.Stats.HpDamage = Math.Max(0, target.Stats.HpDamage - Amount(spell.HealMin, spell.HealMax, spell.HealScaled, aptitude));
             if (spell.DamageMin != null)
@@ -785,8 +778,8 @@ namespace Arcanum.Runtime.Character
                 int hpBefore = target.Stats.HpDamage, fatigueBefore = target.Stats.FatigueDamage, poisonBefore = target.Stats.PoisonLevel;
                 CombatStats.ApplyDamage(target, damage, caster);
                 if (target.Stats.HpDamage > hpBefore || target.Stats.FatigueDamage > fatigueBefore || target.Stats.PoisonLevel > poisonBefore)
-                    DamageApplied?.Invoke(run, target.Body);
-                if (target.Stats.Hp <= 0 && !(target.Body && target.Body.IsDead)) LethalDamage?.Invoke(target, caster);
+                    World.DamageApplied(run, target.Body);
+                if (target.Stats.Hp <= 0 && !(target.Body && target.Body.IsDead)) World.Killed(target, caster);
             }
             if (spell.EffectNum < 0) return;
             for (int i = 0; i < spell.EffectCount; i++)
@@ -794,8 +787,8 @@ namespace Arcanum.Runtime.Character
                 if (run != null) AddEffect(run, target, spell.EffectNum, EffectCause.Spell);
                 else
                 {
-                    Effect effect = EffectNumberResolver?.Invoke(spell.EffectNum, EffectDuration(spell, caster)) ??
-                        EffectResolver?.Invoke(spell, EffectDuration(spell, caster));
+                    Effect effect = World.BuildEffect(spell.EffectNum, EffectDuration(spell, caster)) ??
+                        World.BuildEffect(spell, EffectDuration(spell, caster));
                     if (effect == null) break;
                     effect.Source = spell;
                     target.Effects.Add(effect);
@@ -823,7 +816,11 @@ namespace Arcanum.Runtime.Character
                 case "obj_f_npc_flags": return unchecked((uint)obj.NpcFlags);
                 case "obj_f_item_flags": return unchecked((uint)obj.ItemFlags);
                 case "obj_f_flags": return obj.ObjectFlags;
-                default: return ReadObjectFlags?.Invoke(obj, field) ?? 0;
+                case "obj_f_critter_flags2": return obj.CritterFlags2;
+                case "obj_f_portal_flags": return obj.PortalFlags;
+                case "obj_f_container_flags": return obj.ContainerFlags;
+                case "obj_f_scenery_flags": return obj.SceneryFlags;
+                default: return 0;
             }
         }
 
@@ -831,7 +828,7 @@ namespace Arcanum.Runtime.Character
         {
             if (!obj || string.IsNullOrEmpty(field) || mask == 0) return;
             if (!on && (mask & 1) != 0 && (field == "obj_f_portal_flags" || field == "obj_f_container_flags")
-                && run != null && Unlock != null && !Unlock(run, obj)) return;
+                && run != null && !World.Unlock(run, obj)) return;
             uint before = GetObjectFlags(obj, field);
             uint change = mask;
             if (run != null)
@@ -857,7 +854,7 @@ namespace Arcanum.Runtime.Character
             }
             uint after = on ? before | change : before & ~change;
             // World callbacks need to compare the previous flags before updating collision/presentation.
-            WriteObjectFlags?.Invoke(obj, field, after);
+            World.WriteFlags(obj, field, after);
             switch (field)
             {
                 case "obj_f_spell_flags": obj.SpellFlags = after; break;
@@ -868,7 +865,7 @@ namespace Arcanum.Runtime.Character
                 default: break;
             }
             uint changed = before ^ after;
-            if (changed != 0) FlagChanged?.Invoke(run, obj, field, changed, on);
+            if (changed != 0) World.FlagChanged(run, obj, field, changed, on);
         }
 
         private static int Amount(int min, int max, bool scaled, int aptitude) =>

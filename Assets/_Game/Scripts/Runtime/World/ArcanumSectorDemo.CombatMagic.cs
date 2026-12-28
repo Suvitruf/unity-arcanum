@@ -7,24 +7,6 @@ using UnityEngine;
 
 namespace Arcanum.Runtime.World
 {
-    public readonly struct NpcMagicAction
-    {
-        public Spell Spell { get; }
-        public WorldObject Item { get; }
-        public WorldObject Target { get; }
-        public bool Pickup { get; }
-        public bool UseHealSkill { get; }
-
-        internal NpcMagicAction(Spell spell, WorldObject item, WorldObject target, bool pickup = false, bool useHealSkill = false)
-        {
-            Spell = spell;
-            Item = item;
-            Target = target;
-            Pickup = pickup;
-            UseHealSkill = useHealSkill;
-        }
-    }
-
     public sealed partial class ArcanumSectorDemo
     {
         // OBJ_F_ITEM_AI_ACTION uses these indices in mt_ai.h order.
@@ -95,7 +77,7 @@ namespace Arcanum.Runtime.World
         {
             action = default;
             WorldObject self = actor.Body;
-            if (!self || IsAsleep(self) || (self.CritterFlags & WorldObject.OcfFleeing) != 0) return false;
+            if (!self || Interaction.IsAsleep(self) || (self.CritterFlags & WorldObject.OcfFleeing) != 0) return false;
             bool force = (self.CritterFlags & CombatScriptCallbacks.CombatModeFlag) == 0 ||
                 Random.Range(1, 101) <= AiParamsFor(self).HealSpellChance;
             if (ChooseHealing(actor, self, force, danger, out action)) return true;

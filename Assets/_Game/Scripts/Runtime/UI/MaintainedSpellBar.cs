@@ -15,14 +15,15 @@ namespace Arcanum.Runtime.UI
 
         [SerializeField] private Button[] Slots = new Button[5];
         [SerializeField] private Image[] Icons = new Image[5];
-        [Inject(true)] private LocalPlayer _localPlayer;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [SerializeField] private bool HideEmptySlots;
+        [Inject] private LocalPlayer _localPlayer;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
 
         private readonly MaintainedSpell[] _shown = new MaintainedSpell[5];
         private readonly int[] _art = { -1, -1, -1, -1, -1 };
         private readonly Vector2[] _positions = new Vector2[5];
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.ArcanumSectorDemo _demo;
         private int _hoveredSlot = -1;
         private InterfaceHud _hud;
 
@@ -88,6 +89,7 @@ namespace Arcanum.Runtime.UI
             {
                 if (!Slots[i] || !Icons[i]) continue;
                 bool active = _shown[i] != null;
+                if (HideEmptySlots && Slots[i].gameObject.activeSelf != active) Slots[i].gameObject.SetActive(active);
                 // spell_ui_maintain_click keeps the icon but locks it until the end callback.
                 Slots[i].interactable = active && !_shown[i].Ending;
                 if (!Slots[i].interactable && _hoveredSlot == i) Hover(i, false);

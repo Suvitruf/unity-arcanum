@@ -13,6 +13,7 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? Slot, HudSlot;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public float ProjectileElapsed;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int ProjectileTicks;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ProjectileFromX, ProjectileFromY, ProjectileToX, ProjectileToY; // global tiles
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool EndOnBind;
         [JsonProperty] public int Spell;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string ParentObjectOid, AttackerOid;
@@ -107,6 +108,7 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty] public float StunTime, ProneTime, StunCycleSeconds, StunCycleRemaining;
         [JsonProperty] public int StunCycles;
         [JsonProperty] public bool Blind, CrippledArm, CrippledLeg;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool HeldDown;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float? EncumbranceRemaining, EncumbranceWaited;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float? FatigueRecoveryRemaining;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? RestingSinceMs;
@@ -115,7 +117,7 @@ namespace Arcanum.Runtime.Saves
             && StunCycles == other.StunCycles && StunCycleSeconds == other.StunCycleSeconds && StunCycleRemaining == other.StunCycleRemaining
             && EncumbranceRemaining == other.EncumbranceRemaining && EncumbranceWaited == other.EncumbranceWaited
             && FatigueRecoveryRemaining == other.FatigueRecoveryRemaining && RestingSinceMs == other.RestingSinceMs
-            && Blind == other.Blind && CrippledArm == other.CrippledArm && CrippledLeg == other.CrippledLeg;
+            && HeldDown == other.HeldDown && Blind == other.Blind && CrippledArm == other.CrippledArm && CrippledLeg == other.CrippledLeg;
     }
 
     /// <summary>A spell-created object's authored prototype plus mutable instance state. Positions are

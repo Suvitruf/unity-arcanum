@@ -3,6 +3,7 @@ using Arcanum.Formats.Text;
 using Arcanum.Formats.World;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -13,11 +14,12 @@ namespace Arcanum.Formats.Tests
     {
         private GameObject _root;
         private Critter _caster;
+        private CastingWorldProbe _magick;
 
         [SetUp]
         public void SetUp()
         {
-            SpellResources.Clear();
+            Casting.World = _magick = new CastingWorldProbe();
             _root = new GameObject("spell-resource-tests");
             _root.SetActive(false);
             WorldObject body = _root.AddComponent<WorldObject>();
@@ -30,7 +32,7 @@ namespace Arcanum.Formats.Tests
         [TearDown]
         public void TearDown()
         {
-            SpellResources.Clear();
+            Casting.World = null;
             Object.DestroyImmediate(_root);
         }
 
@@ -143,7 +145,7 @@ namespace Arcanum.Formats.Tests
             first.AmmoQuantity = 2;
             second.AmmoQuantity = 3;
             int removed = 0;
-            SpellResources.ConsumableDepleted = item =>
+            _magick.ConsumableSpent = item =>
             {
                 Assert.That(item.AmmoQuantity, Is.Zero);
                 _caster.Body.Inventory.Remove(item);

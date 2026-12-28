@@ -33,6 +33,7 @@ namespace Arcanum.Runtime.Character
         public int Slot, HudSlot = -1;
         public float ProjectileElapsed;
         public int ProjectileTicks;
+        public Vector2Int? ProjectileFrom, ProjectileTo;
         internal bool ForcedEnd;
         public Critter Caster;
         public Critter Target;
@@ -279,7 +280,7 @@ namespace Arcanum.Runtime.Character
         {
             uint flags = incoming.Spell.CancelsSpellFlags;
             uint environment = incoming.Spell.CancelsEnvironmentSpellFlags;
-            if ((environment & (Combat.CombatStats.EnvironmentSpellFlags?.Invoke() ?? 0)) == 0) environment = 0;
+            if ((environment & Casting.World.EnvironmentSpellFlags) == 0) environment = 0;
             if ((flags | environment) == 0) return;
             foreach (MaintainedSpell other in _active.ToArray())
                 if (other != incoming && other.SourceObject == incoming.SourceObject &&
@@ -303,57 +304,79 @@ namespace Arcanum.Runtime.Character
             }
             foreach (MaintainedSpell run in snapshot)
             {
-                if (run.Ended || run.Ending) continue;
-                if (run.InterruptDelay > 0)
+                try
                 {
-                    run.InterruptDelay -= dt;
-                    if (run.InterruptDelay <= 0) { End(run); continue; }
+                    AdvanceRun(run, dt, jumped, recoverBefore);
                 }
-                if (run.PendingBegin || !run.Persistent) continue;
-                if (run.SourceObject && run.SourceObject.IsDead && !run.Spell.IsTech &&
-                    (run.Spell.ItemTriggers == 0 || run.Spell.IsMaintained))
-                { End(run); continue; }
-                run.Timer -= dt;
-                while (run.Timer <= 0 && !run.Ended && !run.Ending)
+                catch (Exception e)
                 {
-                    recoverBefore?.Invoke(-run.Timer * TimeOfDay.GameSecondsPerRealSecond);
-                    if (jumped) run.Timer = 0;
-                    if (run.Spell.IsMaintained)
+                    GoOnAfter(run, e);
+                }
+            }
+        }
+
+        private readonly FaultLog _faults = new FaultLog();
+
+        // The other spells still have their turn. This one goes on with its next period, or is over if it was ending.
+        private void GoOnAfter(MaintainedSpell run, Exception error)
+        {
+            _faults.Report($"The spell {run.Spell?.Name} (number {run.Id}) failed", error, run.Caster?.Body);
+            if (run.Ending) GuardedRoutine.Try(() => Retire(run));
+            else if (run.Timer <= 0) run.Timer = UpkeepInterval(run);
+        }
+
+        private void AdvanceRun(MaintainedSpell run, float dt, bool jumped, Action<float> recoverBefore)
+        {
+            if (run.Ended || run.Ending) return;
+            if (run.InterruptDelay > 0)
+            {
+                run.InterruptDelay -= dt;
+                if (run.InterruptDelay <= 0) { End(run); return; }
+            }
+            if (run.PendingBegin || !run.Persistent) return;
+            if (run.SourceObject && run.SourceObject.IsDead && !run.Spell.IsTech &&
+                (run.Spell.ItemTriggers == 0 || run.Spell.IsMaintained))
+            { End(run); return; }
+            run.Timer -= dt;
+            while (run.Timer <= 0 && !run.Ended && !run.Ending)
+            {
+                recoverBefore?.Invoke(-run.Timer * TimeOfDay.GameSecondsPerRealSecond);
+                if (jumped) run.Timer = 0;
+                if (run.Spell.IsMaintained)
+                {
+                    if (run.Caster == null || run.AnonymousSource)
                     {
-                        if (run.Caster == null || run.AnonymousSource)
-                        {
-                            Casting.ExecuteStage(run, SpellStage.Maintain);
-                            // An item can be detached after BEGIN. Native initializes its source-less
-                            // trigger budget at the first subsequent scheduling point in that case.
-                            if (run.RemainingTriggers == 0)
-                                run.RemainingTriggers = run.Spell.DurationTriggerCount > 0 ? run.Spell.DurationTriggerCount : 8;
-                            else if (--run.RemainingTriggers <= 0) { Expire(run); break; }
-                            run.Timer += UpkeepInterval(run);
-                            continue;
-                        }
-                        if (!PayUpkeep(run))
-                        {
-                            Expire(run);
-                            break;
-                        }
-                        if (run.Ended || run.Ending) break;
+                        Casting.ExecuteStage(run, SpellStage.Maintain);
+                        // An item can be detached after BEGIN. Native initializes its source-less
+                        // trigger budget at the first subsequent scheduling point in that case.
+                        if (run.RemainingTriggers == 0)
+                            run.RemainingTriggers = run.Spell.DurationTriggerCount > 0 ? run.Spell.DurationTriggerCount : 8;
+                        else if (--run.RemainingTriggers <= 0) { Expire(run); break; }
                         run.Timer += UpkeepInterval(run);
-                        Casting.ExecuteStage(run, SpellStage.Maintain);
-                        if (!run.Ended && !run.Spell.IsTech && CountFor(run.Caster) >
-                            SpellRules.MaintainCapacity(run.Caster.Stats.Effective(Stat.Intelligence)))
-                        {
-                            Casting.MaintainTerminated?.Invoke(run.Caster);
-                            End(run);
-                        }
+                        continue;
                     }
-                    else if (run.RemainingTriggers > 0)
+                    if (!PayUpkeep(run))
                     {
-                        run.RemainingTriggers--;
-                        run.Timer += Math.Max(0.001f, run.DurationInterval);
-                        Casting.ExecuteStage(run, SpellStage.Maintain);
+                        Expire(run);
+                        break;
                     }
-                    else { Expire(run); break; }
+                    if (run.Ended || run.Ending) break;
+                    run.Timer += UpkeepInterval(run);
+                    Casting.ExecuteStage(run, SpellStage.Maintain);
+                    if (!run.Ended && !run.Spell.IsTech && CountFor(run.Caster) >
+                        SpellRules.MaintainCapacity(run.Caster.Stats.Effective(Stat.Intelligence)))
+                    {
+                        Casting.World.MaintainTerminated(run.Caster);
+                        End(run);
+                    }
                 }
+                else if (run.RemainingTriggers > 0)
+                {
+                    run.RemainingTriggers--;
+                    run.Timer += Math.Max(0.001f, run.DurationInterval);
+                    Casting.ExecuteStage(run, SpellStage.Maintain);
+                }
+                else { Expire(run); break; }
             }
         }
 
@@ -376,8 +399,8 @@ namespace Arcanum.Runtime.Character
                 run.LastResourceCost = (fee + Math.Max(1, run.UpkeepResistance * fee / 100)) * (dwarf ? 2 : 1);
                 paid &= SpellResources.Pay(run.Caster, run.Spell, run.LastResourceCost, run.SourceItem);
             }
-            if (!paid) Casting.MaintainTerminated?.Invoke(run.Caster);
-            else if (lost) Casting.ConcentrationLost?.Invoke(run.Caster);
+            if (!paid) Casting.World.MaintainTerminated(run.Caster);
+            else if (lost) Casting.World.ConcentrationLost(run.Caster);
             return paid && !lost;
         }
 
@@ -445,11 +468,24 @@ namespace Arcanum.Runtime.Character
                     Casting.SetObjectFlag(run, binding.Target, binding.Field, binding.Mask, false);
             if (run.Persistent)
                 foreach (SpellTraitBinding binding in run.Traits)
-                    Casting.RestoreTrait?.Invoke(binding);
+                    Casting.World.RestoreTrait(binding);
             run.Ended = true;
             if (_active.Remove(run)) _slots[run.Slot] = 0;
             run.OnEnded?.Invoke();
-            if (run.SummonedObjects.Count > 0) Casting.RetiredSummons?.Invoke(run);
+            if (run.SummonedObjects.Count > 0) Casting.World.SummonsRetired(run);
+        }
+
+        /// <summary>Takes back a run that broke off while it was being restored, with the effects and flags it had brought
+        /// along by then. Its slot stays with the record.</summary>
+        internal void Withdraw(long id)
+        {
+            MaintainedSpell run = _active.Find(other => other.Id == id);
+            if (run == null) return;
+            _active.Remove(run);
+            run.Ended = true;
+            foreach (SpellEffectBinding binding in run.EffectBindings) binding.Target?.Effects.Remove(binding.Effect);
+            foreach (SpellFlagBinding binding in run.OwnedFlags.ToArray())
+                Casting.SetObjectFlag(run, binding.Target, binding.Field, binding.Mask, false);
         }
 
         /// <summary>Death/unconsciousness interrupts source magic; technological invocations survive.</summary>

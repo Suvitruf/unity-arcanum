@@ -61,6 +61,7 @@ namespace Arcanum.Magick
         public int ArtNumber = -1;
         public string ArtPath;      // primary .art path (the _F/_B/_U variant matching Layer); null ⇒ none
         public string BackArtPath;  // the _B art when Layer == ForegroundAndBackground (both layers drawn)
+        public string[] FlightArtPaths; // of a projectile: four arts, a quarter of the 32 directions in each (MissileArt)
         public int Palette;         // .art palette index to render with (mes "Palette:", 0–3)
         public SpellFxLayer Layer = SpellFxLayer.Foreground;
         public bool Loops;          // anim_forever: loop attached to the object until explicitly removed

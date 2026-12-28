@@ -2,6 +2,7 @@ using NUnit.Framework;
 using UnityEngine;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.World;
 
 namespace Arcanum.Formats.Tests
@@ -23,19 +24,19 @@ namespace Arcanum.Formats.Tests
         [SetUp]
         public void SetUp()
         {
+            Casting.World = new CastingWorldProbe
+            {
+                BuildSpellEffect = (spell, duration) => Effect.StatMod(spell.Name, Stat.Strength, 1, EffectCause.Spell, duration),
+            };
             Casting.Rng = new FixedRandom(1);
             Casting.Maintenance = new SpellMaintenance();
             // EFFECT components resolve to a +1 STR modifier per application (stand-in for effect.mes #161).
-            Casting.EffectResolver = (spell, duration) =>
-                Effect.StatMod(spell.Name, Stat.Strength, 1, EffectCause.Spell, duration);
         }
 
         [TearDown]
         public void TearDown()
         {
-            Casting.Rng = new System.Random();
-            Casting.Maintenance = null;
-            Casting.EffectResolver = null;
+            Casting.World = null;
         }
 
         private static NpcCharacter MakeNpc(out GameObject go, string name = "caster")

@@ -13,12 +13,6 @@ namespace Arcanum.Runtime.Character
         private const int ChargeAmmoType = 2;
         private const int FatigueLimiting = unchecked((int)0x80000000);
         private const float RechargePeriod = 60f;
-        private static readonly List<WorldObject> Recharging = new List<WorldObject>();
-        /// <summary>Native item_ammo_transfer destroys a stack when its last charge is spent.</summary>
-        public static Action<WorldObject> ConsumableDepleted;
-        public static Action<WorldObject, WorldObject> ItemExhausted;
-        // Retail 0x5E762C is shared across invocations and also written by affordability checks.
-        internal static int LastRequestedCost { get; private set; }
 
         public static bool CanPay(Critter caster, Spell spell, int cost, WorldObject item = null)
             => Charge(caster, spell, cost, item, false);
@@ -30,7 +24,7 @@ namespace Arcanum.Runtime.Character
         {
             if (caster == null) return false;
             if (cost <= 0) return true;
-            LastRequestedCost = cost;
+            Casting.World.Memory.LastRequestedCost = cost;
             if (spell != null && spell.ChargesFromCells)
             {
                 if (item)
@@ -47,7 +41,7 @@ namespace Arcanum.Runtime.Character
                 if (spend && item.SpellMana > 0)
                 {
                     item.SpellMana--;
-                    if (item.SpellMana == 0) ItemExhausted?.Invoke(caster.Body, item);
+                    if (item.SpellMana == 0) Casting.World.ItemExhausted(caster.Body, item);
                     item.ItemFlags |= 0x4; // OIF_IS_MAGICAL
                 }
                 return true;
@@ -65,7 +59,7 @@ namespace Arcanum.Runtime.Character
                         if (spend)
                         {
                             worn.ManaStore -= spent;
-                            if (worn.ManaStore == 0) ItemExhausted?.Invoke(body, worn);
+                            if (worn.ManaStore == 0) Casting.World.ItemExhausted(body, worn);
                             worn.ManaRechargeDebt += spent;
                             Track(worn);
                         }
@@ -111,23 +105,25 @@ namespace Arcanum.Runtime.Character
             }
             // Destruction removes inventory entries; finish enumeration before invoking the world owner.
             if (depleted != null)
-                foreach (WorldObject stack in depleted) ConsumableDepleted?.Invoke(stack);
+                foreach (WorldObject stack in depleted) Casting.World.ConsumableSpent(stack);
             return true;
         }
 
         /// <summary>Register a restored or newly drained reserve without restarting its existing timer.</summary>
         public static void Track(WorldObject item)
         {
-            if (item && item.ManaRechargeDebt > 0 && !Recharging.Contains(item)) Recharging.Add(item);
+            List<WorldObject> recharging = Casting.World.Memory.Recharging;
+            if (item && item.ManaRechargeDebt > 0 && !recharging.Contains(item)) recharging.Add(item);
         }
 
         public static void Tick(float seconds)
         {
             if (seconds <= 0f) return;
-            for (int i = Recharging.Count - 1; i >= 0; i--)
+            List<WorldObject> recharging = Casting.World.Memory.Recharging;
+            for (int i = recharging.Count - 1; i >= 0; i--)
             {
-                WorldObject item = Recharging[i];
-                if (!item || item.ManaRechargeDebt <= 0) { Recharging.RemoveAt(i); continue; }
+                WorldObject item = recharging[i];
+                if (!item || item.ManaRechargeDebt <= 0) { recharging.RemoveAt(i); continue; }
                 item.ManaRechargeElapsed += seconds;
                 if (item.ManaRechargeElapsed < RechargePeriod) continue;
                 // The native event measures GAME seconds: 60 sim seconds = 480 game seconds.
@@ -135,16 +131,8 @@ namespace Arcanum.Runtime.Character
                 item.ManaStore += restored;
                 item.ManaRechargeDebt -= restored;
                 item.ManaRechargeElapsed = 0f;
-                if (item.ManaRechargeDebt == 0) Recharging.RemoveAt(i);
+                if (item.ManaRechargeDebt == 0) recharging.RemoveAt(i);
             }
-        }
-
-        public static void Clear()
-        {
-            LastRequestedCost = 0;
-            Recharging.Clear();
-            ConsumableDepleted = null;
-            ItemExhausted = null;
         }
     }
 }

@@ -18,7 +18,7 @@ namespace Arcanum.Runtime.Combat
             if (!target) return (flags & (SpellTargetFlags.Tile | SpellTargetFlags.List)) != 0;
             bool critter = target.Type == ObjectType.Pc || target.Type == ObjectType.Npc;
             uint critterFlags = (uint)target.CritterFlags;
-            uint critterFlags2 = Casting.ReadObjectFlags?.Invoke(target, "obj_f_critter_flags2") ?? 0;
+            uint critterFlags2 = target.CritterFlags2;
             if (((target.ObjectFlags & 1) != 0 || target.Off) && (!critter || (critterFlags2 & 0x00800000) == 0)) return false;
             if ((target.ObjectFlags & 0x100) != 0 && (!critter || (critterFlags & 0x1000) == 0)) return false;
             if ((target.SpellFlags & parameters.RequiredSpellFlags) != parameters.RequiredSpellFlags) return false;
@@ -76,7 +76,7 @@ namespace Arcanum.Runtime.Combat
             if ((flags & SpellTargetFlags.ObjNoStMagicallyHeld) != 0)
             {
                 string field = target.Type == ObjectType.Portal ? "obj_f_portal_flags" : "obj_f_container_flags";
-                if (((Casting.ReadObjectFlags?.Invoke(target, field) ?? 0) & 0x4) != 0) return false;
+                if ((Casting.GetObjectFlags(target, field) & 0x4) != 0) return false;
             }
             if ((flags & SpellTargetFlags.ObjMFlesh) != 0 && target.Material != 4) return false;
             // Native target_context_evaluate does not enforce its M_STONE / NO_M_STONE / IN_WALL bits.

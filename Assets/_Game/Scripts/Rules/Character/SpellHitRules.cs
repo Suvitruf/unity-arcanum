@@ -12,17 +12,34 @@ namespace Arcanum.Runtime.Character
         private const uint MagneticInversion = 0x00400000;
         private const int KerghanShell = 27389; // BP_KERGHAN_3 + 20
         private const uint Entangled = 0x01000000;
-        public static Action<MaintainedSpell, WorldObject> OwnedHitVisual;
-        public static Action<WorldObject, int> GenericVisual;
 
-        public static void CombatHit(Critter target, Critter attacker, bool critical, bool positiveDamage, bool weaponEffect, bool hpDamage)
+        /// <summary><c>combat_play_hit_fx</c> (0x4B6930). A critical hit skips the scan for the channel that hurt
+        /// most, so it draws no blood.</summary>
+        /// <param name="channel">The channel that hurt most, none when nothing got through.</param>
+        public static void CombatHit(Critter target, Critter attacker, bool critical, DamageType? channel, bool weaponEffect, int hitPoints)
         {
-            // combat_play_hit_fx (0x4B696B). Critical hits skip the ordinary blood-channel scan.
-            if (weaponEffect || (!critical && positiveDamage)) return;
+            if (weaponEffect) return;
+            if (!critical && channel.HasValue) Wound(target, attacker, channel.Value, hitPoints);
+            else React(target, attacker, hitPoints);
+        }
+
+        /// <summary><c>anim_play_blood_splotch_fx</c> (0x433020): the blood, then (0x433156) what the spells on the
+        /// victim make of the hit.</summary>
+        public static void Wound(Critter target, Critter attacker, DamageType channel, int hitPoints)
+        {
+            WorldObject body = target?.Body;
+            if (!body || body.Off || (body.ObjectFlags & 3) != 0 || (body.CritterFlags2 & BloodSplash.Never) != 0) return;
+            Casting.World.Bleed(body, channel, hitPoints);
+            React(target, attacker, hitPoints);
+        }
+
+        // magictech_anim_play_hit_fx (0x459A30).
+        private static void React(Critter target, Critter attacker, int hitPoints)
+        {
             OnHit(target, attacker);
             // 0x459BCD requests a separate, unowned effect even if a shield also played.
-            if (!hpDamage && target?.Body && target.Body.PrototypeNumber == KerghanShell)
-                GenericVisual?.Invoke(target.Body, SpellEyeCandyResolver.ExternalKey(1259));
+            if (hitPoints == 0 && target?.Body && target.Body.PrototypeNumber == KerghanShell)
+                Casting.World.ShowEyeCandy(target.Body, SpellEyeCandyResolver.ExternalKey(1259));
         }
 
         public static void OnHit(Critter target, Critter attacker = null)
@@ -33,18 +50,18 @@ namespace Arcanum.Runtime.Character
             if ((flags & Shielded) != 0)
             {
                 MaintainedSpell owner = FindOwner(body, Shielded);
-                if (owner != null) OwnedHitVisual?.Invoke(owner, body);
+                if (owner != null) Casting.World.ShowShieldHit(owner, body);
             }
             if ((flags & MagneticInversion) != 0)
             {
                 MaintainedSpell owner = FindOwner(body, MagneticInversion);
-                if (owner != null) OwnedHitVisual?.Invoke(owner, body);
-                else GenericVisual?.Invoke(body, SpellEyeCandyResolver.ExternalKey(1097));
+                if (owner != null) Casting.World.ShowShieldHit(owner, body);
+                else Casting.World.ShowEyeCandy(body, SpellEyeCandyResolver.ExternalKey(1097));
             }
             if ((flags & Entangled) == 0) return;
             MaintainedSpell entangle = FindOwner(body, Entangled);
             if (entangle == null || SurvivesHit(entangle, target, Casting.Rng)) return;
-            GenericVisual?.Invoke(body, 643); // native shared resurrection/resistance eye candy
+            Casting.World.ShowEyeCandy(body, 643); // native shared resurrection/resistance eye candy
             SpellMaintenance.InterruptLater(entangle);
         }
 
@@ -106,7 +123,7 @@ namespace Arcanum.Runtime.Character
         {
             if (target == null || !tileBlocked || CombatStats.IsDead(target)) return;
             CombatStats.ApplyDamage(target, new[] { target.Stats.Hp, 0, 0, 0, 0 }, ignoreResistance: true);
-            if (CombatStats.IsDead(target)) Casting.LethalDamage?.Invoke(target, null);
+            if (CombatStats.IsDead(target)) Casting.World.Killed(target, null);
         }
     }
 }

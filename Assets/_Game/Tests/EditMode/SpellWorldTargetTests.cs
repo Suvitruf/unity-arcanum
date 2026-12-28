@@ -18,15 +18,21 @@ namespace Arcanum.Formats.Tests
         private WorldState _state;
         private WorldObject _pc, _caster;
 
+        private SpellTargets Targets => TestServices.PartOf<SpellTargets>(_world);
+
+        private SpellEffects Effects => TestServices.PartOf<SpellEffects>(_world);
+
+        private SpellCasts Casts => TestServices.PartOf<SpellCasts>(_world);
+
         [SetUp]
         public void SetUp()
         {
             _root = new GameObject("spell selectors");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
             _state = new WorldState();
             _state.MarkSectorLoaded(Vector2Int.zero);
-            SetField("_worldState", _state);
+            _world.Map = new LoadedMap(null, _state);
             _pc = Body(ObjectType.Pc, 1, false); // The player's view is intentionally outside WorldState.Objects.
             _caster = Body(ObjectType.Npc, 0);
             SetField("_playerObject", _pc);
@@ -57,13 +63,12 @@ namespace Arcanum.Formats.Tests
         public void RechargeOnlyIncrementsItemsBelowTheAuthoredCap(int initial, int expected)
         {
             var recharge = new SpellComponent { Type = SpellComponentType.Recharge, Value = 1, Max = 40 };
-            MethodInfo execute = typeof(ArcanumSectorDemo).GetMethod("ExecuteSpellWorldComponent", PrivateInstance);
             WorldObject item = Body(ObjectType.Weapon, 2);
             item.SpellMana = initial;
-            execute.Invoke(_world, new object[] { Run(0), recharge, item });
+            Effects.Execute(Run(0), recharge, item);
             Assert.AreEqual(expected, item.SpellMana);
             _caster.SpellMana = initial;
-            execute.Invoke(_world, new object[] { Run(0), recharge, _caster });
+            Effects.Execute(Run(0), recharge, _caster);
             Assert.AreEqual(initial, _caster.SpellMana);
         }
 
@@ -74,27 +79,31 @@ namespace Arcanum.Formats.Tests
             return new MaintainedSpell { Caster = _caster.Critter, SourceObject = _caster, TargetObject = _caster, Spell = spell };
         }
 
-        private List<SpellTargetRow> Rows(MaintainedSpell run) => new List<SpellTargetRow>((IEnumerable<SpellTargetRow>)
-            typeof(ArcanumSectorDemo).GetMethod("ResolveSpellStageTargets", PrivateInstance).Invoke(_world, new object[] { run, SpellStage.Begin }));
+        private bool CanCastAtPlayer(Critter caster, Spell spell)
+        {
+            var selected = new SpellTargetRow(_pc, null);
+            return Targets.Check(caster, spell, ref selected, new SpellOrigin(caster?.Body, caster?.Body)) == CastResult.Ok;
+        }
+
+        private List<SpellTargetRow> Rows(MaintainedSpell run) => new List<SpellTargetRow>(Targets.OfStage(run, SpellStage.Begin));
 
         private List<WorldObject> Stage(MaintainedSpell run) => Rows(run).ConvertAll(row => row.Object);
 
-        private List<WorldObject> Component(MaintainedSpell run, SpellComponent component) => new List<WorldObject>((IEnumerable<WorldObject>)
-            typeof(ArcanumSectorDemo).GetMethod("ResolveSpellComponentTargets", PrivateInstance).Invoke(_world, new object[] { run, component }));
+        private List<WorldObject> Component(MaintainedSpell run, SpellComponent component) => new List<WorldObject>(Targets.OfComponent(run, component));
 
         [TestCase("Stack | Random_Start | Ice_Dmg", true)]
         [TestCase("Fire_Dmg", true)]
         [TestCase("Reverse | Fire_Dmg", false)]
         [TestCase("Ice_Dmg | Callback", false)]
         public void HazardGoal_UsesSharedBitAndExcludesReverseAndCallbacks(string play, bool expected)
-            => Assert.AreEqual(expected, ArcanumSectorDemo.IsHazardGoal(play));
+            => Assert.AreEqual(expected, SpellPictures.IsHazardGoal(play));
 
         [Test]
         public void SceneryFire_UsesNullParentAndIncludesPlayerOutsideTheIndex()
         {
             WorldObject fire = Body(ObjectType.Scenery, 1);
-            typeof(ArcanumSectorDemo).GetMethod("ApplyHazardDamage", PrivateInstance)
-                .Invoke(_world, new object[] { fire, null, false, -1L });
+            long lastTurn = -1L;
+            TestServices.PartOf<Hazards>(_world).Hurt(fire, null, false, ref lastTurn);
             Assert.AreEqual(3, _pc.Critter.Stats.HpDamage);
             Assert.Zero(_caster.Critter.Stats.HpDamage);
         }
@@ -108,26 +117,24 @@ namespace Arcanum.Formats.Tests
             door.LockDifficulty = difficulty;
             MaintainedSpell run = Run(0);
             run.ParentAptitude = aptitude;
-            Assert.AreEqual(expected, typeof(ArcanumSectorDemo).GetMethod("TrySpellUnlock", PrivateInstance)
-                .Invoke(_world, new object[] { run, door }));
+            Assert.AreEqual(expected, Effects.Unlock(run, door));
         }
 
         [Test]
         public void InvisibleNpc_ReactsToViewerDetectionAndEnd()
         {
             _caster.View = _caster.gameObject.AddComponent<SpriteRenderer>();
-            var change = typeof(ArcanumSectorDemo).GetMethod("OnSpellFlagChanged", PrivateInstance);
             var run = Run(0);
             _caster.SpellFlags = 1;
-            change.Invoke(_world, new object[] { run, _caster, "obj_f_spell_flags", 1u, true });
+            Effects.FlagChanged(run, _caster, "obj_f_spell_flags", 1u, true);
             Assert.IsFalse(_caster.View.enabled);
             Assert.AreEqual(0x240, _caster.ObjectFlags & 0x240);
             _pc.SpellFlags = 0x200;
-            change.Invoke(_world, new object[] { run, _pc, "obj_f_spell_flags", 0x200u, true });
+            Effects.FlagChanged(run, _pc, "obj_f_spell_flags", 0x200u, true);
             Assert.IsTrue(_caster.View.enabled);
             Assert.AreEqual(0.5f, _caster.View.color.a);
             _caster.SpellFlags = 0;
-            change.Invoke(_world, new object[] { run, _caster, "obj_f_spell_flags", 1u, false });
+            Effects.FlagChanged(run, _caster, "obj_f_spell_flags", 1u, false);
             Assert.Zero(_caster.ObjectFlags & 0x240);
             Assert.AreEqual(1, _caster.View.color.a);
         }
@@ -141,14 +148,12 @@ namespace Arcanum.Formats.Tests
             ring.HpPoints = coat.HpPoints = loose.HpPoints = 100;
             _pc.Inventory = new List<WorldObject> { ring, loose, coat };
             var run = Run(0);
-            typeof(ArcanumSectorDemo).GetMethod("CorrodeSpellEquipment", PrivateInstance)
-                .Invoke(_world, new object[] { run, _pc, 31 });
+            Effects.Corrode(run, _pc, 31);
             Assert.AreEqual(31, ring.HpDamage);
             Assert.AreEqual(31, coat.HpDamage);
             Assert.Zero(loose.HpDamage);
             var acid = new SpellComponent { DamageType = 5, Min = 31, Max = 31 };
-            typeof(ArcanumSectorDemo).GetMethod("DamageSpellObject", PrivateInstance)
-                .Invoke(_world, new object[] { run, acid, loose });
+            Effects.DamageThing(run, acid, loose);
             Assert.AreEqual(10, loose.HpDamage);
         }
 
@@ -177,7 +182,7 @@ namespace Arcanum.Formats.Tests
             ring.ItemSpell = weapon.ItemSpell = 83;
             var reactive = new Spell { Id = 82, ItemTriggers = 0x02002100, DurationPeriod = 2 };
             var strike = new Spell { Id = 83, ItemTriggers = 0x22000, DurationPeriod = 2 };
-            SetField("_spellCatalog", new List<Spell> { reactive, strike });
+            TestServices.TablesOf(_world).PutSpells(new List<Spell> { reactive, strike });
             SpellMaintenance previous = Casting.Maintenance;
             try
             {
@@ -198,8 +203,7 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void Dispel_RepairsPermanentStatesWithoutAnOwner()
         {
-            void Dispel(WorldObject body) => typeof(ArcanumSectorDemo).GetMethod("DispelSpellState", PrivateInstance)
-                .Invoke(_world, new object[] { body });
+            void Dispel(WorldObject body) => Effects.Dispel(body);
             WorldObject door = Body(ObjectType.Portal, 3);
             door.PortalFlags = 5;
             Dispel(door);
@@ -209,8 +213,7 @@ namespace Arcanum.Formats.Tests
             _caster.SpellFlags = 0x10000;
             _caster.CritterFlags2 = 0x400000;
             _caster.ArtId = 0x23450040;
-            typeof(ArcanumSectorDemo).GetMethod("TransformSpellTarget", PrivateInstance)
-                .Invoke(_world, new object[] { Run(0), _caster, 0, 0 });
+            Effects.Transform(Run(0), _caster, 0, 0);
             Dispel(_caster);
             Assert.Zero(_caster.SpellFlags | _caster.ObjectFlags | _caster.CritterFlags2);
             Assert.AreEqual(0x23450040, _caster.ArtId);
@@ -229,11 +232,18 @@ namespace Arcanum.Formats.Tests
             CollectionAssert.AreEquivalent(new[] { _pc, living }, Stage(run));
         }
 
+        private void Follow(WorldObject follower, WorldObject leader)
+        {
+            var controller = follower.gameObject.AddComponent<FollowerController>();
+            controller.SetLeader(leader);
+            ((IFollowerWorld)_world).RegisterCombatFollower(controller, true);
+        }
+
         [Test]
         public void PartyExpansion_UsesActualSourceAndPcLeaderHierarchy()
         {
             WorldObject follower = Body(ObjectType.Npc, 2);
-            follower.gameObject.AddComponent<FollowerController>().SetLeader(_pc);
+            Follow(follower, _pc);
             var run = Run(SpellTargetFlags.AllPartyCritters | SpellTargetFlags.ObjTCritter | SpellTargetFlags.Object);
             CollectionAssert.AreEquivalent(new[] { _caster }, Stage(run)); // native object_list_team(NPC)
             run.Caster = _pc.Critter;
@@ -291,12 +301,11 @@ namespace Arcanum.Formats.Tests
         public void EmptyTilePredicate_UsesNoBlockFlagAndIncludesPlayerOccupancy()
         {
             var rule = new SpellTargetParameters { Flags = SpellTargetFlags.Tile | SpellTargetFlags.TileEmpty };
-            MethodInfo matches = typeof(ArcanumSectorDemo).GetMethod("MatchesSpellTile", PrivateInstance);
-            Assert.IsFalse((bool)matches.Invoke(_world, new object[] { rule, _pc.Tile, _caster }));
+            Assert.IsFalse(Targets.MatchesTile(rule, _pc.Tile, _caster));
             _pc.ObjectFlags = 0x400;
-            Assert.IsTrue((bool)matches.Invoke(_world, new object[] { rule, _pc.Tile, _caster }));
+            Assert.IsTrue(Targets.MatchesTile(rule, _pc.Tile, _caster));
             _pc.ObjectFlags = 0x40;
-            Assert.IsFalse((bool)matches.Invoke(_world, new object[] { rule, _pc.Tile, _caster }));
+            Assert.IsFalse(Targets.MatchesTile(rule, _pc.Tile, _caster));
         }
 
         [Test]
@@ -326,9 +335,9 @@ namespace Arcanum.Formats.Tests
         public void PcExclusionIsScopedToCritterMasks()
         {
             var run = Run(SpellTargetFlags.Object | SpellTargetFlags.ObjNoTPc);
-            Assert.IsTrue(_world.CanCastSpellWorld(_caster.Critter, run.Spell, _pc, null));
+            Assert.IsTrue(CanCastAtPlayer(_caster.Critter, run.Spell));
             run.Spell.StageTargets[0].Flags |= SpellTargetFlags.ObjTCritter;
-            Assert.IsFalse(_world.CanCastSpellWorld(_caster.Critter, run.Spell, _pc, null));
+            Assert.IsFalse(CanCastAtPlayer(_caster.Critter, run.Spell));
         }
 
         [Test]
@@ -340,7 +349,7 @@ namespace Arcanum.Formats.Tests
             for (int x = 0; x <= 3; x++)
                 for (int y = 0; y <= 2; y++)
                     if (new Vector2Int(x, y) != only) _state.BlockTerrain(new Vector2Int(x, y));
-            Assert.AreEqual(CastResult.Ok, _world.CheckSpellInvocation(_caster.Critter, run.Spell,
+            Assert.AreEqual(CastResult.Ok, Targets.Check(_caster.Critter, run.Spell,
                 ref selected, new SpellOrigin(_caster, _caster)));
             Assert.IsNull(selected.Object);
             Assert.AreEqual(only, selected.Tile);
@@ -350,7 +359,7 @@ namespace Arcanum.Formats.Tests
         public void ThrownAreaOmitsTheAttackerAndCompanionsOnlyWithThePartyMask()
         {
             WorldObject companion = Body(ObjectType.Npc, 2);
-            companion.gameObject.AddComponent<FollowerController>().SetLeader(_pc);
+            Follow(companion, _pc);
             var run = Run(SpellTargetFlags.Object | SpellTargetFlags.ObjRadius | SpellTargetFlags.ObjTCritter |
                 SpellTargetFlags.NonPartyCritters | SpellTargetFlags.Tile, 3);
             run.TargetObject = null;
@@ -382,25 +391,27 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void ThrowGoalHasFourAdditionalRealTimeSubslotsPerActor()
         {
-            for (int i = 0; i < 5; i++) Assert.IsTrue(_world.PushSpellGoal(_caster.Critter));
-            Assert.IsFalse(_world.PushSpellGoal(_caster.Critter));
-            Assert.IsTrue(_world.PushSpellGoal(_pc.Critter));
-            _world.PopSpellGoal(_caster.Critter);
-            Assert.IsTrue(_world.PushSpellGoal(_caster.Critter));
+            for (int i = 0; i < 5; i++) Assert.IsTrue(Casts.Push(_caster.Critter));
+            Assert.IsFalse(Casts.Push(_caster.Critter));
+            Assert.IsTrue(Casts.Push(_pc.Critter));
+            Casts.Pop(_caster.Critter);
+            Assert.IsTrue(Casts.Push(_caster.Critter));
         }
 
         [Test]
         public void ActivationKeepsSelfAndShiftSeparateFromAuthoredFilters()
         {
             Spell spell = Run(SpellTargetFlags.Object).Spell;
-            Assert.IsTrue(ArcanumSectorDemo.ImmediateSpell(spell, true));
-            Assert.IsFalse(ArcanumSectorDemo.ImmediateSpell(spell, false));
+            Assert.IsTrue(Targeting.ShiftCastsOnCaster(spell));
+            Assert.IsFalse(Targeting.NeedsNoAim(spell));
             spell.StageTargets[0].Flags |= SpellTargetFlags.ObjNoSelf;
-            Assert.IsFalse(ArcanumSectorDemo.ImmediateSpell(spell, true));
+            Assert.IsFalse(Targeting.ShiftCastsOnCaster(spell));
             spell.StageTargets[0].Flags = SpellTargetFlags.ObjRadius;
-            Assert.IsTrue(ArcanumSectorDemo.ImmediateSpell(spell, false));
+            Assert.IsTrue(Targeting.NeedsNoAim(spell));
             spell.Offensive = true;
-            SetField("_pendingSpell", spell);
+            var targeting = new Targeting();
+            SetField("_targeting", targeting);
+            targeting.AimSpell(spell, null);
             Assert.IsFalse(_world.CanAimSpellAt(_pc, false));
             Assert.IsTrue(_world.CanAimSpellAt(_pc, true));
             Assert.IsFalse(_world.CanAimSpellAt(_pc, false));
@@ -412,7 +423,7 @@ namespace Arcanum.Formats.Tests
         {
             _pc.IsDead = true;
             var run = Run(SpellTargetFlags.Object | SpellTargetFlags.ObjTCritter | SpellTargetFlags.ObjStCritterDead | SpellTargetFlags.ObjNoSelf);
-            bool allowed = _world.CanCastSpellWorld(null, run.Spell, _pc, null);
+            bool allowed = CanCastAtPlayer(null, run.Spell);
             Assert.IsTrue(allowed);
         }
     }

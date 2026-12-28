@@ -50,7 +50,7 @@ namespace Arcanum.Runtime.Saves
                 TechPointsDelta = record.TechPointsDelta,
                 AptitudeDelta = record.AptitudeDelta,
                 Modifiers = ActiveEffectRecord.CloneModifiers(record.Modifiers),
-            } : (legacyEffect ?? Casting.EffectNumberResolver)?.Invoke(record.Id, record.Duration);
+            } : (legacyEffect ?? Casting.World.BuildEffect)(record.Id, record.Duration);
             if (effect == null) return null;
             effect.Id = record.Id;
             effect.Cause = (EffectCause)record.Cause;
@@ -70,14 +70,17 @@ namespace Arcanum.Runtime.Saves
             return effects;
         }
 
+        /// <param name="withMarks">False for a profile written before the effects of blessings and curses
+        /// were part of the list: the ones laid on again from the journal stay.</param>
         public static void RestoreEffects(List<ActiveEffectRecord> records, Critter target,
-            Func<int, Spell> spell = null, Func<int, float, Effect> legacyEffect = null)
+            Func<int, Spell> spell = null, Func<int, float, Effect> legacyEffect = null, bool withMarks = true)
         {
             if (records == null || target == null) return; // null overlays are old saves, not an explicit clear
             int hpDamage = target.Stats.HpDamage, fatigueDamage = target.Stats.FatigueDamage;
             using CritterEffects.RebuildScope loading = target.Effects.Rebuilding(); // a saved list, not effects gained
             var previous = new List<Effect>(target.Effects.Active);
-            foreach (Effect effect in previous) if (Independent(effect)) target.Effects.Remove(effect);
+            foreach (Effect effect in previous)
+                if (Independent(effect) && (withMarks || !FromMark(effect))) target.Effects.Remove(effect);
             foreach (ActiveEffectRecord record in records)
             {
                 // Older profiles also captured the gender effect rebuilt from identity.
@@ -92,10 +95,12 @@ namespace Arcanum.Runtime.Saves
             target.Stats.FatigueDamage = fatigueDamage;
         }
 
+        private static bool FromMark(Effect effect)
+            => effect.Source != null && (effect.Cause == EffectCause.Bless || effect.Cause == EffectCause.Curse);
+
         // An effect is part of the saved object (effect.c:488-535). What is left out is what a load
         // lays on again by itself: the effects a spell run owns (saved with the run), the player's own
-        // race and background effect (bound to their source, applied from the profile), blessings and
-        // curses (applied from their records), a critter's authored race, class and gender, and an
+        // race and background effect (bound to their source, applied from the profile), a critter's authored race, class and gender, and an
         // effect bound to the item that gives it (it goes and comes with the item). An effect merely
         // CAUSED by "an item", or by "race", is not left out: nothing replays an item's insert or wield
         // script at a load — neither does the engine — so what such a script laid on (the expertise of
@@ -106,8 +111,6 @@ namespace Arcanum.Runtime.Saves
             if (effect.SpellInstanceId != 0 || effect.IsAuthored) return false;
             switch (effect.Cause)
             {
-                case EffectCause.Bless:
-                case EffectCause.Curse:
                 case EffectCause.Gender:
                 case EffectCause.Race:
                 case EffectCause.Background:
@@ -140,6 +143,10 @@ namespace Arcanum.Runtime.Saves
                     HudSlot = run.HudSlot >= 0 ? run.HudSlot : (int?)null,
                     ProjectileElapsed = run.ProjectileElapsed,
                     ProjectileTicks = run.ProjectileTicks,
+                    ProjectileFromX = run.ProjectileFrom?.x + renderOrigin.x,
+                    ProjectileFromY = run.ProjectileFrom?.y + renderOrigin.y,
+                    ProjectileToX = run.ProjectileTo?.x + renderOrigin.x,
+                    ProjectileToY = run.ProjectileTo?.y + renderOrigin.y,
                     Spell = run.Spell.Id,
                     CasterOid = Oid(run.Caster?.Body),
                     ParentObjectOid = run.Parent != run.Caster?.Body ? Oid(run.Parent) : null,
@@ -281,6 +288,10 @@ namespace Arcanum.Runtime.Saves
             run.HudSlot = record.HudSlot ?? -1;
             run.ProjectileElapsed = record.ProjectileElapsed;
             run.ProjectileTicks = record.ProjectileTicks;
+            if (record.ProjectileFromX is int fromX && record.ProjectileFromY is int fromY)
+                run.ProjectileFrom = new Vector2Int(fromX, fromY) - renderOrigin;
+            if (record.ProjectileToX is int toX && record.ProjectileToY is int toY)
+                run.ProjectileTo = new Vector2Int(toX, toY) - renderOrigin;
             run.TargetObject = target;
             run.ParentObject = Object(record.ParentObjectOid);
             run.Attacker = Object(record.AttackerOid);
@@ -432,6 +443,7 @@ namespace Arcanum.Runtime.Saves
             FatigueRecoveryRemaining = actor.Stats.FatigueRecoverySeconds >= 0f ? actor.Stats.FatigueRecoverySeconds : null,
             StunTime = actor.Status.StunTime,
             ProneTime = actor.Status.ProneTime,
+            HeldDown = actor.Status.HeldDown,
             Blind = actor.Status.Blind,
             CrippledArm = actor.Status.CrippledArm,
             CrippledLeg = actor.Status.CrippledLeg,
@@ -450,6 +462,7 @@ namespace Arcanum.Runtime.Saves
                 ?? (actor.Stats.FatigueDamage > 0 ? CritterStats.FatigueRecoveryInterval : -1f);
             actor.Status.StunTime = saved.StunTime;
             actor.Status.ProneTime = saved.ProneTime;
+            actor.Status.HeldDown = saved.HeldDown;
             actor.Status.Blind = saved.Blind;
             actor.Status.CrippledArm = saved.CrippledArm;
             actor.Status.CrippledLeg = saved.CrippledLeg;

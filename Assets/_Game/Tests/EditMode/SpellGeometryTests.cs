@@ -69,6 +69,20 @@ namespace Arcanum.Formats.Tests
             Assert.IsFalse(SpellGeometry.CanReach(Vector2Int.zero, new Vector2Int(3, 0), At));
         }
 
+        [TestCase(12, -12, true)]
+        [TestCase(12, -13, false)]
+        [TestCase(24, 0, true)]
+        [TestCase(25, 0, false)]
+        [TestCase(24, 25, true)]
+        [TestCase(25, 25, false)]
+        public void NobodyShootsOrCastsOverAThousandPixels(int x, int y, bool expected)
+        {
+            var target = new Vector2Int(x, y);
+            Assert.AreEqual(expected, CombatGeometry.InAttackRange(Vector2Int.zero, target, 30, (_, _) => true));
+            Assert.AreEqual(expected, SpellGeometry.CanReach(Vector2Int.zero, target, At));
+            Assert.IsTrue(SpellGeometry.CanReach(Vector2Int.zero, target, At, ignoreCoverCost: true)); // to throw a grenade
+        }
+
         [Test]
         public void TargetTile_SkipsObjects_ButIntermediateObjectsBlock()
         {

@@ -48,14 +48,14 @@ namespace Arcanum.Runtime.World
     }
 
     /// <summary>
-    /// Plays spell visuals by RENTING pooled <see cref="SpellVfx"/> objects from the DI container
-    /// (<c>RegisterPooled</c> / <c>ResolvePooled</c>) — no <c>Instantiate</c>/<c>Destroy</c> per cast. A bolt
-    /// flies caster→target and flashes an impact on arrival; a flash pulses in place (self buffs, heals). The
+    /// Plays spell visuals by renting <see cref="SpellVfx"/> objects from a pool — no <c>Instantiate</c>/<c>Destroy</c> per cast. A missile
+    /// flies from tile to tile; a flash pulses in place (self buffs, heals). The
     /// pool lease (<see cref="Pooled{T}"/>) returns the object when the effect's done-callback fires.
     /// </summary>
     public sealed class SpellVfxPlayer
     {
-        private readonly IContainer _container;
+        private readonly IObjectPool<SpellVfx> _pool;
+        private readonly Audio.AudioService _audio;
         private readonly List<(Transform anchor, SpellFx effect)> _overlays = new List<(Transform, SpellFx)>();
         private readonly SpellFxGoals _goals = new SpellFxGoals();
         private readonly List<(SpellVfx source, SpellFx effect)> _lights = new List<(SpellVfx, SpellFx)>();
@@ -100,13 +100,18 @@ namespace Arcanum.Runtime.World
         {
             if (effect != null && effect.LightArtNumber >= 0 && _lights.Remove((source, effect))) LightRevision++;
         }
-        public SpellVfxPlayer(IContainer container) => _container = container;
+
+        public SpellVfxPlayer(IObjectPool<SpellVfx> pool, Audio.AudioService audio = null)
+        {
+            _pool = pool;
+            _audio = audio;
+        }
 
         /// <summary>Plays a complete eye-candy slot, including its authored second layer, light, and
         /// sound. The returned stop action is idempotent and cannot stop a later pool renter.</summary>
         public Action PlayFx(Vector3 at, Color color, SpellFx fx, Sprite[] frames, float fps,
             Sprite[] backFrames = null, float backFps = 0f, Transform follow = null, bool loop = false,
-            bool playSound = true, Sprite lightSprite = null, Action onFinished = null, bool reverse = false,
+            bool playSound = true, Action onFinished = null, bool reverse = false,
             bool randomStart = false, Action<int> onFrame = null, float elapsed = 0f, Action<SpellVfx> onStarted = null,
             bool stack = false)
         {
@@ -116,19 +121,19 @@ namespace Arcanum.Runtime.World
             {
                 if (anchored && !follow) { done(); return null; }
                 return StartFx(at, color, fx, frames, fps, backFrames, backFps, follow, loop, playSound,
-                    lightSprite, done, reverse, randomStart, onFrame, elapsed, onStarted);
+                    done, reverse, randomStart, onFrame, elapsed, onStarted);
             }, onFinished);
         }
 
         private Action StartFx(Vector3 at, Color color, SpellFx fx, Sprite[] frames, float fps,
             Sprite[] backFrames, float backFps, Transform follow, bool loop, bool playSound,
-            Sprite lightSprite, Action onFinished, bool reverse, bool randomStart, Action<int> onFrame,
+            Action onFinished, bool reverse, bool randomStart, Action<int> onFrame,
             float elapsed, Action<SpellVfx> onStarted)
         {
             if (playSound) Sound(fx, follow ? follow.position : at, reverse);
             bool attached = follow && fx.ArtNumber >= 0;
             if (attached) _overlays.Add((follow, fx));
-            Pooled<SpellVfx> lease = _container.ResolvePooled<SpellVfx>();
+            Pooled<SpellVfx> lease = _pool.Rent();
             SpellVfx vfx = lease.Value;
             bool returned = false;
             bool cancelled = false;
@@ -144,7 +149,7 @@ namespace Arcanum.Runtime.World
             if (loop) vfx.PlayLoop(follow, color, frames, fps, Release);
             else vfx.PlayFlash(at, color, frames, fps, Release, follow);
             if (loop && !follow) vfx.transform.position = at;
-            vfx.Configure(fx, backFrames, backFps, follow, lightSprite, reverse, randomStart, onFrame, elapsed);
+            vfx.Configure(fx, backFrames, backFps, follow, reverse, randomStart, onFrame, elapsed);
             RegisterLight(vfx, fx);
             onStarted?.Invoke(vfx);
             return () => { if (!returned) { cancelled = true; vfx.Stop(); } };
@@ -152,12 +157,11 @@ namespace Arcanum.Runtime.World
 
         /// <summary>Authored projectile slot. The caller dispatches destination/secondary/damage slots
         /// on arrival instead of folding them into an anonymous impact flash.</summary>
-        public Action ProjectileFx(Vector3 from, Vector3 to, Color color, SpellFx fx, Sprite[] frames, float fps,
-            Action onArrive, Sprite[] backFrames = null, float backFps = 0f, Sprite lightSprite = null, bool playSound = true,
-            float duration = 0f, float elapsed = 0f, Func<float, bool> progress = null, int samples = 0)
+        public Action ProjectileFx(Vector3 from, Vector3 to, Color color, SpellFx fx, Sprite[] frames, float fps, int samples,
+            float duration, float elapsed, Action<float> onProgress, Action<SpriteRenderer, Vector3> put, Action onArrive, bool playSound)
         {
-            if (fx != null && playSound) Sound(fx, from);
-            Pooled<SpellVfx> lease = _container.ResolvePooled<SpellVfx>();
+            if (playSound) Sound(fx, from);
+            Pooled<SpellVfx> lease = _pool.Rent();
             SpellVfx vfx = lease.Value;
             bool returned = false;
             void Release()
@@ -167,33 +171,17 @@ namespace Arcanum.Runtime.World
                 RemoveLight(vfx, fx);
                 lease.Dispose();
             }
-            vfx.PlayProjectile(from, to, color, frames, fps,
-                () => { Release(); onArrive?.Invoke(); }, SpellVfx.ProjectileWorldSpeed(fx?.ProjectileSpeed ?? 0),
-                progress, duration, samples, fx?.ProjectileSpeed ?? 0);
-            if (fx != null)
-            {
-                vfx.Configure(fx, backFrames, backFps, null, lightSprite, elapsed: elapsed);
-                RegisterLight(vfx, fx);
-            }
+            vfx.PlayProjectile(from, to, color, frames, fps, () => { Release(); onArrive?.Invoke(); },
+                duration, samples, fx.ProjectileSpeed, onProgress, put);
+            vfx.Configure(fx, null, 0f, null, elapsed: elapsed);
+            RegisterLight(vfx, fx);
             return () => { if (!returned) { vfx.Recycle(); Release(); } }; // cancelled missiles do not impact
         }
 
         private void Sound(SpellFx fx, Vector3 at, bool reverse = false)
         {
-            if (fx.Sound >= 0 && _container.TryResolve(out Audio.AudioService audio) && audio)
-                audio.PlayAt(SpellEyeCandyResolver.PlaybackSound(fx.Sound, reverse, id => audio.Bank?.Clip(id)), at);
-        }
-
-        /// <summary>A projectile from→to (animated <paramref name="projFrames"/> art, else a procedural orb);
-        /// on arrival it flashes the impact (<paramref name="impFrames"/> art, else a procedural burst).
-        /// <paramref name="projSpeed"/> is the SpellEyeCandy.mes <c>Proj Speed:</c> (0 ⇒ the default).</summary>
-        public void Bolt(Vector3 from, Vector3 to, Color color,
-            Sprite[] projFrames, float projFps, Sprite[] impFrames, float impFps, int projSpeed = 0)
-        {
-            Pooled<SpellVfx> p = _container.ResolvePooled<SpellVfx>();
-            p.Value.PlayProjectile(from, to, color, projFrames, projFps,
-                () => { Flash(to, color, impFrames, impFps); p.Dispose(); },
-                SpellVfx.ProjectileWorldSpeed(projSpeed));
+            if (fx.Sound >= 0 && _audio)
+                _audio.PlayAt(SpellEyeCandyResolver.PlaybackSound(fx.Sound, reverse, id => _audio.Bank?.Clip(id)), at);
         }
 
         /// <summary>A looping overlay attached to <paramref name="follow"/> — a maintained spell's
@@ -201,28 +189,25 @@ namespace Arcanum.Runtime.World
         /// returns then). Safe to call once only.</summary>
         public System.Action Attach(Transform follow, Color color, Sprite[] frames, float fps)
         {
-            Pooled<SpellVfx> p = _container.ResolvePooled<SpellVfx>();
+            Pooled<SpellVfx> p = _pool.Rent();
             SpellVfx v = p.Value;
             bool returned = false;
             v.PlayLoop(follow, color, frames, fps, () => { if (!returned) { returned = true; p.Dispose(); } });
             return () => { if (!returned) v.StopLoop(); };
         }
 
-        /// <summary>A plain projectile from→to with no impact flash — a weapon's flying missile (arrow, bullet,
-        /// thrown weapon). White-tinted so the art keeps its own colours.</summary>
-        public void Projectile(Vector3 from, Vector3 to, Sprite[] frames, float fps, Action onArrive = null,
-            Func<float, bool> projectileProgress = null)
+        /// <summary>The missile of a weapon, a throw or a trap (<see cref="SpellVfx.PlayMissile"/>).</summary>
+        public void Missile(Sprite[] frames, Material material, int stride, Func<SpriteRenderer, int, bool> fly, Action onArrive)
         {
-            Pooled<SpellVfx> p = _container.ResolvePooled<SpellVfx>();
-            p.Value.PlayProjectile(from, to, Color.white, frames, fps, () => { p.Dispose(); onArrive?.Invoke(); },
-                projectileProgress: projectileProgress);
+            Pooled<SpellVfx> lease = _pool.Rent();
+            lease.Value.PlayMissile(frames, material, stride, fly, () => { lease.Dispose(); onArrive?.Invoke(); });
         }
 
         /// <summary>A flash at a point (cast / buff / heal / impact) — animated <paramref name="frames"/> art if
         /// supplied, else a procedural grow-and-fade burst.</summary>
         public void Flash(Vector3 at, Color color, Sprite[] frames, float fps, Transform follow = null)
         {
-            Pooled<SpellVfx> p = _container.ResolvePooled<SpellVfx>();
+            Pooled<SpellVfx> p = _pool.Rent();
             p.Value.PlayFlash(at, color, frames, fps, () => p.Dispose(), follow);
         }
 

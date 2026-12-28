@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Arcanum.Formats.Objects;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
@@ -16,16 +17,17 @@ namespace Arcanum.Formats.Tests
             public override int Next(int minValue, int maxValue) => minValue;
         }
         private readonly List<GameObject> _objects = new List<GameObject>();
+        private CastingWorldProbe _magick;
 
         [SetUp]
         public void SetUp()
         {
+            Casting.World = _magick = new CastingWorldProbe
+            {
+                BuildEffect = (id, duration) => Effect.StatMod("spell", Stat.Strength, 1, EffectCause.Spell, duration),
+            };
             Casting.Maintenance = new SpellMaintenance();
-            Casting.EffectNumberResolver = (id, duration) => Effect.StatMod("spell", Stat.Strength, 1,
-                EffectCause.Spell, duration);
-            Casting.EffectResolver = null;
             Casting.Rng = new System.Random(19);
-            ResetHooks();
         }
 
         [TearDown]
@@ -33,33 +35,7 @@ namespace Arcanum.Formats.Tests
         {
             foreach (GameObject obj in _objects) if (obj) Object.DestroyImmediate(obj);
             _objects.Clear();
-            Casting.Maintenance = null;
-            Casting.EffectNumberResolver = null;
-            ResetHooks();
-        }
-
-        private static void ResetHooks()
-        {
-            Casting.ResolveComponentTargets = null;
-            Casting.ResolveStageTargets = null;
-            Casting.BeginPresentation = null;
-            Casting.ReadObjectValue = null;
-            Casting.ResolveCritter = null;
-            Casting.ExecuteWorldComponent = null;
-            Casting.CanCastWorld = null;
-            Casting.SpendAction = null;
-            Casting.IsCollegeMastered = null;
-            Casting.ReadObjectFlags = null;
-            Casting.WriteObjectFlags = null;
-            Casting.FlagChanged = null;
-            Casting.Unlock = null;
-            Casting.CorrodeEquipment = null;
-            Casting.LethalDamage = null;
-            Casting.DamageApplied = null;
-            Casting.TargetAffected = null;
-            Casting.RestoreTrait = null;
-            Casting.RetiredSummons = null;
-            Casting.SpellResolver = null;
+            Casting.World = null;
         }
 
         private NpcCharacter Critter()
@@ -126,7 +102,7 @@ namespace Arcanum.Formats.Tests
             NpcCharacter caster = Critter(), first = Critter(), second = Critter();
             Spell spell = Program();
             spell.AoeRadius = 3;
-            Casting.ResolveComponentTargets = (run, component) => new[] { first.Body, second.Body };
+            _magick.ComponentTargets = (run, component) => new[] { first.Body, second.Body };
             CastOutcome cast = Cast(caster, spell, first);
             Assert.AreEqual(2, cast.Instance.EffectBindings.Count);
             Assert.AreEqual(1, first.Effects.Active.Count);
@@ -180,7 +156,7 @@ namespace Arcanum.Formats.Tests
                 FlagOn = true
             });
             int on = 0, off = 0;
-            Casting.FlagChanged = (run, obj, field, bits, enabled) => { if (enabled) on++; else off++; };
+            _magick.FlagChanged = (run, obj, field, bits, enabled) => { if (enabled) on++; else off++; };
             CastOutcome first = Cast(caster, spell, target), second = Cast(caster, spell, target);
             Assert.AreEqual(0x80000001u, target.Body.SpellFlags);
             Assert.AreEqual(1, on);
@@ -308,7 +284,7 @@ namespace Arcanum.Formats.Tests
         {
             NpcCharacter caster = Critter(), target = Critter();
             int amount = 0;
-            Casting.CorrodeEquipment = (run, body, damage) => amount = damage;
+            _magick.CorrodeEquipment = (run, body, damage) => amount = damage;
             Spell acid = Program(duration: 0);
             acid.Components.Clear();
             acid.Components.Add(new SpellComponent { Type = SpellComponentType.Damage, DamageType = 5, Min = 31, Max = 31 });
@@ -410,9 +386,9 @@ namespace Arcanum.Formats.Tests
             child.FatigueCost = 100;
             child.Components.Clear();
             child.Components.Add(new SpellComponent { Type = SpellComponentType.Damage, Min = 100, Max = 100, DamageType = 0 });
-            Casting.SpellResolver = id => id == 2 ? child : null;
+            _magick.FindSpell = id => id == 2 ? child : null;
             Critter actualTarget = null, attacker = null;
-            Casting.LethalDamage = (victim, source) => { actualTarget = victim; attacker = source; };
+            _magick.Killed = (victim, source) => { actualTarget = victim; attacker = source; };
             int fatigue = caster.Stats.Fatigue;
             Assert.AreEqual(CastResult.Ok, Cast(caster, parent, target).Result);
             Assert.AreSame(target, actualTarget);
@@ -427,7 +403,7 @@ namespace Arcanum.Formats.Tests
             Spell spell = Program();
             actor.Spells.Learn(spell);
             spell.FatigueCost = 5;
-            Casting.BeginPresentation = run => true;
+            _magick.BeginPresentation = run => true;
             int initial = actor.Stats.Fatigue;
             var cancelled = Casting.Cast(actor, spell, target, options: CastOptions.WorldAction).Instance;
             Assert.AreEqual(initial, actor.Stats.Fatigue);
@@ -454,8 +430,8 @@ namespace Arcanum.Formats.Tests
             Spell spell = Program();
             actor.Spells.Learn(spell);
             spell.DisallowedTargetSpellFlags = 0x40;
-            Casting.SpendAction = (caster, friendly) => ++actions == 1;
-            Casting.BeginPresentation = run => true;
+            _magick.SpendAction = (caster, friendly) => ++actions == 1;
+            _magick.BeginPresentation = run => true;
             target.Body.SpellFlags = 0x40;
             Assert.AreEqual(CastResult.Disallowed, Casting.Cast(actor, spell, target, options: CastOptions.WorldAction).Result);
             Assert.Zero(actions);
@@ -495,7 +471,7 @@ namespace Arcanum.Formats.Tests
             Spell spell = Program(4);
             spell.ChargeBeginCost = false;
             spell.FatigueCost = 50;
-            Casting.IsCollegeMastered = (actor, definition) => true;
+            _magick.IsCollegeMastered = (actor, definition) => true;
             caster.Spells.Learn(spell);
             // Both sides of the -15 price boundary must fit in the caster's pool.
             caster.Stats.FatiguePts = 2;
@@ -527,7 +503,7 @@ namespace Arcanum.Formats.Tests
             spell.Components.Add(new SpellComponent { Stage = SpellStage.Begin, Type = SpellComponentType.Heal, Scaled = true, Min = 2, Max = 10 });
             caster.SetAptitudePoints(22, 10);
             target.Stats.HpDamage = 10;
-            Casting.BeginPresentation = run => true;
+            _magick.BeginPresentation = run => true;
             var outcome = Cast(caster, spell, target);
             caster.SetAptitudePoints(22, 0);
             Assert.AreEqual(CastResult.Ok, Casting.ResumeBegin(outcome.Instance));
@@ -538,7 +514,7 @@ namespace Arcanum.Formats.Tests
         public void Mastery_DoublesDurationAndMaintainInterval_AndHalvesBeginCostOnly()
         {
             NpcCharacter caster = Critter();
-            Casting.IsCollegeMastered = (actor, spell) => true;
+            _magick.IsCollegeMastered = (actor, spell) => true;
             Spell spell = Program();
             spell.MaintainPeriod = 2;
             spell.MaintainCost = 3;
@@ -645,7 +621,7 @@ namespace Arcanum.Formats.Tests
             spell.Components.Add(new SpellComponent { Type = SpellComponentType.Damage, Min = 2, Max = 2 });
             spell.Components.Add(new SpellComponent { Type = SpellComponentType.Terminate });
             spell.Components.Add(new SpellComponent { Type = SpellComponentType.Damage, Min = 3, Max = 3 });
-            Casting.ResolveStageTargets = (run, phase) => new[] { new SpellTargetRow(first.Body), new SpellTargetRow(second.Body) };
+            _magick.StageTargets = (run, phase) => new[] { new SpellTargetRow(first.Body), new SpellTargetRow(second.Body) };
             Cast(caster, spell, first);
             Assert.AreEqual(2, first.Stats.HpDamage);
             Assert.AreEqual(8, second.Stats.HpDamage);
@@ -659,7 +635,7 @@ namespace Arcanum.Formats.Tests
             Spell spell = Program(duration: duration);
             spell.Components.Add(new SpellComponent { Stage = SpellStage.End, Type = SpellComponentType.EyeCandy });
             spell.Components.Add(new SpellComponent { Stage = SpellStage.EndCallback, Type = SpellComponentType.Noop });
-            Casting.ExecuteWorldComponent = (run, component, target) => run.AwaitingCallback = true;
+            _magick.ExecuteComponent = (run, component, target) => run.AwaitingCallback = true;
             CastOutcome cast = Cast(caster, spell, caster);
             int ended = 0;
             cast.Instance.OnEnded += () => ended++;
@@ -681,7 +657,7 @@ namespace Arcanum.Formats.Tests
             foreach (SpellStage stage in new[] { SpellStage.Begin, SpellStage.Callback, SpellStage.End, SpellStage.EndCallback })
                 spell.Components.Add(new SpellComponent { Stage = stage, Type = SpellComponentType.EyeCandy });
             var stages = new List<SpellStage>();
-            Casting.ExecuteWorldComponent = (run, component, target) =>
+            _magick.ExecuteComponent = (run, component, target) =>
             {
                 stages.Add(component.Stage);
                 if (component.Stage == SpellStage.Begin || component.Stage == SpellStage.End) run.AwaitingCallback = true;
@@ -733,10 +709,10 @@ namespace Arcanum.Formats.Tests
             summon.Body.Resistances = new[] { 0, 0, 0, 0, 100 };
             Casting.Rng = new MinimumRandom();
             Spell spell = Program();
-            Casting.ResolveStageTargets = (run, stage) => System.Array.Empty<SpellTargetRow>();
+            _magick.StageTargets = (run, stage) => System.Array.Empty<SpellTargetRow>();
             Assert.IsTrue(Cast(caster, spell, caster).Ok);
-            Casting.ResolveStageTargets = (run, stage) => new[] { new SpellTargetRow(null, Vector2Int.zero) };
-            Casting.ResolveComponentTargets = (run, component) => new[] { summon.Body };
+            _magick.StageTargets = (run, stage) => new[] { new SpellTargetRow(null, Vector2Int.zero) };
+            _magick.ComponentTargets = (run, component) => new[] { summon.Body };
             var outcome = Cast(caster, spell, caster);
             Assert.IsTrue(outcome.Ok);
             Assert.AreEqual(1, summon.Effects.Active.Count);
@@ -763,13 +739,13 @@ namespace Arcanum.Formats.Tests
             NpcCharacter caster = Critter(), owner = Critter(), target = Critter();
             var shield = Casting.Maintenance.Add(owner, target, Program(2));
             Casting.SetObjectFlag(shield, target.Body, "obj_f_spell_flags", 0x2000, true);
-            Casting.BeginPresentation = run => true;
+            _magick.BeginPresentation = run => true;
             Spell spell = Program();
             spell.FatigueCost = 2;
             var outcome = Cast(caster, spell, target);
             Assert.IsTrue(SpellResources.CanPay(owner, spell, 7));
             WorldObject observed = null;
-            Casting.ResolveComponentTargets = (run, component) =>
+            _magick.ComponentTargets = (run, component) =>
             {
                 observed = run.SourceObject;
                 return new[] { run.CurrentTargetObject };
@@ -892,20 +868,12 @@ namespace Arcanum.Formats.Tests
             caster.Stats.SetBase(Stat.Willpower, will);
             caster.Stats.FatigueDamage = caster.Stats.MaxFatigue - fatigue;
             int message = 0;
-            Casting.ConcentrationLost = _ => message = 602;
-            Casting.MaintainTerminated = _ => message = 601;
-            try
-            {
-                Casting.Maintenance.Tick(1);
-                Assert.AreEqual(fatigue - debit, caster.Stats.Fatigue);
-                Assert.AreEqual(warning, message);
-                Assert.AreEqual(warning != 0, run.Ended);
-            }
-            finally
-            {
-                Casting.ConcentrationLost = null;
-                Casting.MaintainTerminated = null;
-            }
+            _magick.ConcentrationLost = _ => message = 602;
+            _magick.MaintainTerminated = _ => message = 601;
+            Casting.Maintenance.Tick(1);
+            Assert.AreEqual(fatigue - debit, caster.Stats.Fatigue);
+            Assert.AreEqual(warning, message);
+            Assert.AreEqual(warning != 0, run.Ended);
         }
 
         [Test]
@@ -929,7 +897,7 @@ namespace Arcanum.Formats.Tests
         {
             NpcCharacter caster = Critter(), target = Critter();
             Spell spell = Program();
-            Casting.BeginPresentation = run => true;
+            _magick.BeginPresentation = run => true;
             CastOutcome cast = Cast(caster, spell, target);
             Assert.IsTrue(cast.Instance.PendingBegin);
             Assert.AreEqual(0, target.Effects.Active.Count);
@@ -1054,7 +1022,7 @@ namespace Arcanum.Formats.Tests
             scroll.SpellMana = 1;
             Spell spell = Program();
             spell.FatigueCost = 5;
-            Casting.BeginPresentation = run => true;
+            _magick.BeginPresentation = run => true;
             int fatigue = caster.Stats.Fatigue;
             CastOutcome cast = Casting.Cast(caster, spell, target, sourceItem: scroll);
             Assert.IsTrue(cast.Instance.PendingBegin);
@@ -1098,7 +1066,7 @@ namespace Arcanum.Formats.Tests
                 DamageFlags = 3
             }); // FULL | RESURRECT; FULL supplies only normal healing in native combat_heal.
             int callbacks = 0;
-            Casting.ExecuteWorldComponent = (run, component, obj) =>
+            _magick.ExecuteComponent = (run, component, obj) =>
             {
                 callbacks++;
                 Assert.AreEqual(before, target.Stats.HpDamage);
@@ -1126,7 +1094,7 @@ namespace Arcanum.Formats.Tests
             spell.MaintainPeriod = 5;
             spell.MaintainCost = 2;
             bool mastered = true;
-            Casting.IsCollegeMastered = (parent, definition) => mastered && parent == caster && definition == spell;
+            _magick.IsCollegeMastered = (parent, definition) => mastered && parent == caster && definition == spell;
             MaintainedSpell run = Casting.Cast(caster, spell, caster, sourceItem: scroll).Instance;
             Casting.DetachSourceItem(scroll);
             int fatigue = caster.Stats.Fatigue;
@@ -1154,7 +1122,7 @@ namespace Arcanum.Formats.Tests
             spell.FatigueCost = 2;
             spell.MaintainPeriod = 1;
             spell.MaintainCost = 2;
-            Casting.BeginPresentation = run => true;
+            _magick.BeginPresentation = run => true;
             MaintainedSpell run = Casting.Cast(caster, spell, target, sourceItem: scroll).Instance;
             Casting.DetachSourceItem(scroll);
             Casting.ResumeBegin(run);
@@ -1178,13 +1146,13 @@ namespace Arcanum.Formats.Tests
             spell.Components.Clear();
             spell.Components.Add(new SpellComponent { Type = SpellComponentType.Trait, TraitField = "art_num" });
             uint original = caster.Body.ArtId;
-            Casting.ExecuteWorldComponent = (run, component, target) =>
+            _magick.ExecuteComponent = (run, component, target) =>
             {
                 run.Traits.Add(new SpellTraitBinding { Target = target, Field = "art_num", OriginalValue = unchecked((int)target.ArtId) });
                 target.ArtId = 123;
             };
             int reversals = 0;
-            Casting.RestoreTrait = binding =>
+            _magick.RestoreTrait = binding =>
             {
                 binding.Target.ArtId = unchecked((uint)binding.OriginalValue);
                 reversals++;

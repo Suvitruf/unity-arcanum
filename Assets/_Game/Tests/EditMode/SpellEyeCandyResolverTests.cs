@@ -147,7 +147,21 @@ namespace Arcanum.Formats.Tests
             r.ResolveInto(s);
             Assert.IsNotNull(s.CastingFx);
             Assert.IsNull(s.ProjectileFx);         // no entry ⇒ null slot
+            Assert.IsNull(s.CastingFx.FlightArtPaths);
             Assert.IsTrue(s.DestinationFx.Loops);  // the maintained glow
+        }
+
+        [Test]
+        public void AMissileHasFourArtsAndASpeedNeedsNone()
+        {
+            var resolver = new SpellEyeCandyResolver(null, Mes((221, "Art: 99, Flags: overlay_f | animates, Proj Speed: 3"), (13, "Proj Speed: 2")),
+                Mes((99, "ball_0"), (100, "ball_1"), (101, "ball_2")));
+            Assert.That(resolver.Resolve(22, SpellFxType.Projectile).FlightArtPaths, Is.EqualTo(new[]
+                { "art/eye_candy/ball_0_F.art", "art/eye_candy/ball_1_F.art", "art/eye_candy/ball_2_F.art", null }));
+            Assert.That(resolver.ProjectileSpeed(221), Is.EqualTo(3));
+            Assert.That(resolver.ProjectileSpeed(13), Is.EqualTo(2));
+            Assert.That(resolver.ProjectileSpeed(14), Is.EqualTo(0));
+            Assert.That(resolver.ResolveKey(13), Is.Null);
         }
 
         [Test]
