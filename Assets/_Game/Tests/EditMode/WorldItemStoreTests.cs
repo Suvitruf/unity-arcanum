@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
 using Arcanum.Runtime.Saves;
@@ -50,7 +51,7 @@ namespace Arcanum.Formats.Tests
         {
             var world = new WorldSaveData();
             store.WriteTo(world);
-            return world;
+            return world.Clone(); // the store shares its records with the model it writes to
         }
 
         private static WorldSaveData Json(WorldSaveData world)
@@ -445,6 +446,202 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual("FOLLOWER:one", carried.Find(record => record.Oid == "MOB:follower-item").ParentOid);
             Assert.IsTrue(carried.TrueForAll(record => record.Carried));
             Assert.AreEqual(2, Snapshot(Reload(store)).WorldItems.Count);
+        }
+
+        [Test]
+        public void AWriterSnapshotKeepsItsMomentWhileTheStoreGoesOn()
+        {
+            var store = new WorldItemStore();
+            WorldObject blade = Item("ITEM:blade");
+            WorldObject thrown = Item("ITEM:thrown");
+            thrown.PendingThrow = new ThrownItemRecord { Sample = 4 };
+            store.Capture(blade, "map-a", "CHEST", Vector2Int.zero, carried: false);
+            store.Capture(thrown, "map-a", null, Vector2Int.zero, carried: false);
+            var world = new WorldSaveData();
+            store.WriteTo(world);
+            WorldSaveData snapshot = world.Snapshot();
+
+            blade.HpDamage = 9;
+            blade.ArmorResist[0] = 99;
+            thrown.PendingThrow.Sample = 12; // a flight advances in place
+            store.Capture(blade, "map-a", "CHEST", Vector2Int.zero, carried: false);
+            store.MarkRemoved(thrown);
+            store.WriteTo(world);
+
+            Assert.AreEqual(2, snapshot.WorldItems.Count);
+            Assert.AreEqual(3, snapshot.WorldItems[0].Item.HpDamage);
+            Assert.AreEqual(11, snapshot.WorldItems[0].Item.ArmorResist[0]);
+            Assert.AreEqual(4, snapshot.WorldItems[1].Item.PendingThrow.Sample);
+            Assert.IsFalse(snapshot.WorldItems[1].Removed);
+            Assert.AreEqual(9, world.WorldItems[0].Item.HpDamage);
+            Assert.IsTrue(world.WorldItems[1].Removed);
+        }
+
+        [Test]
+        public void AnUnchangedItemKeepsItsRecordAndEveryChangeMakesANewOne()
+        {
+            var store = new WorldItemStore();
+            WorldObject item = Item("ITEM:steady");
+            item.KeyRingIds = new[] { 4 };
+            item.AdditionalItemSpells = new[] { 5 };
+            item.ArmorMagicResist = new[] { 1, 2, 3, 4, 5 };
+            ItemRecord Captured(Vector2Int tile)
+            {
+                store.Capture(item, "map-a", null, tile, carried: false);
+                return store.Records[item.Oid].Item;
+            }
+            ItemRecord first = Captured(Vector2Int.zero);
+            Assert.AreSame(first, Captured(Vector2Int.zero));
+            Assert.AreSame(first, Captured(new Vector2Int(9, 9)), "a move changes the place, not the item");
+            Assert.AreEqual(9, store.Records[item.Oid].GlobalX);
+            Assert.AreEqual(0, new List<string>(Differences(first, item)).Count);
+
+            item.ScriptSlot((int)Sap.Use).Counters++;
+            ItemRecord second = Captured(new Vector2Int(9, 9));
+            Assert.AreNotSame(first, second);
+            Assert.AreEqual(3 | (0x01020304L << 32), first.ScriptSlots[(int)Sap.Use]);
+            item.SetScriptNumber(Sap.Use, 0);
+            Assert.IsEmpty(Captured(new Vector2Int(9, 9)).ScriptNumbers);
+            Assert.AreSame(store.Records[item.Oid].Item, Captured(new Vector2Int(9, 9)));
+        }
+
+        [Test]
+        public void AnItemAsPlacedNeedsNoRecordUntilTheFirstOne()
+        {
+            WorldObject held = Item("MOB:held");
+            held.ParentOid = "CHEST";
+            WorldItemStore.NotePlacement(held, "map-a", default);
+            Assert.IsTrue(WorldItemStore.IsAsPlaced(held, "map-a", "CHEST", Vector2Int.one), "a held item is where its holder is");
+            Assert.IsFalse(WorldItemStore.IsAsPlaced(held, "map-a", "OTHER", Vector2Int.one));
+            Assert.IsFalse(WorldItemStore.IsAsPlaced(held, "map-b", "CHEST", Vector2Int.one));
+            held.HpDamage++;
+            Assert.IsFalse(WorldItemStore.IsAsPlaced(held, "map-a", "CHEST", Vector2Int.one));
+            held.HpDamage--;
+
+            WorldObject ground = Item("MOB:ground");
+            WorldItemStore.NotePlacement(ground, "map-a", Vector2Int.one);
+            Assert.IsTrue(WorldItemStore.IsAsPlaced(ground, "map-a", null, Vector2Int.one));
+            Assert.IsFalse(WorldItemStore.IsAsPlaced(ground, "map-a", null, Vector2Int.zero));
+            Assert.IsFalse(WorldItemStore.IsAsPlaced(ground, "map-a", "CHEST", Vector2Int.one));
+
+            var store = new WorldItemStore();
+            store.Capture(held, "map-a", "CHEST", Vector2Int.one, carried: false);
+            Assert.IsFalse(WorldItemStore.IsAsPlaced(held, "map-a", "CHEST", Vector2Int.one), "the store has it from now on");
+        }
+
+        [Test]
+        public void OnlyARecordThatSaysWhatTheMapSaysIsForgotten()
+        {
+            WorldObject blade = Item("MOB:blade");
+            blade.ParentOid = "CHEST";
+            WorldItemRecord Recorded(System.Action<WorldItemRecord> change)
+            {
+                var record = new WorldItemRecord { Oid = blade.Oid, Map = "map-a", ParentOid = "CHEST", GlobalX = 7, Item = ItemSaveMapper.Capture(blade) };
+                change(record);
+                return record;
+            }
+            bool IsForgotten(System.Action<WorldItemRecord> change)
+            {
+                var store = new WorldItemStore();
+                store.LoadFrom(Json(new WorldSaveData { WorldItems = new List<WorldItemRecord> { Recorded(change) } }));
+                WorldItemStore.NotePlacement(blade, "map-a", default);
+                bool forgotten = store.ForgetIfAsPlaced(blade);
+                Assert.AreEqual(!forgotten, store.Owns(blade.Oid));
+                if (forgotten) Assert.AreEqual(0, store.RestoreAvailable("map-a", Vector2Int.zero, _ => blade, _ => true, (_, _, _) => blade));
+                return forgotten;
+            }
+
+            Assert.IsTrue(IsForgotten(_ => { }));
+            Assert.IsFalse(IsForgotten(record => record.Removed = true));
+            Assert.IsFalse(IsForgotten(record => record.Carried = true));
+            Assert.IsFalse(IsForgotten(record => record.Map = "map-b"));
+            Assert.IsFalse(IsForgotten(record => record.ParentOid = "OTHER"));
+            Assert.IsFalse(IsForgotten(record => record.Item.Worth++));
+            Assert.IsTrue(IsForgotten(record =>
+            {
+                record.Item.Worth = null;
+                record.Item.PaperDollArtId = null;
+                record.Item.WeaponData.CritHitChart = null;
+            }), "an older save says nothing of a value it does not know");
+        }
+
+        [Test]
+        public void ForgettingARecordLeavesTheOrderOfTheOthers()
+        {
+            var store = new WorldItemStore();
+            var made = new List<string>();
+            foreach (string name in new[] { "A", "B", "C" }) store.Capture(Item(name), "map-a", null, Vector2Int.zero, carried: false);
+            WorldObject first = Item("A");
+            WorldItemStore.NotePlacement(first, "map-a", Vector2Int.zero);
+            Assert.IsTrue(store.ForgetIfAsPlaced(first));
+            store.Capture(Item("D"), "map-a", null, Vector2Int.zero, carried: false);
+            store.RestoreAvailable("map-a", Vector2Int.zero, _ => null, _ => true, (record, _, _) =>
+            {
+                made.Add(record.Oid);
+                return first;
+            });
+            CollectionAssert.AreEqual(new[] { "D", "C", "B" }, made); // a pass goes from the last to the first
+        }
+
+        // Names of the fields of a fresh record whose change the comparison does not see.
+        private static IEnumerable<string> Differences(ItemRecord record, WorldObject item)
+        {
+            Assert.IsTrue(ItemSaveMapper.IsCurrent(record, item));
+            foreach (FieldInfo field in typeof(ItemRecord).GetFields(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (field.FieldType == typeof(ItemWeaponRecord)) continue;
+                ItemRecord changed = record.Clone();
+                field.SetValue(changed, Other(field.FieldType, field.GetValue(record)));
+                if (ItemSaveMapper.IsCurrent(changed, item)) yield return field.Name;
+            }
+            foreach (FieldInfo field in typeof(ItemWeaponRecord).GetFields(BindingFlags.Public | BindingFlags.Instance))
+            {
+                ItemRecord changed = record.Clone();
+                field.SetValue(changed.WeaponData, Other(field.FieldType, field.GetValue(record.WeaponData)));
+                if (ItemSaveMapper.IsCurrent(changed, item)) yield return "WeaponData." + field.Name;
+            }
+        }
+
+        private static object Other(System.Type type, object value)
+        {
+            type = System.Nullable.GetUnderlyingType(type) ?? type;
+            if (type == typeof(string)) return value + "x";
+            if (type == typeof(bool)) return !(value as bool? ?? false);
+            if (type == typeof(int)) return (value as int? ?? 0) + 1;
+            if (type == typeof(uint)) return (value as uint? ?? 0u) + 1u;
+            if (type == typeof(long)) return (value as long? ?? 0L) + 1L;
+            if (type == typeof(float)) return (value as float? ?? 0f) + 1f;
+            if (type == typeof(ThrownItemRecord)) return new ThrownItemRecord();
+            if (type == typeof(int[]))
+            {
+                var values = (int[])((int[])value).Clone();
+                values[values.Length - 1]++;
+                return values;
+            }
+            if (type == typeof(Dictionary<int, long>)) return new Dictionary<int, long> { [77] = 1 };
+            if (type == typeof(Dictionary<int, int>)) return new Dictionary<int, int> { [(int)Sap.Use] = 78 };
+            throw new AssertionException("No other value for " + type);
+        }
+
+        [Test]
+        public void AnItemCapturedInPlaceIsStillFoundAtItsPlaceAndMovesFromIt()
+        {
+            var store = new WorldItemStore();
+            WorldObject item = Item("ITEM:ground");
+            WorldObject chest = Item("CHEST");
+            var live = new Dictionary<string, WorldObject> { ["CHEST"] = chest };
+            WorldObject Find(string oid) => live.TryGetValue(oid, out WorldObject obj) ? obj : null;
+            WorldObject Create(WorldItemRecord record, WorldObject holder, Vector2Int tile) => Restore(record, holder, tile, live);
+            var near = new Vector2Int(5, 5);
+            store.Capture(item, "map-a", null, near, carried: false);
+            store.Capture(item, "map-a", null, near, carried: false);
+            Assert.AreEqual(1, Reload(store).RestoreAvailable("map-a", Vector2Int.zero, Find, sector => sector == Vector2Int.zero, Create));
+
+            live.Remove(item.Oid);
+            store.Capture(item, "map-a", "CHEST", near, carried: false);
+            store.Capture(item, "map-a", "CHEST", near, carried: false);
+            Assert.AreEqual(1, store.RestoreAvailable("map-a", Vector2Int.zero, Find, sector => false, Create), "it follows its holder now");
+            Assert.AreSame(live[item.Oid], chest.Inventory[0]);
         }
 
         [Test]

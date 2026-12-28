@@ -26,14 +26,13 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("world item integration");
             _root.SetActive(false); // Keep Awake from mounting the licensed game installation.
-            _demo = _root.AddComponent<ArcanumSectorDemo>();
+            _demo = _root.AddServed<ArcanumSectorDemo>();
             _state = new WorldState();
-            SetField("_worldState", _state);
-            SetField("_mapFolder", "map-a");
+            _demo.Map = new LoadedMap("map-a", _state);
             _deltas = Field<WorldDeltas>("_worldDeltas");
             _deltas.RenderOrigin = new Vector2Int(4096, -2048);
             _items = Field<WorldItemStore>("_worldItems");
-            _sectors = Field<Dictionary<Vector2Int, SectorHandle>>("_sectors");
+            _sectors = _demo.Map.Sectors;
             _player = Body("PLAYER", ObjectType.Pc, new Vector2Int(6, 7));
             SetField("_playerObject", _player);
         }
@@ -50,9 +49,10 @@ namespace Arcanum.Formats.Tests
         private void SetField(string name, object value)
             => typeof(ArcanumSectorDemo).GetField(name, PrivateInstance).SetValue(_demo, value);
 
-        private void Flush(WorldObject holder)
-            => typeof(ArcanumSectorDemo).GetMethod("FlushWithInventory", PrivateInstance)
-                .Invoke(_demo, new object[] { holder });
+        private object Call(string method, params object[] arguments)
+            => typeof(ArcanumSectorDemo).GetMethod(method, PrivateInstance).Invoke(_demo, arguments);
+
+        private void Flush(WorldObject holder) => Call("FlushWithInventory", holder);
 
         private WorldObject Body(string oid, ObjectType type, Vector2Int tile, Transform parent = null)
         {
@@ -204,7 +204,7 @@ namespace Arcanum.Formats.Tests
             CollectionAssert.AreEqual(new[] { item }, _state.Objects);
             CollectionAssert.AreEqual(new[] { item }, second.Objects);
             Assert.AreSame(second.Root.transform, item.transform.parent);
-            Assert.AreEqual(IsoProjection.TileToWorld(secondTile.x, secondTile.y, 100f), item.transform.localPosition);
+            Assert.AreEqual((Vector2)IsoProjection.TileToWorld(secondTile.x, secondTile.y, 100f), (Vector2)item.transform.localPosition);
             WorldItemRecord ground = Record(Snapshot(), item.Oid);
             Assert.IsFalse(ground.Carried);
             Assert.IsNull(ground.ParentOid);
@@ -220,6 +220,29 @@ namespace Arcanum.Formats.Tests
             Assert.AreSame(item, _state.ByOid("ITEM:generated"));
             CollectionAssert.AreEqual(new[] { item }, _player.Inventory);
             Assert.IsTrue(Record(Snapshot(), item.Oid).Carried);
+        }
+
+        [Test]
+        public void NotifyItemDropped_WhereNoSectorStandsKeepsTheItemUntilOneDoesOrItGoes()
+        {
+            HashSet<WorldObject> pins = Field<HashSet<WorldObject>>("_pinnedSpellObjects");
+            var far = new Vector2Int(WorldState.SectorSize * 6 + 3, 5);
+            WorldObject item = Body("ITEM:far", ObjectType.Weapon, Vector2Int.zero);
+            _demo.NotifyItemMoved(item, _player);
+
+            _demo.NotifyItemDropped(item, far);
+            CollectionAssert.AreEqual(new[] { item }, pins, "somebody takes it away with the map");
+            Assert.AreEqual(far.x + _deltas.RenderOrigin.x, Record(Snapshot(), item.Oid).GlobalX);
+
+            SectorHandle sector = Sector(new Vector2Int(6, 0));
+            Call("ReleaseInactiveSpellPins");
+            Assert.IsEmpty(pins);
+            CollectionAssert.AreEqual(new[] { item }, sector.Objects);
+            Assert.AreSame(sector.Root.transform, item.transform.parent);
+
+            _demo.NotifyItemDropped(item, new Vector2Int(far.x, 400));
+            _demo.NotifyItemMoved(item, _player);
+            Assert.IsEmpty(pins, "picked up, it is with its holder");
         }
 
         [Test]
@@ -246,6 +269,135 @@ namespace Arcanum.Formats.Tests
             Assert.AreSame(child, _state.ByOid(child.Oid));
             CollectionAssert.AreEqual(new[] { bag }, _state.Objects);
             CollectionAssert.AreEqual(new[] { bag }, sector.Objects);
+        }
+
+        private WorldObject Placed(string oid, WorldObject holder)
+        {
+            WorldObject item = Body(oid, ObjectType.Weapon, Vector2Int.zero, holder.transform);
+            item.ParentOid = holder.Oid;
+            holder.EnsureInventory().Add(item);
+            WorldItemStore.NotePlacement(item, "map-a", default);
+            Assert.IsTrue(_deltas.OnMaterialized(item, "map-a"));
+            return item;
+        }
+
+        private List<string> SavedItems()
+        {
+            Call("FlushWorld", _state.Objects);
+            return Snapshot().WorldItems.ConvertAll(record => record.Oid);
+        }
+
+        [Test]
+        public void ASaveRecordsOnlyWhatTheMapWouldNotBringBackAsItIs()
+        {
+            SectorHandle sector = Sector(Vector2Int.zero);
+            WorldObject chest = Body("MOB:chest", ObjectType.Container, new Vector2Int(2, 3), sector.Root.transform);
+            _state.Register(chest);
+            WorldObject blade = Placed("MOB:blade", chest);
+            WorldObject bow = Placed("MOB:bow", chest);
+            WorldObject coin = GroundItem("MOB:coin", new Vector2Int(5, 6), sector);
+            WorldItemStore.NotePlacement(coin, "map-a", coin.Tile + _deltas.RenderOrigin);
+            Assert.IsTrue(_deltas.OnMaterialized(coin, "map-a"));
+            Assert.IsEmpty(SavedItems());
+
+            blade.HpDamage = 4;
+            CollectionAssert.AreEqual(new[] { "MOB:blade" }, SavedItems());
+            blade.HpDamage = 0;
+            CollectionAssert.AreEqual(new[] { "MOB:blade" }, SavedItems(), "once recorded, always recorded");
+            Assert.AreEqual(0, Record(Snapshot(), blade.Oid).Item.HpDamage);
+
+            _demo.NotifyItemDropped(coin, new Vector2Int(8, 8));
+            CollectionAssert.AreEquivalent(new[] { "MOB:blade", "MOB:coin" }, SavedItems());
+
+            // Its holder is made of a record of its own from now on, and that without what the map gave it.
+            Field<Dictionary<string, WorldActorRecord>>("_worldActors").Add(chest.Oid, new WorldActorRecord { Oid = chest.Oid });
+            CollectionAssert.AreEquivalent(new[] { "MOB:blade", "MOB:coin", "MOB:bow" }, SavedItems());
+            Assert.AreEqual(chest.Oid, Record(Snapshot(), bow.Oid).ParentOid);
+        }
+
+        [Test]
+        public void WhatTheMapGaveABagWithARecordIsRecordedToo()
+        {
+            SectorHandle sector = Sector(Vector2Int.zero);
+            WorldObject chest = Body("MOB:chest", ObjectType.Container, new Vector2Int(2, 3), sector.Root.transform);
+            _state.Register(chest);
+            WorldObject bag = Placed("MOB:bag", chest);
+            Placed("MOB:content", bag);
+            Assert.IsEmpty(SavedItems());
+
+            bag.HpDamage = 1;
+            CollectionAssert.AreEquivalent(new[] { "MOB:bag", "MOB:content" }, SavedItems());
+        }
+
+        [Test]
+        public void ARecordOfAnOlderSaveGivesWayToTheMapOnlyIfNothingElseIsKnownOfTheItem()
+        {
+            WorldObject chest = Body("MOB:chest", ObjectType.Container, new Vector2Int(2, 3));
+            bool IsLeft(System.Action given = null)
+            {
+                WorldObject blade = Body("MOB:blade", ObjectType.Weapon, Vector2Int.zero);
+                _items.Capture(blade, "map-a", chest.Oid, new Vector2Int(9, 9), carried: false);
+                blade.ParentOid = chest.Oid;
+                WorldItemStore.NotePlacement(blade, "map-a", default);
+                given?.Invoke();
+                return (bool)Call("IsLeftToMap", blade);
+            }
+
+            Assert.IsTrue(IsLeft());
+            Assert.IsFalse(_items.Owns("MOB:blade"));
+
+            var actors = Field<Dictionary<string, WorldActorRecord>>("_worldActors");
+            Assert.IsFalse(IsLeft(() => actors.Add(chest.Oid, new WorldActorRecord { Oid = chest.Oid })), "its holder comes from a record");
+            actors.Clear();
+            Assert.IsFalse(IsLeft(() => _deltas.LoadFrom(new WorldSaveData
+            {
+                Maps = new Dictionary<string, Dictionary<string, ObjectDelta>>
+                {
+                    ["map-a"] = new Dictionary<string, ObjectDelta> { ["MOB:blade"] = new ObjectDelta { ParentOid = "PLAYER" } },
+                },
+            })), "the map has it as taken away");
+            Assert.IsTrue(_items.Owns("MOB:blade"));
+        }
+
+        [Test]
+        public void AThingGatheredFromTheGroundKeepsItsHourAndOneHandedOverGetsTwoDays()
+        {
+            SectorHandle sector = Sector(Vector2Int.zero);
+            WorldObject pile = Body("SPELL:pile", ObjectType.Container, new Vector2Int(3, 4));
+            pile.PrototypeNumber = WorldObject.JunkPilePrototype;
+            WorldObject chest = Body("MOB:chest", ObjectType.Container, new Vector2Int(5, 4));
+            WorldObject dropped = GroundItem("MOB:dropped", new Vector2Int(3, 4), sector);
+            dropped.ItemDecayAtMs = 500;
+            WorldObject placed = GroundItem("MOB:placed", new Vector2Int(3, 4), sector);
+            WorldObject stored = Body("MOB:stored", ObjectType.Generic, Vector2Int.zero);
+            _demo.NotifyItemMoved(stored, chest);
+            var packs = TestServices.PartOf<Packs>(_demo);
+
+            foreach (WorldObject item in new[] { dropped, placed, stored }) Assert.IsTrue(packs.Transfer(item, pile), item.Oid);
+
+            Assert.AreEqual(500, dropped.ItemDecayAtMs);
+            Assert.AreEqual(0, placed.ItemDecayAtMs, "what the map laid there has no hour");
+            Assert.Greater(stored.ItemDecayAtMs, 500);
+        }
+
+        [Test]
+        public void AThingOfAPileThatLeavesTheWorldKeepsItsHourInTheRecord()
+        {
+            WorldObject pile = Body("SPELL:pile", ObjectType.Container, new Vector2Int(4, 5));
+            pile.PrototypeNumber = 3043; // the junk pile, where things decay
+            WorldObject item = Body("ITEM:rag", ObjectType.Generic, Vector2Int.zero);
+            _demo.NotifyItemMoved(item, pile);
+            item.ItemDecayAtMs = 500;
+            Field<List<WorldObject>>("_decayingItems").Add(item);
+            Flush(pile);
+
+            Call("DeregisterInventoryItems", pile); // the pile is put away in the tick its things fall due
+            _state.Deregister(pile);
+            Call("ProcessSpilledItemDecay", 1000L);
+
+            WorldItemRecord record = Record(Snapshot(), item.Oid);
+            Assert.AreEqual(500, record.Item.DecayAtMs);
+            Assert.AreEqual(pile.Oid, record.ParentOid);
         }
 
         [Test]

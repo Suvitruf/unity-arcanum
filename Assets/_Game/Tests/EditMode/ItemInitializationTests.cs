@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Reflection;
 using Arcanum.Formats.Objects;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
@@ -185,8 +184,7 @@ namespace Arcanum.Formats.Tests
 
         private static void Initialize(WorldObject item, ObjectInstance instance, ObjectProtoInfo prototype)
         {
-            typeof(ArcanumSectorDemo).GetMethod("InitializeItemData", BindingFlags.Static | BindingFlags.NonPublic)
-                .Invoke(null, new object[] { item, instance, prototype });
+            ObjectBuilder.FillItem(item, instance, prototype);
         }
     }
 }

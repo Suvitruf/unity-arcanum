@@ -11,6 +11,11 @@ namespace Arcanum.Formats.Tests
 {
     public sealed class ItemSaveMapperTests
     {
+        private sealed class NoPictures : IObjectPictures
+        {
+            Sprite IObjectPictures.PictureOf(WorldObject obj) => throw new System.InvalidOperationException("Mapping must not render or invoke gameplay");
+        }
+
         private readonly List<GameObject> _objects = new List<GameObject>();
 
         [TearDown]
@@ -83,6 +88,8 @@ namespace Arcanum.Formats.Tests
             source.ArtId = 0x60001000;
             source.NameIndex = 720;
             source.DisplayName = "Inscribed blueprint";
+            source.UnidentifiedDescription = 30874;
+            source.EffectsLine = 30806;
             source.WrittenSubtype = 5;
             source.WrittenStartLine = 405;
             source.ItemSpell = -1;
@@ -107,12 +114,16 @@ namespace Arcanum.Formats.Tests
             target.UseScriptNum = 123;
             target.ScriptSlot((int)Sap.Use).Flags = 7;
             target.ParentOid = "destination-container";
-            target.ReRender = _ => throw new System.InvalidOperationException("Mapping must not render or invoke gameplay");
+            var pictures = new NoPictures();
+            target.Pictures = new System.WeakReference<IObjectPictures>(pictures);
             ItemSaveMapper.Apply(saved, target);
+            System.GC.KeepAlive(pictures);
 
             Assert.That(target.ArtId, Is.EqualTo(source.ArtId));
             Assert.That(target.NameIndex, Is.EqualTo(720));
             Assert.That(target.DisplayName, Is.EqualTo("Inscribed blueprint"));
+            Assert.That(target.UnidentifiedDescription, Is.EqualTo(30874));
+            Assert.That(target.EffectsLine, Is.EqualTo(30806));
             Assert.That(target.WrittenSubtype, Is.EqualTo(5));
             Assert.That(target.WrittenStartLine, Is.EqualTo(405));
             Assert.That(target.ItemSpell, Is.EqualTo(-1));
@@ -148,6 +159,10 @@ namespace Arcanum.Formats.Tests
                 MagicHitAdjustment = 3,
                 MagicCritHitChance = 10,
                 MagicCritMissChance = -2,
+                CritHitChart = 3,
+                CritMissChart = 8,
+                MagicCritHitEffect = 6,
+                MagicCritMissEffect = -4,
                 Range = 15,
                 MinStrength = 6,
                 AmmoType = 2,
@@ -176,6 +191,10 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(3, target.WeaponData.MagicHitAdjustment);
             Assert.AreEqual(10, target.WeaponData.MagicCritHitChance);
             Assert.AreEqual(-2, target.WeaponData.MagicCritMissChance);
+            Assert.AreEqual(3, target.WeaponData.CritHitChart);
+            Assert.AreEqual(8, target.WeaponData.CritMissChart);
+            Assert.AreEqual(6, target.WeaponData.MagicCritHitEffect);
+            Assert.AreEqual(-4, target.WeaponData.MagicCritMissEffect);
             Assert.That(target.WeaponData.Range, Is.EqualTo(15));
             Assert.That(target.WeaponData.MinStrength, Is.EqualTo(6));
             Assert.That(target.WeaponData.AmmoType, Is.EqualTo(2));
@@ -238,6 +257,55 @@ namespace Arcanum.Formats.Tests
             Assert.That(restored.WorldItems[1].Removed, Is.True);
             Assert.That(restored.WorldItems[1].Item, Is.Null);
             Assert.That(restored.WorldItems[2].Carried, Is.True);
+        }
+
+        [Test]
+        public void AWholeRecordIsWrittenWithoutItsZerosAndReadsBackTheSame()
+        {
+            WorldObject source = Item();
+            source.SpellMana = 5;
+            source.ArmorAc = 0; // not the same as having none
+            source.ArmorResist = new int[0];
+            source.UseScriptNum = 42;
+            source.WeaponData = new WeaponFields { BonusToHit = 3 };
+            string text = JsonConvert.SerializeObject(ItemSaveMapper.Capture(source));
+            foreach (string absent in new[] { "ManaStore", "Blocks", "ScriptSlots", "SpeedFactor", "MagicHitAdjustment", "PendingThrow", "KeyId", "ArmorMagicAc" })
+                Assert.That(text, Does.Not.Contain(absent));
+            Assert.That(text, Does.Contain("\"ArmorAc\":0").And.Contain("\"ArmorResist\":[]").And.Contain("\"ScriptNumbers\":{\"" + (int)Sap.Use + "\":42}"));
+
+            ItemRecord read = JsonConvert.DeserializeObject<ItemRecord>(text);
+            Assert.IsTrue(ItemSaveMapper.IsCurrent(read, source));
+            Assert.That(read.ManaStore, Is.Zero);
+            Assert.That(read.Blocks, Is.False);
+            Assert.That(read.ScriptSlots, Is.Empty);
+            Assert.That(read.WeaponData.MagicHitAdjustment, Is.Zero);
+            Assert.IsNull(read.ArmorMagicAc);
+            Assert.AreEqual(text, JsonConvert.SerializeObject(read));
+
+            read.ManaStore = null;
+            read.Weight = 0;
+            text = JsonConvert.SerializeObject(read);
+            Assert.That(text, Does.Contain("\"Unknown\":[\"ManaStore\"]").And.Not.Contain("Weight"));
+            Assert.IsNull(JsonConvert.DeserializeObject<ItemRecord>(text).ManaStore);
+            Assert.That(JsonConvert.DeserializeObject<ItemRecord>(text).Weight, Is.Zero);
+        }
+
+        [Test]
+        public void ARecordOfAnOlderSaveKeepsWhatItDoesNotKnow()
+        {
+            const string Old = "{\"Oid\":\"old\",\"Proto\":7,\"InvLocation\":0,\"SpellMana\":0,\"WeaponData\":{\"Range\":4},\"SomethingElse\":{\"A\":[1]},\"HpDamage\":2}";
+            ItemRecord read = JsonConvert.DeserializeObject<ItemRecord>(Old);
+            Assert.That(read.SpellMana, Is.Zero);
+            Assert.AreEqual(2, read.HpDamage);
+            Assert.IsNull(read.ManaStore);
+            Assert.IsNull(read.ScriptNumbers);
+            Assert.IsNull(read.WeaponData.CritHitChart);
+            ItemRecord again = Json(read);
+            Assert.That(again.SpellMana, Is.Zero, "a zero is still a zero after the record was written again");
+            Assert.IsNull(again.ManaStore);
+            Assert.IsNull(again.ScriptNumbers);
+            Assert.AreEqual(4, again.WeaponData.Range);
+            Assert.IsNull(again.WeaponData.CritHitChart);
         }
 
         [Test]

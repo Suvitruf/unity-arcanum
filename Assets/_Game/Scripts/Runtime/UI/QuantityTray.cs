@@ -25,8 +25,10 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text Number;
         [SerializeField] private Image Icon;
 
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private GameInput _input;
+        [Inject] private InputMap _keys;
 
         private bool _isBound;
         private bool _hasContext;
@@ -72,7 +74,7 @@ namespace Arcanum.Runtime.UI
             }
 
             // The keys are the count's while it is asked: the window under it must not hear Esc.
-            InputMap.Instance.PushContext(InputContext.TextEntry);
+            _keys.PushContext(InputContext.TextEntry);
             _hasContext = true;
             Set(0);
         }
@@ -109,30 +111,29 @@ namespace Arcanum.Runtime.UI
             _closedFrame = Time.frameCount;
             _confirmed = null;
             _cancelled = null;
-            if (_hasContext) InputMap.Instance.PopContext(InputContext.TextEntry);
+            if (_hasContext) _keys.PopContext(InputContext.TextEntry);
             _hasContext = false;
             gameObject.SetActive(false);
         }
 
         private void OnDisable()
         {
-            if (_hasContext) InputMap.Instance.PopContext(InputContext.TextEntry);
+            if (_hasContext) _keys.PopContext(InputContext.TextEntry);
             _hasContext = false;
         }
 
         private void Update()
         {
-            GameInput input = GameInput.Instance;
             for (int digit = 0; digit <= 9; digit++)
             {
-                if (!input.KeyDown(KeyCode.Keypad0 + digit) && !input.KeyDown(KeyCode.Alpha0 + digit)) continue;
+                if (!_input.KeyDown(KeyCode.Keypad0 + digit) && !_input.KeyDown(KeyCode.Alpha0 + digit)) continue;
                 Set(Quantity * 10 + digit > _max ? _max : Quantity * 10 + digit); // intgame.c:2403
                 return;
             }
 
-            if (input.KeyDown(KeyCode.Backspace) || input.KeyDown(KeyCode.Delete)) Set(Quantity / 10);
-            else if (input.KeyDown(KeyCode.Return) || input.KeyDown(KeyCode.KeypadEnter)) Confirm();
-            else if (input.KeyDown(KeyCode.Escape)) Cancel();
+            if (_input.KeyDown(KeyCode.Backspace) || _input.KeyDown(KeyCode.Delete)) Set(Quantity / 10);
+            else if (_input.KeyDown(KeyCode.Return) || _input.KeyDown(KeyCode.KeypadEnter)) Confirm();
+            else if (_input.KeyDown(KeyCode.Escape)) Cancel();
         }
     }
 }

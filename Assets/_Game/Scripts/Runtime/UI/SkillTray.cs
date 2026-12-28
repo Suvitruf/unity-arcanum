@@ -15,14 +15,19 @@ namespace Arcanum.Runtime.UI
     /// </summary>
     public sealed class SkillTray : MonoBehaviour
     {
+        private const int NameLine = 100; // skill_ui.mes 100–103
+
         public const int ButtonCount = World.ArcanumSectorDemo.SkillButtonCount;
 
         [SerializeField] private Button[] Buttons = new Button[ButtonCount];
         [SerializeField] private TMP_Text Caption;
 
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private World.GameTexts _texts;
+        [Inject] private World.Hotkeys _hotkeys;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private GameInput _input;
 
         private bool _isBound;
         private int _hovered = -1;
@@ -60,14 +65,14 @@ namespace Arcanum.Runtime.UI
         public void Press(int index)
         {
             if (!_demo) return;
-            _demo.RememberAction(World.HotkeyKind.Skill, index);
+            _hotkeys.Remember(World.HotkeyKind.Skill, index);
             _demo.PressSkillButton(index);
         }
 
         private void Update()
         {
             int hovered = -1;
-            Vector2 pointer = GameInput.Instance.PointerPosition;
+            Vector2 pointer = _input.PointerPosition;
             for (int i = 0; i < Buttons.Length && hovered < 0; i++)
             {
                 if (Buttons[i] && RectTransformUtility.RectangleContainsScreenPoint((RectTransform)Buttons[i].transform, pointer, null))
@@ -76,7 +81,7 @@ namespace Arcanum.Runtime.UI
 
             if (hovered == _hovered) return;
             _hovered = hovered;
-            if (Caption) Caption.text = hovered >= 0 && _demo ? _demo.SkillButtonName(hovered) : "";
+            if (Caption) Caption.text = hovered >= 0 ? _texts.SkillBar(NameLine + hovered) : "";
         }
     }
 }

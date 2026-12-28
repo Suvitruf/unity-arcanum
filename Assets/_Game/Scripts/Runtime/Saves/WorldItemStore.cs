@@ -11,11 +11,14 @@ namespace Arcanum.Runtime.Saves
     {
         private readonly Dictionary<string, WorldItemRecord> _items = new Dictionary<string, WorldItemRecord>();
 
+        internal IReadOnlyDictionary<string, WorldItemRecord> Records => _items;
+
         // Ground items follow an absolute sector. Held items follow their owner even if the
         // saved tile is stale. Keep insertion rank across moves for deterministic restoration.
         private readonly Dictionary<(string Map, Vector2Int Sector, string Owner, bool Carried), HashSet<string>> _destinations =
             new Dictionary<(string, Vector2Int, string, bool), HashSet<string>>();
         private readonly Dictionary<string, int> _order = new Dictionary<string, int>();
+        private int _nextOrder;
 
         private static (string, Vector2Int, string, bool) Destination(WorldItemRecord record)
         {
@@ -26,23 +29,30 @@ namespace Arcanum.Runtime.Saves
         private void Store(WorldItemRecord record)
         {
             string id = record.Oid;
-            var destination = Destination(record);
-            if (_items.TryGetValue(id, out WorldItemRecord old))
+            if (_items.TryGetValue(id, out WorldItemRecord old) && !old.Removed && old.Item != null && !record.Removed && record.Item != null
+                && old.Carried == record.Carried && old.ParentOid == record.ParentOid && old.Map == record.Map
+                && (!string.IsNullOrEmpty(record.ParentOid) || (old.GlobalX == record.GlobalX && old.GlobalY == record.GlobalY)))
             {
-                var previous = Destination(old);
-                if ((previous != destination || record.Removed || record.Item == null) && _destinations.TryGetValue(previous, out var bucket))
-                {
-                    bucket.Remove(id);
-                    if (bucket.Count == 0) _destinations.Remove(previous);
-                }
+                _items[id] = record; // it has not moved: its place in the index stands
+                return;
             }
-            else _order.Add(id, _order.Count);
+            var destination = Destination(record);
+            if (old == null) _order.Add(id, _nextOrder++);
+            else if (Destination(old) != destination || record.Removed || record.Item == null) LeaveDestination(old);
 
             _items[id] = record;
             if (record.Removed || record.Item == null) return;
             if (!_destinations.TryGetValue(destination, out var ids))
                 _destinations.Add(destination, ids = new HashSet<string>());
             ids.Add(id);
+        }
+
+        private void LeaveDestination(WorldItemRecord record)
+        {
+            var destination = Destination(record);
+            if (!_destinations.TryGetValue(destination, out var ids)) return;
+            ids.Remove(record.Oid);
+            if (ids.Count == 0) _destinations.Remove(destination);
         }
 
         public bool Owns(string oid) => !string.IsNullOrEmpty(oid) && _items.ContainsKey(oid);
@@ -70,6 +80,7 @@ namespace Arcanum.Runtime.Saves
             _items.Clear();
             _destinations.Clear();
             _order.Clear();
+            _nextOrder = 0;
             if (world == null) return;
             if (world.WorldItems != null)
             {
@@ -83,7 +94,11 @@ namespace Arcanum.Runtime.Saves
                     copy.Oid = oid;
                     // The outer key owns the identity. Applying a conflicting inner OID would
                     // register the same object twice and could overwrite a different live object.
-                    if (copy.Item != null) copy.Item.Oid = oid;
+                    if (copy.Item != null)
+                    {
+                        copy.Item.Oid = oid;
+                        DropEmptyScripts(copy.Item);
+                    }
                     else if (!copy.Removed) copy.Item = earlier?.Item;
                     Store(copy);
                 }
@@ -93,6 +108,16 @@ namespace Arcanum.Runtime.Saves
             if (world.Followers != null)
                 foreach (FollowerRecord follower in world.Followers)
                     if (follower != null) SeedCarried(follower.Items, follower.Oid);
+        }
+
+        // Saves used to name all 36 points of each item, whether there was a script or not.
+        private static void DropEmptyScripts(ItemRecord item)
+        {
+            if (item.ScriptNumbers == null || !item.ScriptNumbers.ContainsValue(0)) return;
+            var attached = new Dictionary<int, int>();
+            foreach (KeyValuePair<int, int> script in item.ScriptNumbers)
+                if (script.Value != 0) attached.Add(script.Key, script.Value);
+            item.ScriptNumbers = attached;
         }
 
         private void SeedCarried(List<ItemRecord> items, string parentOid)
@@ -113,25 +138,93 @@ namespace Arcanum.Runtime.Saves
                 // An interrupted transfer may leave the only payload in the old owner's
                 // inventory. Recover the payload without reversing the move or a deletion.
                 if (record.Removed || record.Item != null) continue;
+                record = record.Clone();
                 record.Item = item.Clone();
                 Store(record);
             }
         }
 
+        /// <summary>Writes the store into the save model. The list is new, the records are the store's own: a
+        /// record is never written to once it is stored, except for a throw on its way, which is copied.</summary>
         public void WriteTo(WorldSaveData world)
         {
             world.WorldItems = new List<WorldItemRecord>(_items.Count);
-            foreach (WorldItemRecord item in _items.Values) world.WorldItems.Add(item.Clone());
+            foreach (WorldItemRecord item in _items.Values)
+                world.WorldItems.Add(item.Item?.PendingThrow != null ? item.Clone() : item);
         }
 
+        /// <summary>Whether the store holds the item just as it is now, and where it has it. Only reads.</summary>
+        internal bool IsCurrent(WorldObject item, out WorldItemRecord record)
+        {
+            record = null;
+            return !string.IsNullOrEmpty(item.Oid) && _items.TryGetValue(item.Oid, out record) && !record.Removed
+                && ItemSaveMapper.IsCurrent(record.Item, item);
+        }
+
+        /// <summary>Notes how the map data lays out an item that has just been made of it. As long as it is still so
+        /// (<see cref="IsAsPlaced"/>) nothing has to be stored of it: the next visit makes it the same again.</summary>
+        internal static void NotePlacement(WorldObject item, string map, Vector2Int globalTile)
+        {
+            if (string.IsNullOrEmpty(item.Oid)) return;
+            item.Placement = new WorldItemRecord
+            {
+                Oid = item.Oid,
+                Map = map,
+                ParentOid = item.ParentOid,
+                GlobalX = globalTile.x,
+                GlobalY = globalTile.y,
+                Item = ItemSaveMapper.Capture(item),
+            };
+        }
+
+        /// <summary>Whether the item is where the map data puts it, and in that very state. Only reads.</summary>
+        internal static bool IsAsPlaced(WorldObject item, string map, string parentOid, Vector2Int globalTile)
+            => item.Placement != null && IsAt(item.Placement, map, parentOid, globalTile) && ItemSaveMapper.IsCurrent(item.Placement.Item, item);
+
+        // A held item is where its holder is.
+        private static bool IsAt(WorldItemRecord record, string map, string parentOid, Vector2Int globalTile)
+            => record.Map == map && (string.IsNullOrEmpty(parentOid)
+                ? string.IsNullOrEmpty(record.ParentOid) && record.GlobalX == globalTile.x && record.GlobalY == globalTile.y
+                : record.ParentOid == parentOid);
+
+        /// <summary>Drops the record of an item just made of the map data if it says nothing else than that does: older
+        /// saves hold one of everything the player ever came near.</summary>
+        internal bool ForgetIfAsPlaced(WorldObject item)
+        {
+            WorldItemRecord placement = item.Placement;
+            if (placement == null || !_items.TryGetValue(item.Oid, out WorldItemRecord record) || record.Removed || record.Carried
+                || !IsAt(record, placement.Map, placement.ParentOid, new Vector2Int(placement.GlobalX, placement.GlobalY))) return false;
+            if (!ItemSaveMapper.ChangesNothing(record.Item, item, placement.Item)) return false;
+            LeaveDestination(record);
+            _items.Remove(item.Oid);
+            _order.Remove(item.Oid);
+            return true;
+        }
+
+        /// <summary>Whether the map data may still have its say about an item: there is no record of it, or one that
+        /// has it on this map and with this holder.</summary>
+        internal bool MayBeAsPlaced(string oid, string map, string parentOid)
+            => string.IsNullOrEmpty(oid) || !_items.TryGetValue(oid, out WorldItemRecord record)
+               || (!record.Removed && !record.Carried && record.Map == map && record.ParentOid == parentOid);
+
+        /// <summary>Records the item as it is and where it is. From the first record on it is always the store that
+        /// brings it back.</summary>
         public void Capture(WorldObject item, string map, string parentOid, Vector2Int globalTile, bool carried)
         {
             if (!item) return;
             EnsureIdentity(item);
+            item.Placement = null;
             if (_items.TryGetValue(item.Oid, out WorldItemRecord previous) && previous.Removed) return;
-            ItemRecord state = ItemSaveMapper.Capture(item);
-            // Flight advances in place. WriteTo and ForMap clone it when a snapshot is requested.
-            state.PendingThrow = item.PendingThrow;
+            // Most items are as the last save left them: their record serves again.
+            ItemRecord state = previous?.Item;
+            if (!ItemSaveMapper.IsCurrent(state, item))
+            {
+                state = ItemSaveMapper.Capture(item);
+                // Flight advances in place. WriteTo and ForMap clone such a record.
+                state.PendingThrow = item.PendingThrow;
+            }
+            else if (previous.Carried == carried && previous.ParentOid == parentOid && previous.Map == (carried ? null : map)
+                     && previous.GlobalX == globalTile.x && previous.GlobalY == globalTile.y) return;
             Store(new WorldItemRecord
             {
                 Oid = item.Oid,
@@ -148,6 +241,7 @@ namespace Arcanum.Runtime.Saves
         {
             if (!item) return;
             EnsureIdentity(item);
+            item.Placement = null;
             Store(new WorldItemRecord { Oid = item.Oid, Removed = true });
         }
 

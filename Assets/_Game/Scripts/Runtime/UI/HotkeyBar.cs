@@ -44,18 +44,24 @@ namespace Arcanum.Runtime.UI
         };
 
         [SerializeField] private Button[] Recent = new Button[2];
-        [SerializeField] private Image[] Icons = new Image[ArcanumSectorDemo.HotkeySlots];
-        [SerializeField] private TMP_Text[] Counts = new TMP_Text[ArcanumSectorDemo.HotkeySlots];
+        [SerializeField] private bool HideEmptyRecent;
+        [SerializeField] private Image[] Icons = new Image[Hotkeys.SlotCount];
+        [SerializeField] private TMP_Text[] Counts = new TMP_Text[Hotkeys.SlotCount];
 
-        [Inject(true)] private ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private ArcanumSectorDemo _demo;
+        [Inject] private GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private Hotkeys _hotkeys;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private GameInput _input;
+        [Inject] private InputMap _keys;
 
         private readonly bool[] _reservedDigits = new bool[Keys.Length];
         private bool _reservedRecent;
         private int _shownVersion = -1;
         private float _nextSync;
-        private readonly int[] _shownCounts = new int[ArcanumSectorDemo.HotkeySlots];
+        private readonly int[] _shownCounts = new int[Hotkeys.SlotCount];
 
         private void Awake()
         {
@@ -64,8 +70,7 @@ namespace Arcanum.Runtime.UI
                 int index = i;
                 if (Recent[i]) Recent[i].onClick.AddListener(() =>
                 {
-                    GameInput input = GameInput.Instance;
-                    if (_demo) _demo.ActivateRecent(index, input.KeyHeld(KeyCode.LeftShift) || input.KeyHeld(KeyCode.RightShift));
+                    _hotkeys?.PressRecent(index, _input.KeyHeld(KeyCode.LeftShift) || _input.KeyHeld(KeyCode.RightShift));
                 });
             }
         }
@@ -77,10 +82,10 @@ namespace Arcanum.Runtime.UI
             if (Time.unscaledTime >= _nextSync)
             {
                 _nextSync = Time.unscaledTime + 0.2f;
-                _demo.SyncHotkeys();
+                _hotkeys.Sync();
             }
 
-            if (_demo.HotkeyVersion != _shownVersion) Redraw();
+            if (_hotkeys.Version != _shownVersion) Redraw();
             else RefreshCounts();
         }
 
@@ -88,30 +93,28 @@ namespace Arcanum.Runtime.UI
         // while something is being typed or said, and in a turn-based fight on the player's turn only.
         private void PollKeys()
         {
-            InputMap map = InputMap.Instance;
-            if (map.IsCapturing) return;
+            if (_keys.IsCapturing) return;
             // A digit that has just picked a reply of a conversation (and so, perhaps, ended it) is not
             // also a slot's key.
             if (Time.frameCount == InterfaceHud.ReplyKeyFrame) return;
-            InputContext context = map.TopContext;
+            InputContext context = _keys.TopContext;
             if (context != InputContext.Gameplay && context != InputContext.WindowModal) return;
-            GameInput input = GameInput.Instance;
-            bool shift = input.KeyHeld(KeyCode.LeftShift) || input.KeyHeld(KeyCode.RightShift);
-            if (Released(KeyCode.A, ref _reservedRecent)) _demo.ActivateRecent(0, shift);
+            bool shift = _input.KeyHeld(KeyCode.LeftShift) || _input.KeyHeld(KeyCode.RightShift);
+            if (Released(KeyCode.A, ref _reservedRecent)) _hotkeys.PressRecent(0, shift);
             for (int i = 0; i < Keys.Length; i++)
             {
                 if (!Released(Keys[i], ref _reservedDigits[i])) continue;
                 if (_demo.Combat.TurnBasedActive && !_demo.Combat.IsTurn(_demo.LocalCritter)) return;
-                _demo.ActivateHotkey(i, shift);
+                _hotkeys.Press(i, shift);
                 return;
             }
 
             // Debug actions fire on press. Keep their key reserved even if Shift comes up first.
             bool Released(KeyCode key, ref bool reserved)
             {
-                if (input.KeyDown(key)) reserved = shift && map.ReservesShiftChord(key);
-                if (!input.KeyUp(key)) return false;
-                bool blocked = reserved || (shift && map.ReservesShiftChord(key));
+                if (_input.KeyDown(key)) reserved = shift && _keys.ReservesShiftChord(key);
+                if (!_input.KeyUp(key)) return false;
+                bool blocked = reserved || (shift && _keys.ReservesShiftChord(key));
                 reserved = false;
                 return !blocked;
             }
@@ -120,22 +123,24 @@ namespace Arcanum.Runtime.UI
         internal void Hover(int slot, bool show)
         {
             if (!_demo) return;
-            HotkeyKind kind = _demo.HotkeyKindAt(slot);
+            HotkeyKind kind = _hotkeys.KindAt(slot);
             if (kind == HotkeyKind.Item)
             {
-                if (show) _demo.ExamineUnderPointer(_demo.HotkeyItemAt(slot));
+                if (show) _demo.ExamineUnderPointer(_hotkeys.ItemAt(slot));
                 else _demo.ClearExamined();
             }
             else if (kind == HotkeyKind.Spell || kind == HotkeyKind.ItemSpell)
-                _demo.HoverSpell(Character.Casting.SpellResolver?.Invoke(_demo.HotkeyDataAt(slot)), show);
+                _messages.HoverSpell(_tables.FindSpell(_hotkeys.DataAt(slot)), show);
         }
+
+        /// <summary>Whether this pointer's drag carries things to the bar.</summary>
+        public bool Carries(PointerEventData e) => HotkeyDragSource.Carries(e, _input);
 
         /// <summary>A slot is clicked.</summary>
         public void Press(int slot)
         {
             if (!_demo) return;
-            GameInput input = GameInput.Instance;
-            _demo.ActivateHotkey(slot, input.KeyHeld(KeyCode.LeftShift) || input.KeyHeld(KeyCode.RightShift));
+            _hotkeys.Press(slot, _input.KeyHeld(KeyCode.LeftShift) || _input.KeyHeld(KeyCode.RightShift));
         }
 
         /// <summary>Something is let go over a slot: an item dragged out of the inventory, a skill or a
@@ -145,25 +150,25 @@ namespace Arcanum.Runtime.UI
             if (!_demo || !e.pointerDrag) return;
             if (e.pointerDrag.TryGetComponent(out DraggableItem dragged) && dragged.Item)
             {
-                if (_demo.PutItemOnHotkey(dragged.Item, slot)) _events?.Items.RaiseMoved(dragged.Item, _demo.Player, ItemMove.Drop);
+                if (_hotkeys.PutItem(dragged.Item, slot)) _events?.Items.RaiseMoved(dragged.Item, _demo.Player, ItemMove.Drop);
                 return;
             }
 
             if (e.pointerDrag.TryGetComponent(out HotkeySlotView other))
             {
-                if (HotkeyDragSource.Carries(e)) _demo.MoveHotkey(other.Index, slot);
+                if (HotkeyDragSource.Carries(e, _input)) _hotkeys.Move(other.Index, slot);
                 return;
             }
 
-            HotkeyDragSource source = HotkeyDragSource.Current;
-            if (!source || e.pointerDrag != source.gameObject) return;
-            if (source.Kind == HotkeyKind.Skill) _demo.PutSkillOnHotkey(source.Data, slot);
-            else if (source.Kind == HotkeyKind.ItemSpell) _demo.PutItemSpellOnHotkey(source.Item, source.Data, slot);
-            else if (source.Kind == HotkeyKind.Spell) _demo.PutSpellOnHotkey(source.Data, slot);
+            if (!e.pointerDrag.TryGetComponent(out HotkeyDragSource source)) return;
+            HotkeyCargo cargo = source.Cargo;
+            if (cargo.Kind == HotkeyKind.Skill) _hotkeys.PutSkill(cargo.Data, slot);
+            else if (cargo.Kind == HotkeyKind.ItemSpell) _hotkeys.PutItemSpell(cargo.Item, cargo.Data, slot);
+            else if (cargo.Kind == HotkeyKind.Spell) _hotkeys.PutSpell(cargo.Data, slot);
         }
 
         /// <summary>A slot begins to be carried. False for an empty one.</summary>
-        public bool BeginCarry(int slot) => _demo && _demo.HotkeyKindAt(slot) != HotkeyKind.None;
+        public bool BeginCarry(int slot) => _hotkeys != null && _hotkeys.KindAt(slot) != HotkeyKind.None;
 
         /// <summary>A carried slot is let go. Over a slot, that slot's drop has dealt with it; anywhere
         /// else the slot is emptied.</summary>
@@ -171,19 +176,20 @@ namespace Arcanum.Runtime.UI
         {
             GameObject over = e.pointerCurrentRaycast.gameObject;
             if (over && over.GetComponentInParent<HotkeySlotView>()) return;
-            if (_demo) _demo.ClearHotkey(slot);
+            _hotkeys?.Clear(slot);
         }
 
         private void Redraw()
         {
-            _shownVersion = _demo.HotkeyVersion;
+            _shownVersion = _hotkeys.Version;
             for (int i = 0; i < Recent.Length; i++)
                 if (Recent[i] && _sprites != null)
                 {
-                    int data = _demo.RecentData(i);
-                    int art = _demo.RecentKind(i) == HotkeyKind.Skill
+                    int data = _hotkeys.RecentData(i);
+                    int art = _hotkeys.RecentKind(i) == HotkeyKind.Skill
                         ? (data >= 0 && data < SkillArt.Length ? SkillArt[data] : -1) : MaintainedSpellBar.SpellIcon(data);
                     Recent[i].image.sprite = art >= 0 ? _sprites.GetInterfaceSprite(art) : null;
+                    if (HideEmptyRecent) Recent[i].image.enabled = Recent[i].image.sprite;
                 }
             for (int i = 0; i < Icons.Length; i++)
             {
@@ -207,7 +213,7 @@ namespace Arcanum.Runtime.UI
             for (int i = 0; i < Counts.Length; i++)
             {
                 if (!Counts[i]) continue;
-                int count = _demo.HotkeyKindAt(i) == HotkeyKind.Item ? _demo.HotkeyCountAt(i) : 0;
+                int count = _hotkeys.KindAt(i) == HotkeyKind.Item ? _hotkeys.CountAt(i) : 0;
                 if (count == _shownCounts[i]) continue;
                 _shownCounts[i] = count;
                 Counts[i].text = count > 0 && count < 10000 ? count.ToString() : "";
@@ -217,29 +223,24 @@ namespace Arcanum.Runtime.UI
         private Sprite IconOf(int slot)
         {
             if (_sprites == null) return null;
-            switch (_demo.HotkeyKindAt(slot))
+            switch (_hotkeys.KindAt(slot))
             {
                 case HotkeyKind.Skill:
                 {
-                    int skill = _demo.HotkeyDataAt(slot);
+                    int skill = _hotkeys.DataAt(slot);
                     return skill >= 0 && skill < SkillArt.Length ? _sprites.GetInterfaceSprite(SkillArt[skill]) : null;
                 }
                 case HotkeyKind.ItemSpell:
                 case HotkeyKind.Spell:
                 {
-                    Spell spell = null;
-                    int id = _demo.HotkeyDataAt(slot);
-                    if (_demo.SpellCatalog != null)
-                        foreach (Spell known in _demo.SpellCatalog)
-                            if (known != null && known.Id == id) { spell = known; break; }
-
+                    Spell spell = _tables.FindSpell(_hotkeys.DataAt(slot));
                     int college = spell != null ? (int)spell.College : -1;
                     return college >= 0 && college < CollegeIconArt.Length
                         ? _sprites.GetInterfaceSprite(CollegeIconArt[college] + spell.Level) : null;
                 }
                 case HotkeyKind.Item:
                 {
-                    WorldObject item = _demo.HotkeyItemAt(slot);
+                    WorldObject item = _hotkeys.ItemAt(slot);
                     if (!item) return null;
                     // An item whose own picture fits the slot shows it; any other its class icon.
                     if (item.Icon && item.Icon.rect.width <= 32f && item.Icon.rect.height <= 32f) return item.Icon;

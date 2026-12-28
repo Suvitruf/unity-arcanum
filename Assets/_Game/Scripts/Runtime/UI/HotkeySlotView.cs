@@ -39,7 +39,7 @@ namespace Arcanum.Runtime.UI
 
         public void OnBeginDrag(PointerEventData e)
         {
-            _isCarried = Bar && HotkeyDragSource.Carries(e) && Bar.BeginCarry(Index);
+            _isCarried = Bar && Bar.Carries(e) && Bar.BeginCarry(Index);
         }
 
         public void OnDrag(PointerEventData e)
@@ -51,5 +51,7 @@ namespace Arcanum.Runtime.UI
             if (_isCarried && Bar) Bar.EndCarry(Index, e);
             _isCarried = false;
         }
+
+        private void OnDisable() => _isCarried = false; // hidden, it is not told that the drag is over
     }
 }

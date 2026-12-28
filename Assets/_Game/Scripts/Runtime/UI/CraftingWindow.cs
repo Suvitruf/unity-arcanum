@@ -1,8 +1,6 @@
 using System.Collections.Generic;
 using ApanasikDI;
-using Arcanum.Formats.Database;
 using Arcanum.Formats.Objects;
-using Arcanum.Formats.Text;
 using Arcanum.Formats.World;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.World;
@@ -48,15 +46,17 @@ namespace Arcanum.Runtime.UI
         [Tooltip("The whole 99×67 rect of each component slot: the pointer on it describes the component.")]
         [SerializeField] private UiHover[] SlotHovers = new UiHover[2];
 
-        [Inject(true)] private DatVirtualFileSystem _vfs;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private LocalPlayer _localPlayer;
-        [Inject(true)] private ArcanumSectorDemo _demo;
-        [Inject(true)] private GameEvents _events;
-        [Inject(true)] private Audio.AudioService _sfx;
+        [Inject] private GameTexts _texts;
+        [Inject] private GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private LocalPlayer _localPlayer;
+        [Inject] private ArcanumSectorDemo _demo;
+        [Inject] private GameEvents _events;
+        [Inject] private Audio.AudioService _sfx;
+        [Inject] private World.Crafting _crafting;
+        [Inject] private World.ObjectBuilder _objects;
 
-        private SchematicTable _schematics;
-        private MesFile _textMes; // messages: 0 missing items / 1 no expertise / 2 combined / 3-5 button rollovers
         private readonly int[] _slotProto = new int[2]; // the prototype each slot currently shows (rollover)
         private static readonly Vector2 SlotSize = new Vector2(99f, 67f);
         private const int LargeIconFont = 370, SmallIconFont = 300; // schematic_ui_icons32_font / _icons17_font
@@ -85,6 +85,7 @@ namespace Arcanum.Runtime.UI
                 _tech = _page = _learnedTech = _learnedPage = _foundTech = _foundPage = 0;
                 _foundView = false;
             }
+            if (IsShown && _demo) _demo.CentreViewOn(Crafter?.Body);
             RebuildPages();
             Render();
         }
@@ -108,7 +109,7 @@ namespace Arcanum.Runtime.UI
                 if (!_techTabs[i]) continue;
                 _techTabs[i].Pressed += () => SetTech(tech);
                 // The discipline's name and description (:765-773, UI_MSG_TYPE_TECH).
-                _techTabs[i].Hovered += inside => Say(inside && _demo ? _demo.TechMessage(tech) : null);
+                _techTabs[i].Hovered += inside => Say(inside ? _messages.Discipline(tech) : null);
             }
 
             // Rollovers (:718-793): a component is described as an item under the pointer is, the three
@@ -128,22 +129,21 @@ namespace Arcanum.Runtime.UI
         {
             if (!button) return;
             button.Hovered += inside =>
-                Say(inside ? HudMessage.Plain(UiMessageKind.Feedback, _textMes?.Get(line)?.Trim() ?? "") : null);
+                Say(inside ? HudMessage.Plain(UiMessageKind.Feedback, _texts.Schematic(line).Trim()) : null);
         }
 
         // A message for the interface's window, or — null — the window wiped.
         private void Say(HudMessage message)
         {
-            if (!_demo) return;
-            if (message != null && !string.IsNullOrEmpty(message.Text)) _demo.ShowHudMessage(message);
-            else _demo.ClearHudMessage();
+            if (message != null && !string.IsNullOrEmpty(message.Text)) _messages.Show(message);
+            else _messages.Clear();
         }
 
         private void DescribeComponent(int proto)
         {
             if (!_demo) return;
-            if (proto > 0) _demo.ShowHudRollover(_demo.BuildProtoRollover(proto));
-            else _demo.ClearHudMessage();
+            if (proto > 0) _messages.ShowRollover(_demo.DescribePrototype(proto));
+            else _messages.Clear();
         }
 
         private bool _isBound;
@@ -157,16 +157,16 @@ namespace Arcanum.Runtime.UI
                 foreach (UiArtButton button in GetComponentsInChildren<UiArtButton>(true)) button.Bind(_sprites, _events);
             }
 
-            if (_schematics == null && _demo)
-            {
-                _schematics = _demo.Schematics;
-                _textMes = _demo.SchematicText;
-            }
+            if (_demo) _demo.CentreViewOn(Crafter?.Body);
             RebuildPages();
             Render();
         }
 
-        protected override void OnHide() => _crafter = null;
+        protected override void OnHide()
+        {
+            _crafter = null;
+            if (_demo) _demo.ReleaseView();
+        }
 
         private void SetTech(int tech)
         {
@@ -203,7 +203,7 @@ namespace Arcanum.Runtime.UI
         }
 
         internal SchematicInfo CurrentSchematic
-            => _schematics?.Get(_pages.Count > 0 ? _pages[Mathf.Clamp(_page, 0, _pages.Count - 1)] : -1);
+            => _tables.Schematics?.Get(_pages.Count > 0 ? _pages[Mathf.Clamp(_page, 0, _pages.Count - 1)] : -1);
 
         // Native shows the title only when this discipline/view has no known recipes, otherwise page 0
         // is the first known recipe (schematic_ui_current_id + schematic_ui_info_get).
@@ -211,17 +211,17 @@ namespace Arcanum.Runtime.UI
         {
             _pages.Clear();
             Critter crafter = Crafter;
-            if (crafter != null && _schematics != null && !_foundView)
+            if (crafter != null && _tables.Schematics != null && !_foundView)
             {
                 int degree = Mathf.Clamp(crafter.TechDegrees[_tech], 0, 7);
                 for (int d = 1; d <= degree; d++)
                     _pages.Add(SchematicTable.LearnedSchematic(_tech, d));
             }
-            else if (_schematics != null && _foundView && crafter is PlayerCharacter pc)
+            else if (_tables.Schematics != null && _foundView && crafter is PlayerCharacter pc)
             {
                 foreach (int id in pc.SchematicsFound)
                 {
-                    SchematicInfo s = _schematics.Get(id);
+                    SchematicInfo s = _tables.Schematics.Get(id);
                     if (s == null || s.Product.Length == 0) continue;
                     // A found schematic's discipline comes from its product proto (schematic_ui.c:935).
                     if ((_demo?.ProtoInfo(s.Product[0])?.ItemDiscipline ?? 0) == _tech) _pages.Add(id);
@@ -277,7 +277,7 @@ namespace Arcanum.Runtime.UI
                 }
                 if (_slotItem[slot] != null)
                 {
-                    Sprite art = show && _demo ? _demo.ProtoSchematicIcon(proto) : null;
+                    Sprite art = show ? _crafting.PictureOf(proto) : null;
                     // Without the expertise the art's colours are made gray and then tinted (:1367-1385).
                     if (art && !skilled && _sprites != null) art = _sprites.Grayscale(art);
                     _slotItem[slot].sprite = art;
@@ -351,7 +351,7 @@ namespace Arcanum.Runtime.UI
                     return;
             }
 
-            bool isMade = _demo.CraftSchematic(s, crafter.Body);
+            bool isMade = _crafting.Craft(s, crafter.Body);
             Render();
             if (!isMade) return;
             // schematic_ui_feedback (:1516-1525): the line, then the discipline's own sound.
@@ -408,13 +408,13 @@ namespace Arcanum.Runtime.UI
                 if (slot == 0) first = alternative;
                 else second = alternative;
                 int proto = match ? match.PrototypeNumber : alts[0];
-                sb.Append($" | slot{slot} proto={proto} \"{(_demo ? _demo.ProtoDisplayName(proto) : null)}\" held={(bool)match} skilled={HasExpertiseFor(crafter, proto)} req={ReqLabel(proto)}");
+                sb.Append($" | slot{slot} proto={proto} \"{_objects?.NameOf(proto)}\" held={(bool)match} skilled={HasExpertiseFor(crafter, proto)} req={ReqLabel(proto)}");
                 if (slot < SlotGlyphs.Length) sb.Append($" glyph={GlyphName(SlotGlyphs[slot])}");
                 if (_slotItem[slot] && _slotItem[slot].sprite)
                     sb.Append($" art={_slotItem[slot].sprite.texture.name}:{_slotItem[slot].rectTransform.sizeDelta.x}x{_slotItem[slot].rectTransform.sizeDelta.y}");
             }
             if (s.ProductFor(first, second) is int product)
-                sb.Append($" | product={product} \"{(_demo ? _demo.ProtoDisplayName(product) : null)}\" x{s.Qty}");
+                sb.Append($" | product={product} \"{_objects?.NameOf(product)}\" x{s.Qty}");
             return sb.ToString();
         }
 
@@ -425,8 +425,8 @@ namespace Arcanum.Runtime.UI
         // pointer passes over in the next three seconds.
         private void Feedback(int textKey, string fallback)
         {
-            LastFeedback = _textMes?.Get(textKey)?.Trim() ?? fallback;
-            if (_demo) _demo.ShowHudWarning(LastFeedback);
+            LastFeedback = _texts.File(GameTexts.SchematicFile)?.Get(textKey)?.Trim() ?? fallback;
+            _messages.Warn(LastFeedback);
         }
 
         /// <summary>The current combine attempt's HUD message, or null for a silent failure.</summary>
@@ -457,7 +457,7 @@ namespace Arcanum.Runtime.UI
         private WorldObject FindComponent(int[] alternatives, out int matchedAlt)
         {
             matchedAlt = 0;
-            return _demo ? _demo.FindCraftComponent(Crafter?.Body, alternatives, out matchedAlt) : null;
+            return _crafting.FindComponent(Crafter?.Body, alternatives, out matchedAlt);
         }
     }
 }

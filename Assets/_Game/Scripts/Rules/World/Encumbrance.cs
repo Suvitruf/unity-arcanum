@@ -38,6 +38,19 @@ namespace Arcanum.Runtime.World
             return weight;
         }
 
+        /// <summary><c>item_check_insert</c> (item.c:3649, retail 0x466510): a critter is not handed an item that would take its load
+        /// over its carry weight. One that it holds already is counted twice, as there.</summary>
+        /// <param name="swappedWith">For a swap (item.c:2594): the thing that takes the place of the first. Both are out of the pack
+        /// then and neither is counted.</param>
+        public static bool IsTooHeavyFor(WorldObject item, WorldObject holder, WorldObject swappedWith = null)
+        {
+            if (!item || !Interaction.IsCreature(holder) || !(holder.EnsureCritter() is Critter critter)) return false;
+            int weight = CritterMovement.ItemWeight(item, critter);
+            int load = TotalWeight(holder, critter);
+            if (swappedWith) load -= weight + CritterMovement.ItemWeight(swappedWith, critter);
+            return load + weight > DerivedStats.CarryWeight(critter.Stats);
+        }
+
         /// <summary><c>critter_encumbrance_level_get</c> for a load and a carry weight.</summary>
         public static int LevelFor(int weight, int carryWeight)
         {

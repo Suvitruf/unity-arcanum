@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Arcanum.Formats.Objects;
-using Arcanum.Formats.Text;
 using Arcanum.Formats.World;
 using Arcanum.Runtime.Character;
 using UnityEngine;
@@ -24,34 +23,13 @@ namespace Arcanum.Runtime.World
         // Stock that came back into the world with its restock already overdue.
         private readonly HashSet<WorldObject> _restockDueOnReturn = new HashSet<WorldObject>();
 
-        private InvenSourceTable InvenSources
-        {
-            get
-            {
-                if (_invenSources == null && _vfs != null && _vfs.Exists("rules/invensource.mes"))
-                {
-                    _invenSources = InvenSourceTable.Read(MesReader.Read(_vfs.ReadAllBytes("rules/invensource.mes")));
-                    // The buy lists are optional in the engine (invensource.c:107).
-                    if (_vfs.Exists("rules/invensourcebuy.mes"))
-                        _invenSources.ReadBuyLists(MesReader.Read(_vfs.ReadAllBytes("rules/invensourcebuy.mes")));
-                }
-
-                return _invenSources;
-            }
-        }
-
-        /// <summary><c>item_inventory_source</c> (item.c:2204): a container's or an NPC's set — the
-        /// player and everything else have none.</summary>
-        private static int InventorySourceOf(WorldObject obj)
-            => obj && (obj.Type == ObjectType.Container || obj.Type == ObjectType.Npc) ? obj.InventorySource : 0;
-
         /// <summary><c>sub_4640C0</c> (item.c:2166, retail 0x4640C0): the inventory window was opened on
         /// something that has a set — its restock is put half a game day ahead, replacing one already
         /// waiting. (The range is written as 12 to 24 hours; the generator's 15 bits make it 12 hours
         /// and up to 33 seconds.)</summary>
         public void ArmRestock(WorldObject obj)
         {
-            if (InCreationMenu || InventorySourceOf(obj) == 0 || !_timeOfDay) return;
+            if (_creation.IsOn || Trade.SourceOf(obj) == 0 || !_timeOfDay) return;
             obj.RestockAtMs = EventNowMs + _stockRandom.Between(RestockDelayMinMs, RestockDelayMaxMs);
             _restockDueOnReturn.Remove(obj);
             TrackRestock(obj);
@@ -92,6 +70,10 @@ namespace Arcanum.Runtime.World
                 {
                     ConsiderRestock(obj, unwatched);
                 }
+                catch (System.Exception e)
+                {
+                    ReportFault("The restock", obj, e);
+                }
                 finally { _firingAtMs = before; }
             }
 
@@ -102,56 +84,16 @@ namespace Arcanum.Runtime.World
         // loaded — or that the map does not have.
         private bool IsVicinityLoaded(WorldObject obj)
         {
-            if (_worldState == null) return false;
+            if (_map.State == null) return false;
             Vector2Int at = LiveTileOf(obj);
             for (int dy = -VicinityTiles; dy <= VicinityTiles; dy += 2 * VicinityTiles)
                 for (int dx = -VicinityTiles; dx <= VicinityTiles; dx += 2 * VicinityTiles)
                 {
                     Vector2Int sector = WorldState.SectorOf(at.x + dx, at.y + dy);
-                    if (!_worldState.IsSectorLoaded(sector) && SectorExists(sector.x, sector.y)) return false;
+                    if (!_map.State.IsSectorLoaded(sector) && _sectors.Exists(sector.x, sector.y)) return false;
                 }
 
             return true;
-        }
-
-        /// <summary>The stock of an NPC — of the container it trades out of, when it has one — for the
-        /// console and probes: the set, the container's flags, what is in it, when it is looked at
-        /// again, whether it is on screen. <paramref name="action"/>: "arm" as a look into it does,
-        /// "due" makes the pending restock fall due now, "roll" rolls the set at once.</summary>
-        public string DescribeStock(WorldObject npc, string action = "")
-        {
-            if (!npc) return "no such NPC";
-            WorldObject stock = SubstituteInventoryOf(npc);
-            if (!stock) stock = npc;
-            long now = _timeOfDay ? _timeOfDay.Calendar.TotalMs : 0L;
-            switch (action)
-            {
-                case "arm": ArmRestock(stock); break;
-                case "roll": GenerateInventory(stock); break;
-                case "due":
-                    if (stock.RestockAtMs > 0) stock.RestockAtMs = now;
-                    ProcessRestocks(now);
-                    break;
-            }
-
-            int items = 0, coins = 0, rolled = 0;
-            if (stock.Inventory != null)
-            {
-                foreach (WorldObject item in stock.Inventory)
-                {
-                    if (!item) continue;
-                    if (item.Type == ObjectType.Gold) coins += item.GoldQuantity;
-                    else items++;
-                    if (item.Oid != null && item.Oid.StartsWith("STOCK_")) rolled++;
-                }
-            }
-
-            if (stock == npc && npc.EnsureCritter() is Critter keeper) coins = keeper.Gold;
-            string wait = stock.RestockAtMs <= 0 ? "none"
-                : ((stock.RestockAtMs - now) / (double)GameCalendar.MsPerHour).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "h";
-            return $"stock={(stock == npc ? "own" : "store")} set={stock.InventorySource} flags=0x{stock.ContainerFlags:x} items={items}"
-                + $" rolled={rolled} coins={coins} restock={wait} onscreen={IsOnScreen(stock)}"
-                + $" vendor={(stock == npc ? "-" : VendorTradingOutOf(stock) ? "near" : "none")}";
         }
 
         /// <summary><c>sub_463C60</c> (item.c:2003, retail 0x463C60) — the restock event, and what every
@@ -167,7 +109,7 @@ namespace Arcanum.Runtime.World
         /// while the container's sector was not loaded, so it was not on screen at its hour.</summary>
         public void ConsiderRestock(WorldObject obj, bool unwatched = false)
         {
-            if (InventorySourceOf(obj) == 0) return;
+            if (Trade.SourceOf(obj) == 0) return;
             if (obj.Type == ObjectType.Npc)
             {
                 if (obj.IsDead || FollowerRules.PcLeader(obj, FindNpcLeader)) return;
@@ -196,11 +138,11 @@ namespace Arcanum.Runtime.World
         // object_list_vicinity + critter_substitute_inventory_get (object.c:3518, critter.c:2055): the first
         // NPC that is switched on, stands within the window-sized area around the container, has no leader
         // of any kind and names the container as the inventory it trades out of (within 20 tiles).
-        private WorldObject VendorTradingOutOf(WorldObject container)
+        internal WorldObject VendorTradingOutOf(WorldObject container)
         {
-            if (_worldState == null || container.Oid == null) return null;
+            if (_map.State == null || container.Oid == null) return null;
             Vector2Int at = LiveTileOf(container);
-            foreach (WorldObject npc in _worldState.Objects)
+            foreach (WorldObject npc in _map.State.Objects)
             {
                 if (!npc || npc.Type != ObjectType.Npc || npc.Off || (npc.ObjectFlags & 1u) != 0) continue;
                 if (npc.SubstituteInventoryOid != container.Oid) continue;
@@ -216,7 +158,7 @@ namespace Arcanum.Runtime.World
         private const int VicinityTiles = 12;
 
         // object_get_rect against the view (item.c:2040): the object's picture overlaps what the camera shows.
-        private bool IsOnScreen(WorldObject obj)
+        internal bool IsOnScreen(WorldObject obj)
         {
             Camera cam = _stockCamera ? _stockCamera : _stockCamera = Camera.main;
             if (!cam || !obj) return false;
@@ -256,7 +198,7 @@ namespace Arcanum.Runtime.World
             Critter keeper = obj.Type == ObjectType.Container ? null : obj.EnsureCritter();
             if (keeper != null && !(obj.GoldPurse && (obj.GoldPurse.ObjectFlags & 1u) == 0)) keeper.Gold = 0;
             if (source == 0) return;
-            InvenSourceSet set = InvenSources?.Get(source);
+            InvenSourceSet set = _tables.Stock?.Get(source);
 
             if (once) _stockRandom.Seed(SpawnOnceSeed(obj));
             if (set != null)
@@ -280,16 +222,6 @@ namespace Arcanum.Runtime.World
                 obj.InventorySource = 0;
                 obj.ContainerFlags &= ~SpawnOnce;
             }
-        }
-
-        /// <summary><c>item_identify_all</c> (item.c:2297): every item a container or a creature holds
-        /// becomes identified — what barter does to a keeper's goods and its store's when it opens
-        /// (inven_ui.c:686), unless the NPC follows the player.</summary>
-        public void IdentifyAllOf(WorldObject holder)
-        {
-            if (!holder || holder.Inventory == null) return;
-            foreach (WorldObject item in holder.Inventory)
-                if (item) item.ItemFlags |= 0x1; // OIF_IDENTIFIED
         }
 
         // The low half of the packed location is the tile's X; then race times background, gender, and the
@@ -319,7 +251,7 @@ namespace Arcanum.Runtime.World
             WorldObject pile = CreateItemFromBasicPrototype(GoldPurses.GoldPrototype, $"GOLD_{System.Guid.NewGuid():N}");
             if (!pile) return;
             pile.GoldQuantity = coins;
-            InsertCreatedItem(pile, obj);
+            _packs.Insert(pile, obj);
         }
 
         // mp_object_create + item_transfer: an item the holder cannot take is destroyed and the list goes on.
@@ -327,7 +259,7 @@ namespace Arcanum.Runtime.World
         {
             WorldObject item = CreateItemFromBasicPrototype(basicPrototype, $"STOCK_{System.Guid.NewGuid():N}");
             if (!item) return false;
-            if (keeper != null && IsTooHeavyFor(item, obj))
+            if (keeper != null && Encumbrance.IsTooHeavyFor(item, obj))
             {
                 NotifyObjectConsumed(item);
                 return false;
@@ -345,7 +277,7 @@ namespace Arcanum.Runtime.World
                 }
             }
 
-            if (InsertCreatedItem(item, obj)) return true;
+            if (_packs.Insert(item, obj)) return true;
             NotifyObjectConsumed(item);
             return false;
         }

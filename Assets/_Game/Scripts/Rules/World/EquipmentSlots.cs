@@ -40,7 +40,9 @@ namespace Arcanum.Runtime.World
             return ArtId.Type(art) == ArtId.TypeItem ? (int)((art >> 6) & 15) : 0;
         }
 
-        private static int ArmorCoverage(uint artId) => (int)((artId >> 14) & 0x7);
+        public const int GauntletsCoverage = 3;
+
+        public static int ArmorCoverage(WorldObject item) => (int)(((item.InventoryArtId ?? item.ArtId) >> 14) & 0x7);
 
         /// <summary>
         /// The paperdoll slot this item naturally wears in, or -1 if it isn't wearable. Ports
@@ -54,7 +56,7 @@ namespace Arcanum.Runtime.World
                 case ObjectType.Weapon:
                     return Weapon;
                 case ObjectType.Armor:
-                    switch (ArmorCoverage(item.InventoryArtId ?? item.ArtId))
+                    switch (ArmorCoverage(item))
                     {
                         case 0: return Armor;     // TORSO
                         case 1: return Shield;    // SHIELD

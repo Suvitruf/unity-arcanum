@@ -70,10 +70,20 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text[] _ammoTexts;
         [SerializeField] private TMP_Text _serviceText;        // NPC identify/repair: the NPC's quote (doll panel)
 
-        [Inject(true)] private Character.LocalPlayer _localPlayer;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private ArcanumSectorDemo _demo; // for the merchant's substitute-inventory store
-        [Inject(true)] private GameEvents _events;       // pickup/drop item sounds
+        [Inject] private Character.LocalPlayer _localPlayer;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private IInventoryWorld _world;
+        [Inject] private ItemRules _rules;
+        [Inject] private ItemPictures _pictures;
+        [Inject] private Packs _packs;
+        [Inject] private Trade _trade;
+        [Inject] private Character.GameState _state;
+        [Inject] private GameTexts _texts;
+        [Inject] private InterfaceHud _hud;
+        [Inject] private GameEvents _events;       // pickup/drop item sounds
+        [Inject] private GameInput _input;
+        [Inject] private Targeting _targeting;
+        [Inject] private PortraitGallery _gallery;
 
         private WorldObject _pc, _other;
         private Mode _mode;
@@ -156,11 +166,11 @@ namespace Arcanum.Runtime.UI
 
         private void CycleFollower(bool next)
         {
-            if (!FollowerTrade || !_demo || !TargetDollHolder || _dragged || IsAskingQuantity) return;
+            if (!FollowerTrade || !HasWorld || !TargetDollHolder || _dragged || IsAskingQuantity) return;
             Character.Critter current = TargetDollHolder.EnsureCritter();
-            Character.Critter other = _demo.AdjacentFollower(current, next);
-            while (other != null && other != current && !_demo.CanOpenInventoryOf(other.Body))
-                other = _demo.AdjacentFollower(other, next);
+            Character.Critter other = _world.AdjacentFollower(current, next);
+            while (other != null && other != current && !_world.CanOpenInventoryOf(other.Body))
+                other = _world.AdjacentFollower(other, next);
             if (other == null || other == current) return;
             ClearHover();
             _arrangeVertical = false;
@@ -176,7 +186,7 @@ namespace Arcanum.Runtime.UI
         private void ApplyModeLayout()
         {
             if (GambleBox) GambleBox.gameObject.SetActive(BarterPicture);
-            bool cycle = FollowerTrade && _demo && TargetDollHolder && _demo.AdjacentFollower(TargetDollHolder.EnsureCritter(), true) != null;
+            bool cycle = FollowerTrade && HasWorld && TargetDollHolder && _world.AdjacentFollower(TargetDollHolder.EnsureCritter(), true) != null;
             if (PreviousFollower) PreviousFollower.gameObject.SetActive(cycle);
             if (NextFollower) NextFollower.gameObject.SetActive(cycle);
             bool plain = _mode == Mode.Inventory || IsService;
@@ -259,8 +269,9 @@ namespace Arcanum.Runtime.UI
         private DraggableItem _dragged;
         private int _useBoxArt = UseBoxIdleArt;
 
-        // Repair aimed from the skill bar: an item of this window is its target (inven_ui.c:1551).
-        private bool _isRepairAimed;
+        // What waits for an item of this window, as it is shown: Repair from the skill bar, or a spell cast at a carried
+        // thing (inven_ui.c:1551-1575, retail 0x5740AE). Meanwhile nothing is dragged, and a press on an item is the pick.
+        private AimMode _shownAim;
         private int _itemUsedFrame = -1;
         private static readonly Color BrokenItemTint = new Color(1f, 0.35f, 0.35f);
 
@@ -273,38 +284,43 @@ namespace Arcanum.Runtime.UI
         /// (spell_ui.c:176): any mode but barter and steal, which are shut for it.</summary>
         public bool TakesSpellAim => IsShown && _mode != Mode.Barter && _mode != Mode.Steal && _mode != Mode.Member;
 
-        // A spell aimed at a carried item (inven_ui.c:1551-1575, retail 0x5740AE): while it waits for
-        // its target nothing is dragged, and a press on an item of either side casts it there. The
-        // window stays open afterwards.
-        private bool _isSpellAimed;
-
-        private void FollowSpellAim()
+        // The secondary button anywhere but on an item gives the aim up. When nothing is aimed into the window any more,
+        // whatever ended it — an item was picked for Repair, the button, a press of another skill — the inventory closes
+        // with the aim (retail 0x551A80 leaves two modes at once). It stays when one aim takes the other's place.
+        private void FollowAim()
         {
-            bool aimed = _demo && _demo.PendingSpellAimsAtItems;
-            if (aimed && _itemUsedFrame != Time.frameCount && GameInput.Instance.Up(PointerButton.Secondary))
+            AimMode aim = _targeting.IsAtPack ? _targeting.Mode : AimMode.None;
+            if (aim != AimMode.None && _itemUsedFrame != Time.frameCount && _input.Up(PointerButton.Secondary))
             {
-                _demo.CancelSpellTargeting();
-                aimed = false;
+                _targeting.Cancel();
+                aim = AimMode.None;
             }
 
-            if (aimed == _isSpellAimed) return;
-            _isSpellAimed = aimed;
-            Refresh();
+            if (aim == _shownAim) return;
+            bool closes = aim == AimMode.None;
+            _shownAim = aim;
+            if (closes) Close();
+            else Refresh();
         }
 
-        private void ConfigureForSpell(DraggableItem d)
+        private void ConfigureForAim(DraggableItem d)
         {
-            if (!_isSpellAimed) return;
+            if (_shownAim == AimMode.None) return;
             d.CanDrag = false;
-            d.Clicked = picked => CastAimedSpellAt(picked ? picked.Item : null);
+            d.Clicked = picked =>
+            {
+                WorldObject item = picked ? picked.Item : null;
+                if (_shownAim == AimMode.Repair) PickForRepair(item);
+                else CastAimedSpellAt(item);
+            };
         }
 
         /// <summary>The press on an item of the window while a spell waits for a carried item. False when
         /// no such spell waits or the window does not show the item.</summary>
         public bool CastAimedSpellAt(WorldObject item)
         {
-            if (!item || !_demo || !_demo.PendingSpellAimsAtItems) return false;
-            _demo.ResolveSpellAt(item);
+            if (!item || !HasWorld || !_targeting.IsSpellAtPack) return false;
+            _world.ResolveSpellAt(item);
             if (IsShown) Refresh();
             return true;
         }
@@ -371,11 +387,11 @@ namespace Arcanum.Runtime.UI
         /// neither side, or the player cannot try now; else the window closes and the player goes.</summary>
         public bool AttemptTheft(WorldObject item)
         {
-            if (_mode != Mode.Steal || !item || !_demo || !_pc || !_other) return false;
+            if (_mode != Mode.Steal || !item || !HasWorld || !_pc || !_other) return false;
             bool plant = item.ParentOid == _pc.Oid;
             if (!plant && item.ParentOid != _other.Oid) return false;
             WorldObject target = _other;
-            if (!_demo.BeginTheft(target, item, plant)) return false;
+            if (!_world.BeginTheft(target, item, plant)) return false;
             Close();
             return true;
         }
@@ -419,17 +435,17 @@ namespace Arcanum.Runtime.UI
             _freeTrade = npc && npc.IsFollower;
             _barterClosed = onClosed;
 
-            WorldObject store = _demo != null ? _demo.SubstituteInventoryOf(npc) : null;
+            WorldObject store = HasWorld ? _world.SubstituteInventoryOf(npc) : null;
             _other = store != null ? store : npc;
             ResetOtherView();
             // inven_ui_create (inven_ui.c:1082): looking into a stock arms its restock — the store's when
             // the NPC trades out of one, else the NPC's own.
-            if (_demo != null) _demo.ArmRestock(_other);
+            if (HasWorld) _world.ArmRestock(_other);
             // A keeper knows what it sells: its goods and its store's are identified (inven_ui.c:686).
-            if (_demo != null && npc != null && !npc.IsFollower)
+            if (HasWorld && npc != null && !npc.IsFollower)
             {
-                _demo.IdentifyAllOf(npc);
-                if (store != null) _demo.IdentifyAllOf(store);
+                World.Trade.IdentifyAll(npc);
+                if (store != null) World.Trade.IdentifyAll(store);
             }
             // Engine sub_572640: the store's gold is pulled onto the NPC before trading — our critters keep
             // gold as a plain counter, so any gold-pile items collapse into it (and can't be sold as goods).
@@ -460,7 +476,7 @@ namespace Arcanum.Runtime.UI
             _npcBody = npc;
             _npc = npc != null ? npc.EnsureCritter() as Character.NpcCharacter : null;
             _serviceCtx = pcChar != null && _npc != null
-                ? new Character.DialogContextAdapter(pcChar, _npc, _demo ? _demo.GameState : null, _demo) : null;
+                ? new Character.DialogContextAdapter(pcChar, _npc, _state, _world) : null;
             _serviceHover = null;
             SetServiceStatus("");
             if (_dollPanel != null) _dollPanel.SetActive(true);
@@ -504,9 +520,9 @@ namespace Arcanum.Runtime.UI
             if (!IsService || !item) return "";
             Character.ItemServiceQuote quote = ServiceQuote(item);
             int line = quote.LineStart(_mode == Mode.NpcRepair);
-            string text = _serviceCtx?.GeneratedNpcLine(line, line + 99);
+            string text = _serviceCtx?.GeneratedNpcLine(line, line + 99)?.Text;
             if (quote.Answer == Character.ItemServiceAnswer.Price) text = NpcBarterLines.FormatPrices(text, quote.Cost);
-            return DialogText.Expand(text ?? "", _serviceCtx);
+            return DialogText.ForDisplay(text ?? "");
         }
 
         /// <summary>
@@ -518,7 +534,7 @@ namespace Arcanum.Runtime.UI
         /// </summary>
         public bool BuyService(WorldObject item)
         {
-            if (!IsService || !item || !_demo || _npc == null) return false;
+            if (!IsService || !item || !HasWorld || _npc == null) return false;
             Character.ItemServiceQuote quote = ServiceQuote(item);
             if (quote.Answer != Character.ItemServiceAnswer.Price || quote.Cost <= 0) return false;
 
@@ -526,12 +542,12 @@ namespace Arcanum.Runtime.UI
             if (pc == null) return false;
             if (pc.Gold < quote.Cost)
             {
-                SetServiceStatus(DialogText.Expand(_serviceCtx?.GeneratedNpcClassLine(2000) ?? "", _serviceCtx));
+                SetServiceStatus(DialogText.ForDisplay(_serviceCtx?.GeneratedNpcClassLine(2000)?.Text ?? ""));
                 return false;
             }
 
-            if (_mode == Mode.NpcRepair) _demo.NpcRepairItem(_npcBody, item, quote.Cost);
-            else _demo.NpcIdentifyItem(_npcBody, item, quote.Cost);
+            if (_mode == Mode.NpcRepair) _trade.Repair(_npcBody, item, quote.Cost);
+            else _trade.Identify(_npcBody, item, quote.Cost);
             SetServiceStatus("");
             return true;
         }
@@ -570,17 +586,15 @@ namespace Arcanum.Runtime.UI
             SizeButton(_arrangeBtn);
             SizeButton(PreviousFollower);
             SizeButton(NextFollower);
-            if (!_hud) _hud = FindFirstObjectByType<InterfaceHud>();
             _arrangeVertical = false; // inven_ui.c:1100
-            if (_demo)
+            if (HasWorld)
             {
-                _demo.NoticePickedPocket();
-                _demo.InventoryChanged -= OnInventoryChanged;
-                _demo.InventoryChanged += OnInventoryChanged;
+                _world.NoticePickedPocket();
+                _packs.Changed -= OnInventoryChanged;
+                _packs.Changed += OnInventoryChanged;
             }
         }
 
-        private InterfaceHud _hud;
 
         // The arrange button (inven_ui.c:1343): the player's pack is put in order — by rows on the first
         // press, by columns on the next, and so on by turns — and a companion's with it.
@@ -588,9 +602,9 @@ namespace Arcanum.Runtime.UI
 
         private void Arrange()
         {
-            if (!_demo || !_pc) return;
-            _demo.ArrangePack(_pc, _arrangeVertical);
-            if (_other && (_mode == Mode.Member || (_mode == Mode.Barter && _freeTrade))) _demo.ArrangePack(_other, _arrangeVertical);
+            if (!HasWorld || !_pc) return;
+            _packs.Arrange(_pc, _arrangeVertical);
+            if (_other && (_mode == Mode.Member || (_mode == Mode.Barter && _freeTrade))) _packs.Arrange(_other, _arrangeVertical);
             _arrangeVertical = !_arrangeVertical;
             Refresh();
         }
@@ -599,8 +613,8 @@ namespace Arcanum.Runtime.UI
         // body, a merchant; not a companion — is put in order first, by rows.
         private void ArrangeOtherSide()
         {
-            if (_demo && _other && _other.Type != ObjectType.Pc && _mode != Mode.Member && !(_mode == Mode.Barter && _freeTrade))
-                _demo.ArrangePack(_other, false);
+            if (HasWorld && _other && _other.Type != ObjectType.Pc && _mode != Mode.Member && !(_mode == Mode.Barter && _freeTrade))
+                _packs.Arrange(_other, false);
         }
 
         // inven_ui_update (inven_ui.c:2769): a change in either side's inventory from outside the
@@ -617,18 +631,16 @@ namespace Arcanum.Runtime.UI
             _dragged = null;
             SetGambleArt(GambleIdle);
             // A chest that was being looted shuts (its art and its sound).
-            if (_mode == Mode.Loot && _demo && _other) _demo.ContainerClosed(_other);
+            if (_mode == Mode.Loot && HasWorld && _other) _world.ContainerClosed(_other);
             Clear();
             EndBarter();
-            if (_demo) _demo.InventoryChanged -= OnInventoryChanged;
+            if (HasWorld) _packs.Changed -= OnInventoryChanged;
             if (IsAskingQuantity) _hud.Quantity.Cancel();
             ClearHover();
             // Closing the inventory leaves the skill mode (inven_ui_destroy, inven_ui.c:1140) — and a
             // spell that was being aimed at an item in it.
-            if (_isSpellAimed && _demo && _demo.PendingSpellAimsAtItems) _demo.CancelSpellTargeting();
-            _isSpellAimed = false;
-            _isRepairAimed = false;
-            if (_demo && _demo.IsAimingRepair) _demo.CancelSkillTargeting();
+            _shownAim = AimMode.None;
+            if (_targeting.IsAtPack) _targeting.Cancel();
         }
 
         // Ends a barter session (window closed or re-opened in another mode): resets the merchant state and
@@ -711,7 +723,7 @@ namespace Arcanum.Runtime.UI
             if (hidden) hidden.gameObject.SetActive(false);
             if (!shown) return;
             int iconArt = 0;
-            Sprite picture = subject && _demo ? _demo.ExaminePortrait(subject, out iconArt) : null;
+            Sprite picture = subject && HasWorld ? _gallery.Examine(subject, _world.FollowsPlayer(subject), out iconArt) : null;
             bool isPortrait = picture;
             if (!picture && iconArt > 0 && _sprites != null) picture = _sprites.GetInterfaceSprite(iconArt);
             shown.gameObject.SetActive(picture);
@@ -726,9 +738,7 @@ namespace Arcanum.Runtime.UI
         // PlayerController). Runs on every refresh so an equip/unequip/transfer updates the character at once.
         private void ApplyPlayerEquipmentArt()
         {
-            if (_pc == null) return;
-            PlayerController ctrl = _pc.GetComponent<PlayerController>();
-            if (ctrl != null) ctrl.ApplyEquipment(_pc);
+            if (_pc && _pc.TryGetComponent(out PlayerController hero)) hero.Body.Wear(_pc);
         }
 
         // Empty paperdoll slots show their cvr_*.art silhouette; SpawnEquipItem hides the ones it fills.
@@ -802,9 +812,9 @@ namespace Arcanum.Runtime.UI
         {
             _npcBody = partner;
             _npc = partner ? partner.EnsureCritter() as Character.NpcCharacter : null;
-            _chatter = _demo && partner ? _demo.BarterLinesFor(partner) : null;
+            _chatter = HasWorld && partner ? _world.BarterLinesFor(partner) : null;
             Character.PlayerCharacter player = _localPlayer?.Character;
-            _chatterCtx = player != null && _npc != null ? new Character.DialogContextAdapter(player, _npc, null) : null;
+            _chatterCtx = player != null && _npc != null ? new Character.DialogContextAdapter(player, _npc, null, _world) : null;
         }
 
         private void SetGambleArt(int art)
@@ -816,16 +826,16 @@ namespace Arcanum.Runtime.UI
 
         private string GamblingLine(int line, int cost = 0)
         {
-            string template = _chatter?.GenericLine(line, line + 99) ?? _chatterCtx?.GeneratedNpcLine(line, line + 99);
-            return NpcBarterLines.FormatPrices(DialogText.Expand(template ?? "", _chatterCtx), cost);
+            string template = _chatter?.GenericLine(line, line + 99) ?? _chatterCtx?.GeneratedNpcLine(line, line + 99)?.Text;
+            return NpcBarterLines.FormatPrices(DialogText.ForDisplay(template ?? ""), cost);
         }
 
         // sub_579840: hover speaks, release repeats the checks without rolling a second line.
         private bool OfferWager(WorldObject item, WorldObject from, bool speak)
         {
-            if (!BarterPicture || !_npcBody || !_demo || _npc == null || !_pc || !StillHeld(item, from)
+            if (!BarterPicture || !_npcBody || !HasWorld || _npc == null || !_pc || !StillHeld(item, from)
                 || (from != _pc && from != _other && from != _npcBody)) return false;
-            int cost = from == _pc ? 0 : _demo.BarterBuyPrice(item, _npcBody);
+            int cost = from == _pc ? 0 : _trade.WagerPrice(item, _npcBody);
             int line = Character.BarterPricing.WagerLine(_localPlayer.Character, _npc, item, cost);
             if (speak)
             {
@@ -842,21 +852,21 @@ namespace Arcanum.Runtime.UI
         {
             if (!OfferWager(item, from, false) || from == _pc) return;
             WorldObject partner = _npcBody;
-            Character.SkillActionResult result = _demo.RollGambling(partner, item);
+            Character.SkillActionResult result = _trade.Gamble(partner, item);
             if (!result.Processed) return;
             _quotedItem = null;
             _quotedPrice = -1;
             _hovered = null;
-            int size = ArcanumSectorDemo.StackSize(item);
+            int size = ItemRules.StackSize(item);
             if (size == 1) Settle(1);
             else if (_hud && size > 1) _hud.AskQuantity(size, item.Icon, Settle);
 
             void Settle(int count)
             {
-                if (count <= 0 || !IsShown || !BarterPicture || !_demo || !partner || partner != _npcBody
-                    || !_demo.IsCritterActive(partner) || ArcanumSectorDemo.IsAsleep(partner)
-                    || !StillHeld(item, from) || count > ArcanumSectorDemo.StackSize(item)) return;
-                long total = (long)_demo.BarterBuyPrice(item, partner) * count;
+                if (count <= 0 || !IsShown || !BarterPicture || !HasWorld || !partner || partner != _npcBody
+                    || !Combat.CombatStats.IsActive(partner.EnsureCritter()) || Interaction.IsAsleep(partner)
+                    || !StillHeld(item, from) || count > ItemRules.StackSize(item)) return;
+                long total = (long)_trade.WagerPrice(item, partner) * count;
                 if (total > _localPlayer.Character.Gold)
                 {
                     SetBarterStatus(GamblingLine(3500, (int)System.Math.Min(total, int.MaxValue)));
@@ -867,17 +877,15 @@ namespace Arcanum.Runtime.UI
                 int worth = Character.BarterPricing.Worth(item) * count;
                 if (result.Success)
                 {
-                    bool stack = IsStack(item);
-                    bool moved = stack ? _demo.TransferQuantity(item, _pc, count) : _demo.TryTransferItem(item, _pc);
-                    if (!moved && stack) return;
+                    bool delivered = _packs.DeliverWinnings(item, _pc, count);
                     if (!partner || partner != _npcBody) return;
-                    SetBarterStatus(GamblingLine(3100));
-                    _demo.DealReaction(partner, -worth);
+                    SetBarterStatus(delivered ? GamblingLine(3100) : "");
+                    if (delivered) _trade.NoteDeal(partner, -worth);
                 }
                 else
                 {
-                    if (!_demo.PayWager(_npc, cost) || !partner || partner != _npcBody) return;
-                    if (cost > 0 && cost >= worth) _demo.DealReaction(partner, cost - worth);
+                    if (!_trade.PayWager(_npc, cost) || !partner || partner != _npcBody) return;
+                    if (cost > 0 && cost >= worth) _trade.NoteDeal(partner, cost - worth);
                     SetBarterStatus(GamblingLine(3200, cost));
                 }
                 if (IsShown && size > 1) Refresh();
@@ -888,8 +896,8 @@ namespace Arcanum.Runtime.UI
         {
             _barterStatus = text ?? "";
             if (_barterStatusText)
-                _barterStatusText.text = FollowerTrade && TargetDollHolder && _demo && _barterStatus.Length == 0
-                    ? _demo.LoadSummary(TargetDollHolder, "\n", showSpeed: false) : _barterStatus;
+                _barterStatusText.text = FollowerTrade && TargetDollHolder && HasWorld && _barterStatus.Length == 0
+                    ? _world.LoadSummary(TargetDollHolder, "\n", showSpeed: false) : _barterStatus;
             // No status label = the prefab predates barter (re-run Arcanum/UI/Create Inventory Window
             // Prefab); don't let refusals be silent meanwhile.
             else if (!string.IsNullOrEmpty(text)) Debug.Log($"[Barter] {text}");
@@ -904,7 +912,7 @@ namespace Arcanum.Runtime.UI
         private void AbsorbGoldPiles(WorldObject holder, Character.Critter into)
         {
             if (holder == null || holder.Inventory == null || into == null) return;
-            if (_demo) { _demo.AbsorbGoldPiles(holder, into); return; }
+            if (HasWorld) { _packs.AbsorbGold(holder, into); return; }
             for (int i = holder.Inventory.Count - 1; i >= 0; i--)
             {
                 WorldObject it = holder.Inventory[i];
@@ -949,7 +957,7 @@ namespace Arcanum.Runtime.UI
                 pc.Gold -= price;
                 _npc.Gold += price;
                 // sub_578EA0 (inven_ui.c:4268): what the merchant made over the item's worth.
-                if (_demo) _demo.DealReaction(_npcBody, price - Character.BarterPricing.Worth(item));
+                if (HasWorld) _trade.NoteDeal(_npcBody, price - Character.BarterPricing.Worth(item));
             }
             else
             {
@@ -962,7 +970,7 @@ namespace Arcanum.Runtime.UI
                 price = Mathf.Min(price, _npc.Gold);
                 _npc.Gold -= price;
                 pc.Gold += price;
-                if (_demo) _demo.DealReaction(_npcBody, Character.BarterPricing.Worth(item) - price);
+                if (HasWorld) _trade.NoteDeal(_npcBody, Character.BarterPricing.Worth(item) - price);
                 // What a merchant has bought it knows (sub_578EA0, inven_ui.c:4319).
                 item.ItemFlags |= 0x1; // OIF_IDENTIFIED
             }
@@ -977,12 +985,12 @@ namespace Arcanum.Runtime.UI
             _quotedItem = item;
             _quotedPrice = 0;
             Character.PlayerCharacter pc = _localPlayer != null ? _localPlayer.Character : null;
-            if (_freeTrade || !item || pc == null || _npc == null || !_demo) return;
+            if (_freeTrade || !item || pc == null || _npc == null || !HasWorld) return;
 
             if (pcOwns) // offering a sale — the merchant quotes what it would pay
             {
                 bool stolen = (item.ItemFlags & Character.BarterPricing.OifStolen) != 0;
-                _quotedPrice = _demo.BarterSellPrice(item, _npcBody);
+                _quotedPrice = _trade.SellPrice(item, _npcBody);
                 if (_quotedPrice == 0)
                 {
                     SetBarterStatus(stolen
@@ -992,7 +1000,7 @@ namespace Arcanum.Runtime.UI
                 }
 
                 // An Expert haggler is quoted for goods the NPC's script objects to — with a word on it.
-                string preface = _demo.RunBuyObjectScript(item, _npcBody, _pc)
+                string preface = _world.RunBuyObjectScript(item, _npcBody, _pc)
                     ? "" : Chatter(_chatter?.NormallyWontBuyMsg(), "I don't usually buy such things. ");
                 SetBarterStatus(preface + (_quotedPrice > _npc.Gold
                     ? Chatter(_chatter?.BuyForLessMsg(), "I'd pay %d for that, but I only have %d coins.", _quotedPrice, _npc.Gold)
@@ -1000,7 +1008,7 @@ namespace Arcanum.Runtime.UI
             }
             else // eyeing the merchant's goods — it quotes its price
             {
-                _quotedPrice = _demo.BarterBuyPrice(item, _npcBody);
+                _quotedPrice = _trade.BuyPrice(item, _npcBody);
                 if (_quotedPrice == 0)
                 {
                     SetBarterStatus(Chatter(_chatter?.WontSellMsg(), $"{MerchantName} won't sell that."));
@@ -1018,7 +1026,9 @@ namespace Arcanum.Runtime.UI
         }
 
         // Every line of the merchant's is spoken only if it can speak (ai_can_speak, dialog.c:3214).
-        private bool CanSpeak => _demo && _npc != null && ((Character.IDialogHost)_demo).CanNpcSpeak(_npc, false);
+        private bool HasWorld => _world != null; // none in the test of a layout
+
+        private bool CanSpeak => HasWorld && _npc != null && _world.CanNpcSpeak(_npc, false);
 
         private void OnItemDragStarted(DraggableItem d)
         {
@@ -1043,7 +1053,7 @@ namespace Arcanum.Runtime.UI
 
             if (!d.Item || d.Item == _hovered) return;
             _hovered = d.Item;
-            bool described = !_demo || _demo.ExamineItem(d.Item);
+            bool described = !HasWorld || _world.ExamineItem(d.Item);
             if (_hud) _hud.SetPanelRolloverObject(described ? d.Item : null);
             if (_mode == Mode.Barter && !_freeTrade && d.Item) Quote(d.Item, d.Holder == _pc);
         }
@@ -1065,7 +1075,7 @@ namespace Arcanum.Runtime.UI
             ClearHover();
             if (!item) return "nothing";
             _hovered = item;
-            bool described = !_demo || _demo.ExamineItem(item);
+            bool described = !HasWorld || _world.ExamineItem(item);
             if (_hud) _hud.SetPanelRolloverObject(described ? item : null);
             if (_mode == Mode.Barter && !_freeTrade) Quote(item, holder == _pc);
             return $"described={described} price={_quotedPrice} said='{_barterStatus}'";
@@ -1076,7 +1086,7 @@ namespace Arcanum.Runtime.UI
         private string Chatter(string template, string fallback, params int[] prices)
         {
             if (!CanSpeak) return "";
-            string s = template != null ? DialogText.Expand(template, _chatterCtx) : fallback;
+            string s = DialogText.ForDisplay(template ?? fallback);
             return NpcBarterLines.FormatPrices(s, prices);
         }
 
@@ -1113,10 +1123,10 @@ namespace Arcanum.Runtime.UI
         private void ShowRating(int index, bool pressed)
         {
             WorldObject holder = index < 4 ? _pc : TargetDollHolder;
-            if (!holder || !_demo || !_hud || _dragged || IsAskingQuantity) return;
+            if (!holder || !HasWorld || !_hud || _dragged || IsAskingQuantity) return;
             Character.Critter actor = holder.EnsureCritter();
             if (actor == null) return;
-            string Line(int key) => _demo.InterfaceLine(key);
+            string Line(int key) => _texts.Interface(key);
             string Resist(int type)
             {
                 int value = Combat.CombatStats.Resistance(actor, type, true);
@@ -1150,7 +1160,7 @@ namespace Arcanum.Runtime.UI
         private void UpdateSummary()
         {
             if (_summaryText == null) return;
-            _summaryText.text = _demo ? _demo.LoadSummary(_pc, "\n") : "";
+            _summaryText.text = HasWorld ? _world.LoadSummary(_pc, "\n") : "";
             if (_pcDollSummary) _pcDollSummary.text = _summaryText.text;
         }
 
@@ -1160,11 +1170,11 @@ namespace Arcanum.Runtime.UI
         private void LayoutGrid(InventoryGridView grid, WorldObject holder)
         {
             if (grid == null || holder == null || holder.Inventory == null) return;
-            if (_demo)
+            if (HasWorld)
             {
                 // Money is an object of the pack, on a cell like anything else (inven_ui.c:3336, :3603).
-                _demo.ShowGoldAsItem(holder);
-                _demo.EnsureCells(holder);
+                _packs.ShowMoney(holder);
+                _rules.EnsureCells(holder);
             }
 
             bool pockets = _mode == Mode.Steal && holder == _other;
@@ -1172,7 +1182,7 @@ namespace Arcanum.Runtime.UI
             foreach (WorldObject item in holder.Inventory)
             {
                 if (!item || !InventorySpace.IsCell(item.InvLocation, rows)) continue;
-                if (pockets ? !ArcanumSectorDemo.ShowsInStealWindow(item) : !ArcanumSectorDemo.ShowsInPack(item)) continue;
+                if (pockets ? !ItemRules.IsShownToThief(item) : !ItemRules.IsShownInPack(item)) continue;
                 Vector2Int fp = Footprint(item);
                 Vector2Int cell = CellOf(item.InvLocation);
                 if (grid.Shows(cell.y, fp.y)) SpawnItemAt(grid, item, holder, cell, fp);
@@ -1202,8 +1212,7 @@ namespace Arcanum.Runtime.UI
             d.Hovered = OnItemHovered;
             d.CanDrag = _mode != Mode.Inspect;
             ConfigureForService(d);
-            ConfigureForRepair(d);
-            ConfigureForSpell(d);
+            ConfigureForAim(d);
             _spawned.Add(d.gameObject);
         }
 
@@ -1213,21 +1222,13 @@ namespace Arcanum.Runtime.UI
         private void OnItemUsed(DraggableItem d)
         {
             _itemUsedFrame = Time.frameCount;
-            if (_mode == Mode.Inspect || IsService) return;
-            // The secondary button gives a waiting spell up, on an item as anywhere else.
-            if (_isSpellAimed)
-            {
-                if (_demo) _demo.CancelSpellTargeting();
-                return;
-            }
-
-            if (d == null || d.Item == null) return;
+            if (_mode == Mode.Inspect || IsService || d == null || d.Item == null) return;
             // Even the quick theft path checks the receiving pack before starting a roll.
             if (_mode == Mode.Steal || _mode == Mode.Loot || _mode == Mode.Barter || _mode == Mode.Member) { SendAcross(d); return; }
-            if (_mode != Mode.Inventory || _pc == null || d.Holder != _pc || !_demo) return;
+            if (_mode != Mode.Inventory || _pc == null || d.Holder != _pc || !HasWorld) return;
             WorldObject item = d.Item;
             if (EquipmentSlots.IsWornLoc(item.InvLocation) || EquipmentSlots.NaturalSlot(item) >= 0) return;
-            if (!ArcanumSectorDemo.IsUsable(item)) return;
+            if (!ItemRules.IsUsable(item)) return;
             UseOwnItem(item, onSelf: true);
         }
 
@@ -1235,10 +1236,10 @@ namespace Arcanum.Runtime.UI
         // a spell waiting for its target closes the inventory), or changed what the window shows.
         private void UseOwnItem(WorldObject item, bool onSelf)
         {
-            _demo.UseOwnItem(item, onSelf);
+            _world.UseOwnItem(item, onSelf);
             if (!IsShown) return;
             // A spell that is cast at a carried item is aimed here, in the window (item_ui.c:96).
-            if ((_demo.IsTargetingSpell && !_demo.PendingSpellAimsAtItems) || _demo.IsTargetingItem) Close();
+            if (_targeting.IsOn && !_targeting.IsAtPack) Close();
             else Refresh();
         }
 
@@ -1263,25 +1264,25 @@ namespace Arcanum.Runtime.UI
         // The drop box takes a stack by the count too (sub_5788C0 with the drop flag).
         private bool DropAtFeet(WorldObject item)
         {
-            int size = ArcanumSectorDemo.StackSize(item);
+            int size = ItemRules.StackSize(item);
             if (IsStack(item) && size != 1)
             {
                 WorldObject from = item.ParentOid == _pc.Oid ? _pc : TargetDollHolder;
                 if (_hud) _hud.AskQuantity(size, item.Icon, count =>
                 {
                     if (!IsShown) return;
-                    if (count > 0 && StillHeld(item, from) && _demo) _demo.DropQuantityAtFeet(item, count);
+                    if (count > 0 && StillHeld(item, from) && HasWorld) _packs.DropQuantityAtFeet(item, count);
                     Refresh();
                 });
                 return false;
             }
-            return _demo.DropItemAtFeet(item);
+            return _packs.DropAtFeet(item);
         }
 
         /// <summary>For the developer's probe: an item dropped on the drop box.</summary>
         public bool DropFromBox(WorldObject item, WorldObject holder)
         {
-            if (!item || !_demo || !DropBox || IsService || _mode == Mode.Inspect) return false;
+            if (!item || !HasWorld || !DropBox || IsService || _mode == Mode.Inspect) return false;
             if (holder != _pc && _mode != Mode.Member && !(_mode == Mode.Barter && _freeTrade)) return false;
             bool dropped = DropAtFeet(item);
             Refresh();
@@ -1291,7 +1292,7 @@ namespace Arcanum.Runtime.UI
         // inven_ui.c:1503: the item must be marked as usable from the box, and be the player's own — not
         // one dragged across from a merchant, a chest or a companion.
         private bool CanUseFromBox(DraggableItem d)
-            => d.Item && _demo && _pc != null && d.Holder == _pc && !IsService && _mode != Mode.Inspect
+            => d.Item && HasWorld && _pc != null && d.Holder == _pc && !IsService && _mode != Mode.Inspect
                && (d.Item.ItemFlags & OifCanUseBox) != 0;
 
         // inven_ui.c:1640 / :1883: a throwable goes to throw targeting (plain inventory only); anything
@@ -1299,50 +1300,23 @@ namespace Arcanum.Runtime.UI
         // window closes, or, with Shift, with the player as the target.
         private void UseFromBox(WorldObject item)
         {
-            GameInput input = GameInput.Instance;
-            bool shift = input.KeyHeld(KeyCode.LeftShift) || input.KeyHeld(KeyCode.RightShift);
+            bool shift = _input.KeyHeld(KeyCode.LeftShift) || _input.KeyHeld(KeyCode.RightShift);
             if ((item.ItemFlags & OifUseIsThrow) != 0 && _mode == Mode.Inventory)
             {
-                if (_demo.BeginThrowTargeting(item)) Close();
+                if (_world.BeginThrowTargeting(item)) Close();
                 else Refresh();
             }
             else UseOwnItem(item, shift);
-        }
-
-        // The skill mode over the inventory (retail 0x551A80): while Repair is aimed items are picked, not
-        // dragged; the secondary button anywhere but on an item gives the aim up (on an item it uses the
-        // item, as ever, and the aim stays); and when the aim ends — an item was picked, the button, a
-        // press of another skill — the inventory closes with it.
-        private void FollowRepairAim()
-        {
-            bool aimed = _demo && _demo.IsAimingRepair;
-            if (aimed && _itemUsedFrame != Time.frameCount && GameInput.Instance.Up(PointerButton.Secondary))
-            {
-                _demo.CancelSkillTargeting();
-                aimed = false;
-            }
-
-            if (aimed == _isRepairAimed) return;
-            _isRepairAimed = aimed;
-            if (aimed) Refresh();
-            else Close();
         }
 
         // The use box shows what a drop on it would do while something is dragged over it.
         private void LateUpdate()
         {
             if (!IsShown) return;
-            // The key that opened the inventory shuts it (sub_572340, inven_ui.c:508).
-            if (!HasMenuNavigation && Controls.InputMap.Instance.Down(GameAction.OpenInventory, InputContext.WindowModal))
-            {
-                Close();
-                return;
-            }
-
             // inven_ui.c:2214: the barter is over when the merchant falls asleep or is not active — dead,
             // gone, unconscious, stunned, paralysed, turned to stone — unless an item is in hand.
-            if (BarterPicture && !_dragged && !IsAskingQuantity && _demo
-                && (!TargetDollHolder || ArcanumSectorDemo.IsAsleep(TargetDollHolder) || !_demo.IsCritterActive(TargetDollHolder)))
+            if (BarterPicture && !_dragged && !IsAskingQuantity && HasWorld
+                && (!TargetDollHolder || Interaction.IsAsleep(TargetDollHolder) || !Combat.CombatStats.IsActive(TargetDollHolder.EnsureCritter())))
             {
                 Close();
                 return;
@@ -1362,12 +1336,11 @@ namespace Arcanum.Runtime.UI
                 Refresh();
             }
 
-            FollowRepairAim();
+            FollowAim();
             if (!IsShown) return;
-            FollowSpellAim();
             if (GambleBox && BarterPicture)
             {
-                bool over = _dragged && OverBox(GambleBox, GameInput.Instance.PointerPosition, null);
+                bool over = _dragged && OverBox(GambleBox, _input.PointerPosition, null);
                 if (!over) SetGambleArt(GambleIdle);
                 else if (_gambleArt == GambleIdle)
                     SetGambleArt(OfferWager(_dragged.Item, _dragged.Holder, true) ? GambleAllowed : GambleRefused);
@@ -1376,7 +1349,7 @@ namespace Arcanum.Runtime.UI
             bool shown = !IsService && _mode != Mode.Inspect;
             if (UseBox.gameObject.activeSelf != shown) UseBox.gameObject.SetActive(shown);
             int art = UseBoxIdleArt;
-            if (shown && _dragged && OverUseBox(GameInput.Instance.PointerPosition, null))
+            if (shown && _dragged && OverUseBox(_input.PointerPosition, null))
                 art = CanUseFromBox(_dragged) ? UseBoxUsableArt : UseBoxRefusedArt;
             if (art != _useBoxArt && _sprites != null)
             {
@@ -1391,7 +1364,7 @@ namespace Arcanum.Runtime.UI
             if (!DropBox) return;
             if (DropBox.gameObject.activeSelf != shown) DropBox.gameObject.SetActive(shown);
             int dropArt = DropBoxIdleArt;
-            if (shown && _dragged && OverBox(DropBox, GameInput.Instance.PointerPosition, null))
+            if (shown && _dragged && OverBox(DropBox, _input.PointerPosition, null))
                 dropArt = CanDropFromBox(_dragged) ? DropBoxAllowedArt : DropBoxRefusedArt;
             if (dropArt == _dropBoxArt || _sprites == null) return;
             Sprite dropSprite = _sprites.GetInterfaceSprite(dropArt);
@@ -1409,13 +1382,13 @@ namespace Arcanum.Runtime.UI
         /// when it stayed where it was.</summary>
         public bool SendAcross(WorldObject item, WorldObject from)
         {
-            if (!_demo || !_pc || !_other || !item || !from) return false;
+            if (!HasWorld || !_pc || !_other || !item || !from) return false;
             if (_mode != Mode.Loot && _mode != Mode.Barter && _mode != Mode.Member && _mode != Mode.Steal) return false;
             WorldObject to = from == _pc ? _other : _pc;
-            ItemRefusal reason = _demo.CheckInsert(item, to, out int location);
+            ItemRefusal reason = _rules.CheckInsert(item, to, out int location);
             if (reason != ItemRefusal.None)
             {
-                _demo.ItemError(from, reason);
+                _packs.ItemError(from, reason);
                 return false;
             }
 
@@ -1441,8 +1414,8 @@ namespace Arcanum.Runtime.UI
         {
             if (!StillHeld(item, from) || (from != _pc && from != _other && from != TargetDollHolder)) return false;
             if (PricedTrade && from != _pc && to != _pc) return false;
-            int size = ArcanumSectorDemo.StackSize(item);
-            if (!_demo || !IsStack(item) || size == 1 || (_mode == Mode.Loot && to == _pc))
+            int size = ItemRules.StackSize(item);
+            if (!HasWorld || !IsStack(item) || size == 1 || (_mode == Mode.Loot && to == _pc))
                 return TransferItem(item, from, to, location, _mode == Mode.Barter ? () => TryTrade(item, to == _pc) : null);
 
             int unit = 0;
@@ -1477,15 +1450,15 @@ namespace Arcanum.Runtime.UI
         // player's or the merchant's — nothing moves.
         private void SplitAcross(WorldObject item, WorldObject to, int count, int unit)
         {
-            if (count <= 0 || !item || !_demo || !IsShown || !to) return;
+            if (count <= 0 || !item || !HasWorld || !IsShown || !to) return;
             Character.PlayerCharacter pc = _localPlayer != null ? _localPlayer.Character : null;
             bool buying = to == _pc;
-            if (count > ArcanumSectorDemo.StackSize(item) || (long)unit * count > int.MaxValue) return;
+            if (count > ItemRules.StackSize(item) || (long)unit * count > int.MaxValue) return;
             int total = unit * count;
             if (PricedTrade)
             {
-                if (pc == null || _npc == null || !_npcBody || !_demo.IsCritterActive(_npcBody)
-                    || ArcanumSectorDemo.IsAsleep(_npcBody)) return;
+                if (pc == null || _npc == null || !_npcBody || !Combat.CombatStats.IsActive(_npcBody.EnsureCritter())
+                    || Interaction.IsAsleep(_npcBody)) return;
                 if (buying && pc.Gold < total)
                 {
                     SetBarterStatus(NotEnoughMoneyLine());
@@ -1497,7 +1470,7 @@ namespace Arcanum.Runtime.UI
 
             int proto = item.PrototypeNumber;
             int worth = Character.BarterPricing.Worth(item) * count;
-            if (_demo.TransferQuantity(item, to, count) && PricedTrade)
+            if (_packs.TransferQuantity(item, to, count) && PricedTrade)
             {
                 pc.Gold += buying ? -total : total;
                 _npc.Gold += buying ? total : -total;
@@ -1506,7 +1479,7 @@ namespace Arcanum.Runtime.UI
                     WorldObject sold = to.Inventory.Find(o => o && o.PrototypeNumber == proto);
                     if (sold) sold.ItemFlags |= 1;
                 }
-                _demo.DealReaction(_npcBody, buying ? total - worth : worth - total);
+                _trade.NoteDeal(_npcBody, buying ? total - worth : worth - total);
             }
 
             Refresh();
@@ -1514,7 +1487,7 @@ namespace Arcanum.Runtime.UI
 
         // dialog_copy_npc_not_enough_money_msg (dialog.c:712): the NPC's class line 2000.
         private string NotEnoughMoneyLine()
-            => CanSpeak ? DialogText.Expand(_chatterCtx?.GeneratedNpcClassLine(2000) ?? "", _chatterCtx) : "";
+            => CanSpeak ? DialogText.ForDisplay(_chatterCtx?.GeneratedNpcClassLine(2000)?.Text ?? "") : "";
 
         /// <summary>For the developer's probe: whether "how many" is being asked.</summary>
         internal bool QuantityOwnsInput => _hud && _hud.Quantity && _hud.Quantity.OwnsInput;
@@ -1546,7 +1519,7 @@ namespace Arcanum.Runtime.UI
                     if (!item || !EquipmentSlots.IsWornLoc(item.InvLocation)) continue;
                     if (item.Type != ObjectType.Weapon && item.Type != ObjectType.Armor) continue;
                     worn++;
-                    if (_demo && _demo.PaperDollSprite(item) && item.DollIcon) withDollArt++;
+                    if (HasWorld && _pictures.OnFigure(item) && item.DollIcon) withDollArt++;
                 }
 
             return $"portrait={picture} wornarms={worn} dollart={withDollArt} msr={TooHeavyMark()}";
@@ -1568,19 +1541,19 @@ namespace Arcanum.Runtime.UI
         /// in hand to be thrown and the window closes. False when it stayed in the pack.</summary>
         public bool ReleaseOverWorld(WorldObject item)
         {
-            if (_mode != Mode.Inventory || !_demo || !item) return false;
-            int size = ArcanumSectorDemo.StackSize(item);
+            if (_mode != Mode.Inventory || !HasWorld || !item) return false;
+            int size = ItemRules.StackSize(item);
             if (size <= 0 || !StillHeld(item, _pc)) return false;
             if (size > 1)
             {
                 if (_hud) _hud.AskQuantity(size, item.Icon, count =>
                 {
                     if (count > 0 && IsShown && _mode == Mode.Inventory && StillHeld(item, _pc)
-                        && _demo && _demo.BeginThrowTargeting(item, count)) Close();
+                        && HasWorld && _world.BeginThrowTargeting(item, count)) Close();
                 });
                 return false;
             }
-            if (!_demo.BeginThrowTargeting(item, 1)) return false;
+            if (!_world.BeginThrowTargeting(item, 1)) return false;
             Close();
             return true;
         }
@@ -1686,7 +1659,7 @@ namespace Arcanum.Runtime.UI
             // the companion's too — is put down where its holder stands; anyone else's goes back.
             if (OverBox(DropBox, e.position, cam))
             {
-                if (d != null && CanDropFromBox(d) && _demo) DropAtFeet(d.Item);
+                if (d != null && CanDropFromBox(d) && HasWorld) DropAtFeet(d.Item);
                 Refresh();
                 return;
             }
@@ -1697,9 +1670,9 @@ namespace Arcanum.Runtime.UI
             {
                 // Both dolls use the same cross-holder rule (inven_ui.c:1924-1992).
                 // An empty compatible slot requests theft into the pack, never a direct equip.
-                if (d.Holder == slotOwner || !slotOwner || !_demo) { Refresh(); return; }
-                ItemRefusal reason = _demo.WieldRefusal(slotOwner, d.Item, slot);
-                if (reason != ItemRefusal.None) _demo.ItemError(slotOwner, reason);
+                if (d.Holder == slotOwner || !slotOwner || !HasWorld) { Refresh(); return; }
+                ItemRefusal reason = _rules.CheckWield(slotOwner, d.Item, slot);
+                if (reason != ItemRefusal.None) _packs.ItemError(slotOwner, reason);
                 else if (!EquipmentSlots.WornItem(slotOwner, slot) && AttemptTheft(d.Item)) return;
                 Refresh();
                 return;
@@ -1732,10 +1705,10 @@ namespace Arcanum.Runtime.UI
                 // "no room" (item_transfer, item.c:660). Within one pack the cell is exact: an occupied
                 // one sends the item back.
                 if (crossHolder) MoveAcross(d.Item, d.Holder, newHolder, location);
-                else if (location >= 0 && _demo)
+                else if (location >= 0 && HasWorld)
                 {
-                    if ((d.Item.ItemFlags & 0x20) != 0) _demo.ItemError(newHolder, ItemRefusal.NotDroppable);
-                    else _demo.TrySetItemLocation(d.Item, newHolder, location);
+                    if ((d.Item.ItemFlags & 0x20) != 0) _packs.ItemError(newHolder, ItemRefusal.NotDroppable);
+                    else _packs.SetLocation(d.Item, newHolder, location);
                 }
             }
             // Released over the world from the plain inventory — ours for the engine's lens, which shows
@@ -1750,7 +1723,7 @@ namespace Arcanum.Runtime.UI
         private bool TransferItem(WorldObject item, WorldObject from, WorldObject to, int invLocation,
             System.Func<bool> approve = null)
         {
-            if (_demo) return _demo.TryTransferItem(item, to, invLocation, approve);
+            if (HasWorld) return _packs.Transfer(item, to, invLocation, approve);
             if (approve != null && !approve()) return false;
             from.Inventory.Remove(item);
             to.EnsureInventory().Add(item);
@@ -1769,9 +1742,9 @@ namespace Arcanum.Runtime.UI
             if (_other == null || _pc == null || _other.Inventory == null || _mode != Mode.Loot) return;
             foreach (WorldObject item in new List<WorldObject>(_other.Inventory))
             {
-                if (!item || !ArcanumSectorDemo.ShowsInPack(item)) continue;
-                if (!_demo) { TransferItem(item, _other, _pc, -1); continue; }
-                if (_demo.CheckInsert(item, _pc, out int location) != ItemRefusal.None) continue;
+                if (!item || !ItemRules.IsShownInPack(item)) continue;
+                if (!HasWorld) { TransferItem(item, _other, _pc, -1); continue; }
+                if (_rules.CheckInsert(item, _pc, out int location) != ItemRefusal.None) continue;
                 TransferItem(item, _other, _pc, location);
             }
 
@@ -1782,7 +1755,7 @@ namespace Arcanum.Runtime.UI
 
         private Vector2Int Footprint(WorldObject item)
         {
-            if (_demo) return _demo.ItemFootprint(item);
+            if (HasWorld) return _rules.SizeOf(item);
             if (item == null || item.Icon == null) return Vector2Int.one;
             int w = Mathf.Max(1, Mathf.CeilToInt(item.Icon.rect.width / InventoryGridView.CellSize));
             int h = Mathf.Max(1, Mathf.CeilToInt(item.Icon.rect.height / InventoryGridView.CellSize));
@@ -1797,7 +1770,7 @@ namespace Arcanum.Runtime.UI
             bool pockets = _mode == Mode.Steal && holder == _other;
             foreach (WorldObject item in holder.Inventory)
             {
-                if (pockets ? !ArcanumSectorDemo.ShowsInStealWindow(item) : !ArcanumSectorDemo.ShowsInPack(item)) continue;
+                if (pockets ? !ItemRules.IsShownToThief(item) : !ItemRules.IsShownInPack(item)) continue;
                 if (EquipmentSlots.IsWornLoc(item.InvLocation)) SpawnEquipItem(item, holder);
             }
         }
@@ -1821,7 +1794,7 @@ namespace Arcanum.Runtime.UI
             rt.anchoredPosition = Vector2.zero;
             // The art made for the doll, at its own size and centred in the slot; on the other side's
             // small doll at two thirds of it (redraw_inven, inven_ui.c:3378-3403, :3635-3656).
-            Sprite worn = _demo ? _demo.PaperDollSprite(item) : item.Icon;
+            Sprite worn = HasWorld ? _pictures.OnFigure(item) : item.Icon;
             float scale = slots == _targetSlots ? 2f / 3f : 1f;
             rt.sizeDelta = worn ? worn.rect.size * scale : slotRt.rect.size;
 
@@ -1834,8 +1807,7 @@ namespace Arcanum.Runtime.UI
             d.Configure(item, holder, Footprint(item), _dragLayer, OnItemDropped, OnItemDragStarted, OnItemUsed);
             d.Hovered = OnItemHovered;
             ConfigureForService(d);
-            ConfigureForRepair(d);
-            ConfigureForSpell(d);
+            ConfigureForAim(d);
             _spawned.Add(d.gameObject);
         }
 
@@ -1873,7 +1845,7 @@ namespace Arcanum.Runtime.UI
             labelRt.anchoredPosition = Vector2.zero;
             labelRt.sizeDelta = new Vector2(0f, 14f);
             var text = label.AddComponent<TextMeshProUGUI>();
-            text.text = $"{(_demo ? _demo.InventoryLine(MinStrengthLine) : "MSR")}: {asked}";
+            text.text = $"{_texts.Inventory(MinStrengthLine)}: {asked}";
             text.fontSize = 11f;
             text.alignment = TextAlignmentOptions.Center;
             text.color = Color.white;
@@ -1901,30 +1873,16 @@ namespace Arcanum.Runtime.UI
             d.Clicked = OnServiceClicked;
         }
 
-        // Repair aimed: nothing is dragged (the button-down is the pick, inven_ui.c:1551) and a click on
-        // an item is the target.
-        private void ConfigureForRepair(DraggableItem d)
-        {
-            if (!_isRepairAimed) return;
-            d.CanDrag = false;
-            d.Clicked = OnRepairPicked;
-        }
-
-        private void OnRepairPicked(DraggableItem d)
-        {
-            if (d != null) PickForRepair(d.Item);
-        }
-
         /// <summary>The click on an item of the window while Repair is aimed. False when the window shows
         /// no such item or nothing is aimed. The aim ends, and the window closes with it.</summary>
         public bool PickForRepair(WorldObject item)
         {
-            if (!item || !_demo || !_isRepairAimed || !_demo.IsAimingRepair) return false;
+            if (!item || !HasWorld || _shownAim != AimMode.Repair || _targeting.Mode != AimMode.Repair) return false;
             bool shown = false;
             for (int i = 0; i < _spawned.Count && !shown; i++)
                 shown = _spawned[i] && _spawned[i].TryGetComponent(out DraggableItem d) && d.Item == item;
             if (!shown) return false;
-            _demo.ApplyRepairTo(item);
+            _world.ApplyRepairTo(item);
             return true;
         }
 
@@ -1966,15 +1924,15 @@ namespace Arcanum.Runtime.UI
         // onto the PC if it came from a container/NPC, and bumping whatever was worn there back to the grid.
         private void TryEquip(DraggableItem d, int slotIndex, WorldObject owner)
         {
-            if (!owner || d == null || !d.Item || !_demo) return;
+            if (!owner || d == null || !d.Item || !HasWorld) return;
             bool fromOtherSide = d.Holder != owner && d.Holder?.Inventory != null;
             // A merchant's doll takes nothing of its own stock (inven_ui.c:1924, retail 0x574B76).
             if (_mode == Mode.Barter && !_freeTrade && d.Holder != _pc && owner != _pc) return;
             // sub_464D20: the slot's own test; the reason is told on the player's doll only.
-            ItemRefusal reason = _demo.WieldRefusal(owner, d.Item, slotIndex);
+            ItemRefusal reason = _rules.CheckWield(owner, d.Item, slotIndex);
             if (reason != ItemRefusal.None)
             {
-                _demo.ItemError(owner, reason);
+                _packs.ItemError(owner, reason);
                 return;
             }
 
@@ -1991,7 +1949,7 @@ namespace Arcanum.Runtime.UI
             if (fromOtherSide)
                 TransferItem(d.Item, d.Holder, owner, location,
                     _mode == Mode.Barter ? () => TryTrade(d.Item, pcIsBuying: owner == _pc) : null);
-            else _demo.TrySetItemLocation(d.Item, owner, location);
+            else _packs.SetLocation(d.Item, owner, location);
         }
 
         private void Clear()

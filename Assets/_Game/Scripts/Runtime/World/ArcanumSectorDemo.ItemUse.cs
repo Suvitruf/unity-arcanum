@@ -1,6 +1,5 @@
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
-using Arcanum.Formats.Text;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
@@ -23,7 +22,6 @@ namespace Arcanum.Runtime.World
     public sealed partial class ArcanumSectorDemo
     {
         private const int OifIsMagical = 0x4;           // OIF_IS_MAGICAL — on no shipped prototype
-        private const int OifCanUseBox = 0x80;          // OIF_CAN_USE_BOX
         private const int OifNeedsTarget = 0x100;       // OIF_NEEDS_TARGET
         private const int OifNoRangedUse = 0x100000;    // OIF_NO_RANGED_USE: walked up to before it is used
         private const int ItemUseActionPoints = 4;      // item.c:1451, :1470
@@ -33,25 +31,7 @@ namespace Arcanum.Runtime.World
         private const int TargetNotDamagedLine = 606;   // spell.mes: "The target is already fully healed."
         private const int ScrollIntelligence = 5;       // spell_min_intelligence (magictech.c:1472)
         private const uint ItemUsedTrigger = 0x1000;    // MT_ITEM_TRIG_ITEM_USED
-        private const ulong TgtObjDamaged = 0x100000;   // TGT_OBJ_DAMAGED
 
-        private WorldObject _aimedItem;
-        private MesFile _spellMes;
-
-        /// <summary>An item waits for its target (the interface's item mode).</summary>
-        public bool IsTargetingItem
-        {
-            get
-            {
-                // The interface has one mode: a spell or a throw aimed since has taken this one's place.
-                if (_aimedItem && (IsTargetingSpell || IsTargetingThrow)) _aimedItem = null;
-                return _aimedItem;
-            }
-        }
-
-        /// <summary><c>sub_462C30</c> (item.c:1404): the item is one that is used through the use box, the
-        /// secondary button or a hotkey slot.</summary>
-        public static bool IsUsable(WorldObject item) => item && (item.ItemFlags & OifCanUseBox) != 0;
 
         public static bool IsLockpick(WorldObject item)
             => item && item.Type == ObjectType.Generic && (item.GenericFlags & OgfIsLockpick) != 0;
@@ -75,9 +55,9 @@ namespace Arcanum.Runtime.World
         public Spell ItemSpellAt(WorldObject item, int slot)
         {
             if (!item || !_playerObject || item.ParentOid != _playerObject.Oid || (item.ObjectFlags & 1u) != 0
-                || slot < 0 || slot >= 5 || item.ItemComplexity <= 0 || !IsIdentified(item)) return null;
+                || slot < 0 || slot >= 5 || item.ItemComplexity <= 0 || !NpcItemServices.IsIdentified(item)) return null;
             int id = item.ItemSpellAt(slot);
-            return id >= 0 && id < 80 ? FindSpell(id) : null;
+            return id >= 0 && id < 80 ? _tables.FindSpell(id) : null;
         }
 
         private Spell ItemSpellById(WorldObject item, int id)
@@ -96,7 +76,7 @@ namespace Arcanum.Runtime.World
             if (spell != null && IsCharged(item)) CastSpell(spell, shift, item);
         }
 
-        private Spell FirstSpellOf(WorldObject item) => item.ItemSpell >= 0 ? FindSpell(item.ItemSpell) : null;
+        private Spell FirstSpellOf(WorldObject item) => item.ItemSpell >= 0 ? _tables.FindSpell(item.ItemSpell) : null;
 
         /// <summary>The player uses an item of its own with no target named (the use box, a hotkey slot),
         /// or on itself (<paramref name="onSelf"/>: the secondary button; Shift). Nothing outside the
@@ -118,7 +98,7 @@ namespace Arcanum.Runtime.World
 
             if (item.Type == ObjectType.Scroll && user.Stats.Effective(Stat.Intelligence) < ScrollIntelligence)
             {
-                if (isPlayer) ShowHudWarning(MesLine(ref _itemMes, "mes/item.mes", ScrollTooDumbLine));
+                if (isPlayer) _messages.Warn(_texts.Item(ScrollTooDumbLine));
                 return;
             }
 
@@ -169,7 +149,7 @@ namespace Arcanum.Runtime.World
                     break;
                 case ObjectType.Food:
                     // Food that carries no spell: retail destroys it for anybody, and tells a player.
-                    if (actor.Type == ObjectType.Pc) ShowHudWarning(MesLine(ref _itemMes, "mes/item.mes", NoEffectLine)); // item.c:1506
+                    if (actor.Type == ObjectType.Pc) _messages.Warn(_texts.Item(NoEffectLine)); // item.c:1506
                     NotifyObjectConsumed(item);
                     break;
                 case ObjectType.Scroll:
@@ -217,7 +197,7 @@ namespace Arcanum.Runtime.World
             if (first != null && first.ItemTriggers == 0 && user is PlayerCharacter)
             {
                 if (!CanActivateSpell(user, first, item)) return;
-                if (ImmediateSpell(first, false)) target = user.Body;
+                if (Targeting.NeedsNoAim(first)) target = user.Body;
                 if (!target && !tile.HasValue)
                 {
                     AimSpell(first, item);
@@ -246,7 +226,7 @@ namespace Arcanum.Runtime.World
             {
                 int id = item.ItemSpellAt(slot);
                 if (id < 0) break;
-                Spell triggered = FindSpell(id & 0xFF);
+                Spell triggered = _tables.FindSpell(id & 0xFF);
                 if (triggered == null || (triggered.ItemTriggers & ItemUsedTrigger) == 0 || !RollItemTrigger(triggered.ItemTriggers)) continue;
                 WorldObject target = ItemEventTarget(triggered.ItemTriggers, self, usedOn);
                 if (!target) continue;
@@ -271,13 +251,13 @@ namespace Arcanum.Runtime.World
 
         private void NotifySpellWear(WorldObject holder, WorldObject item, bool wearing)
         {
-            if (holder == _playerObject) RemoveItemSpellHotkeys(item);
+            if (holder == _playerObject) _hotkeys.RemoveSpellsOf(item);
             RunWornEvent(holder, item, null, wearing ? WearTrigger : UnwearTrigger);
         }
 
         private void NotifySpellPossession(WorldObject holder, WorldObject item, bool acquired)
         {
-            if (!acquired && holder == _playerObject) RemoveItemSpellHotkeys(item);
+            if (!acquired && holder == _playerObject) _hotkeys.RemoveSpellsOf(item);
             RunWornEvent(holder, item, null, acquired ? PickupTrigger : DropTrigger);
         }
 
@@ -319,7 +299,7 @@ namespace Arcanum.Runtime.World
             {
                 int id = item.ItemSpellAt(slot);
                 if (id < 0 || id == 10000) break;
-                Spell spell = FindSpell(id & 0xFF);
+                Spell spell = _tables.FindSpell(id & 0xFF);
                 if (spell == null || (spell.ItemTriggers & trigger) == 0) continue;
                 WorldObject target;
                 if (trigger == UnwearTrigger || trigger == DropTrigger)
@@ -370,42 +350,32 @@ namespace Arcanum.Runtime.World
         /// <summary><c>item_ui_activate</c> (item_ui.c:72, retail 0x571AA0): nothing for an owner that is
         /// off, dead or unconscious. An item whose spell takes no target but its user is used at once;
         /// any other is aimed — if the four action points of its use are there. Returns whether the
-        /// item is now aimed (the inventory closes then).</summary>
+        /// item is now aimed.</summary>
         public bool BeginItemTargeting(WorldObject item)
         {
             Critter pc = LocalCritter;
             if (!item || pc == null || !_playerObject || item.ParentOid != _playerObject.Oid) return false;
             if (_playerObject.Off || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return false;
+            ReturnToMainMode(); // the inventory closes whatever comes of it (0x571B34)
             if (IsCharged(item) && FirstSpellOf(item) is Spell first && first.Target == SpellTarget.Self)
             {
                 // item_ui.c:103: a mask of "self" is applied where the owner stands, at once.
-                CancelItemTargeting();
                 UseItemOnObject(_playerObject, item, _playerObject);
                 return false;
             }
 
             if (!Combat.CanSpend(pc, ItemUseActionPoints)) return false;
-            CancelSpellTargeting(); // the interface has one mode at a time
-            CancelSkillTargeting();
-            CancelFollowerOrder();
-            if (_windows != null && _windows.TryGetOpenWindow(out UI.InventoryWindow inventory)) _windows.CloseWindow(inventory);
-            _aimedItem = item;
+            _targeting.AimItem(item);
             return true;
         }
 
-        /// <summary>The secondary button, or anything that takes the interface elsewhere
-        /// (<c>item_ui_deactivate</c>).</summary>
-        public void CancelItemTargeting() => _aimedItem = null;
+        // The spell that goes off on what the aimed thing is used on, if it carries one.
+        private Spell AimedItemSpell => IsCharged(_targeting.Item) ? FirstSpellOf(_targeting.Item) : null;
 
-        /// <summary>The item being aimed is a technological one: the pointer is TechCur and not the
-        /// spell pointer (item_ui.c:117, <c>OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY</c> below zero).</summary>
-        public bool IsAimedItemTechnological => IsTargetingItem && _aimedItem.ItemComplexity < 0;
-
-        internal bool CanAimItemAt(WorldObject target)
+        private bool CanAimItemAt(WorldObject target)
         {
-            if (!_aimedItem || !target) return false;
-            Spell spell = IsCharged(_aimedItem) ? FirstSpellOf(_aimedItem) : null;
-            return spell == null || MatchesSpellObject(spell.StageTargets[0], target, _playerObject, _aimedItem);
+            Spell spell = AimedItemSpell;
+            return spell == null || _spellTargets.Matches(spell.StageTargets[0], target, _playerObject, _targeting.Item);
         }
 
         /// <summary>Whether the aimed item takes a tile as its target (<c>sub_5719F0</c>, 0x5719F0): a
@@ -414,25 +384,30 @@ namespace Arcanum.Runtime.World
         {
             get
             {
-                if (!IsTargetingItem) return false;
-                if (IsTrapDevice(_aimedItem)) return true;
-                return IsCharged(_aimedItem) && FirstSpellOf(_aimedItem) is Spell spell && spell.Target == SpellTarget.Location;
+                if (_targeting.Mode != AimMode.Item) return false;
+                return IsTrapDevice(_targeting.Item) || AimedItemSpell?.Target == SpellTarget.Location;
             }
         }
 
         /// <summary>The primary button on an object while an item is aimed (<c>item_ui_apply</c>, retail
-        /// 0x571CB0). The mode always ends. For a lockpick, with the Follower Skills option and without the
+        /// 0x571CB0). On one the item's spell does not take the click does nothing and the item stays aimed
+        /// (intgame.c:3020); on any other the mode ends. For a lockpick, with the Follower Skills option and without the
         /// left Ctrl, the best of the party does it: scored with the PC's first lockpick, but working —
         /// and walking — with its own. An item that may be used from afar is used where the player
         /// stands — a charged one within its spell's reach; anything else is walked up to first.</summary>
         public void ApplyItemAt(WorldObject target, bool leftControlHeld)
         {
-            bool eligible = CanAimItemAt(target);
-            WorldObject item = _aimedItem;
-            _aimedItem = null;
             Critter pc = LocalCritter;
-            if (!item || !target || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return;
+            if (_targeting.Mode != AimMode.Item || !target || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return;
+            if (!CanAimItemAt(target))
+            {
+                RefuseAimAt(target);
+                return;
+            }
 
+            WorldObject item = _targeting.Item;
+            Spell spell = AimedItemSpell;
+            _targeting.Cancel();
             WorldObject actor = _playerObject;
             if (IsLockpick(item) && Gameplay.FollowerSkills && !leftControlHeld)
             {
@@ -452,19 +427,8 @@ namespace Arcanum.Runtime.World
                 }
             }
 
-            // The target must be one the item's spell takes: a healer's salve is refused for the hale
-            // with the line of the spell interface (intgame.c:3020, spell_ui.c:101).
-            Spell spell = IsCharged(item) ? FirstSpellOf(item) : null;
-            if (spell != null && actor == _playerObject && ((spell.StageTargets[0]?.Flags ?? 0UL) & TgtObjDamaged) != 0
-                && target.EnsureCritter() is Critter aimedAt && aimedAt.Stats.HpDamage <= 0)
-            {
-                ShowHudMessage(UI.UiMessageKind.Feedback, MesLine(ref _spellMes, "mes/spell.mes", TargetNotDamagedLine)); // spell_ui.c:109
-                return;
-            }
-
-            if (!eligible || item.ParentOid != actor.Oid) return;
-            bool charged = IsCharged(item);
-            bool inReach = !charged || spell == null || TileDistance(LiveTile(actor), LiveTile(target)) <= spell.Range;
+            if (item.ParentOid != actor.Oid) return;
+            bool inReach = spell == null || TileDistance(LiveTile(actor), LiveTile(target)) <= spell.Range;
             bool direct = (item.ItemFlags & OifNoRangedUse) == 0 && inReach;
             if (direct || actor != _playerObject || !_playerCtrl || actor == target)
             {
@@ -479,18 +443,28 @@ namespace Arcanum.Runtime.World
             });
         }
 
+        // What the click in a spell's or an item's mode says of a target that is not taken: that it is hale, when the
+        // spell is one for the wounded (intgame.c:2849 and :3022, spell_ui.c:101). Of any other nothing is said.
+        internal void RefuseAimAt(WorldObject target)
+        {
+            Spell spell = _targeting.Mode == AimMode.Item ? AimedItemSpell : _targeting.Spell;
+            if (((spell?.StageTargets[(int)SpellStage.Begin]?.Flags ?? 0UL) & SpellTargetFlags.ObjDamaged) == 0
+                || !(target.EnsureCritter() is Critter aimedAt) || aimedAt.Stats.HpDamage > 0) return;
+            _messages.Hint(_texts.Spell(TargetNotDamagedLine));
+        }
+
         /// <summary>The primary button on the ground while an item that takes tiles is aimed
         /// (item_ui.c:198): a charged item is used on the place from where the player stands; a trap
         /// device is carried to within a tile of it first (<c>AG_USE_ITEM_ON_TILE</c>).</summary>
         public void ApplyItemAtTile(Vector2Int tile)
         {
-            WorldObject item = _aimedItem;
-            _aimedItem = null;
             Critter pc = LocalCritter;
-            if (!item || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return;
+            if (_targeting.Mode != AimMode.Item || pc == null || CombatStats.IsDead(pc) || CombatStats.IsUnconscious(pc)) return;
+            WorldObject item = _targeting.Item;
+            _targeting.Cancel();
             if (IsCharged(item) && !IsTrapDevice(item))
             {
-                if (item.ParentOid == _playerObject.Oid && MatchesSpellTile(FirstSpellOf(item)?.StageTargets[0], tile, _playerObject))
+                if (item.ParentOid == _playerObject.Oid && _spellTargets.MatchesTile(FirstSpellOf(item)?.StageTargets[0], tile, _playerObject))
                     UseItemOnTile(_playerObject, item, tile);
                 return;
             }
@@ -519,7 +493,7 @@ namespace Arcanum.Runtime.World
 
             if ((target.Type != ObjectType.Portal && target.Type != ObjectType.Container) || target.UseScriptNum != 0)
             {
-                if (user == _playerObject) ShowHudWarning(MesLine(ref _trapMessages, "mes/trap.mes", CannotTrapLine));
+                if (user == _playerObject) _messages.Warn(_texts.Trap(CannotTrapLine));
                 return;
             }
 
@@ -535,12 +509,12 @@ namespace Arcanum.Runtime.World
         /// Nothing else is asked of the tile.</summary>
         private void SetTrapAt(WorldObject user, WorldObject item, Vector2Int tile)
         {
-            if (!user || !item || _worldState == null) return;
-            System.Collections.Generic.List<WorldObject> there = _worldState.ObjectsAt(tile);
+            if (!user || !item || _map.State == null) return;
+            System.Collections.Generic.List<WorldObject> there = _map.State.ObjectsAt(tile);
             for (int i = 0; there != null && i < there.Count; i++)
             {
                 if (!there[i] || there[i].Off || there[i].Type != ObjectType.Trap) continue;
-                if (user == _playerObject) ShowHudWarning(MesLine(ref _trapMessages, "mes/trap.mes", AlreadyTrappedLine));
+                if (user == _playerObject) _messages.Warn(_texts.Trap(AlreadyTrappedLine));
                 return;
             }
 
@@ -569,6 +543,6 @@ namespace Arcanum.Runtime.World
         /// <summary><c>object_is_lockable</c> (object.c:4011): a door or a container that is not a junk pile.</summary>
         public static bool IsLockable(WorldObject target)
             => target && (target.Type == ObjectType.Portal
-                || (target.Type == ObjectType.Container && target.PrototypeNumber != JunkPilePrototype));
+                || (target.Type == ObjectType.Container && target.PrototypeNumber != WorldObject.JunkPilePrototype));
     }
 }
