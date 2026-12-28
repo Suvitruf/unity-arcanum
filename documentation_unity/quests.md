@@ -13,11 +13,11 @@ this page says where each part lives in the Unity project and how to test it.
 | A character's records and the rules for changing them | `QuestJournal` | `Formats/Quest/QuestJournal.cs` |
 | The global state of every quest | `QuestGlobalStates` | `Formats/Quest/QuestJournal.cs` |
 | What a change asks the game to do | `QuestSetResult` | `Formats/Quest/QuestJournal.cs` |
-| The player's story (wraps the journal, raises `QuestChanged`) | `CharacterStory` | `Runtime/Character/PlayerCharacter.cs` |
-| The game's global states | `GameState.Quests` | `Runtime/Character/CharacterServices.cs` |
+| The player's story (wraps the journal, raises `QuestChanged`) | `CharacterStory` | `Rules/Character/PlayerCharacter.cs` |
+| The game's global states | `GameState.Quests` | `Rules/Character/CharacterServices.cs` |
 | Applying a change to the world | `ArcanumSectorDemo.OnQuestChanged` | `Runtime/World/ArcanumSectorDemo.cs` |
 | Script operations | `ScriptVm`, `RuntimeScriptGlobals` | `Script/ScriptVm.cs`, `Runtime/World/RuntimeScriptGlobals.cs` |
-| Dialog conditions and effects | `DialogScriptEvaluator`, `DialogContextAdapter` | `Formats/Dialog/`, `Runtime/Character/` |
+| Dialog conditions and effects | `DialogScriptEvaluator`, `DialogContextAdapter` | `Formats/Dialog/`, `Rules/Character/` |
 | The journal page | `LogbookWindow` | `Runtime/UI/LogbookWindow.cs` |
 | The logbook button's highlight | `HudButton`, `InterfaceHud` | `Runtime/UI/` |
 
@@ -70,7 +70,13 @@ the journal shows them without a date.
 
 ## Journal tabs
 
-`LogbookWindow` measures the two pages with TextMeshPro. Reopening the window measures the preceding spreads again so changes to the entries cannot leave the reader beyond the last page. A quest change refreshes the open quest tab. The lens uses a second camera focused on the local character. Closing the window disables that camera.
+`LogbookWindow` measures the two pages with TextMeshPro. Reopening the window measures the preceding spreads again so changes to the entries cannot leave the reader beyond the last page. A quest change refreshes the open quest tab. The lens uses a second camera focused on the local character. Closing the window disables that camera. Opening the window also centres the world view on the character and leaves it there, as the original does.
+
+Quests and rumors are listed by the time of their last change. The original sorts them with a routine that is not stable, so entries of one time appear in the order that routine leaves; `RetailSort` reproduces it, and two entries of one time list the higher number first. An entry taller than a whole page is cut at its end until it fits, as in the original; the rest is not shown.
+
+## Button lights
+
+Four interface buttons wear a brighter picture while there is something new behind them. The logbook lights on a quest, reputation, blessing or curse change, the map on a newly known area, the character button on a level gained and the inventory button when an item enters or leaves the player's inventory. Opening the window puts its light out, and nothing lights a button while its window is open. `CharacterStory` holds the four flags and a save keeps them. `InterfaceHud` draws them each frame; for the inventory it compares which items the player holds with the frame before.
 
 `PlayerSaveMapper` pairs reputation and rumor IDs with parallel arrays of first receipt times. An older save can have IDs without dates. Such entries remain known and display no date. `CharacterStory.Logbook` holds the kill count, six records and the injury history. Save snapshots copy the injury list. The journal derives strikethrough from the character's current conditions and scar effects. NPC names retain the wording visible when the event occurred.
 
@@ -79,6 +85,7 @@ the journal shows them without a date.
 - **Quest notices** — "Quest Accepted" and "+800 XP" floating over the character are an option
   (Options → Quest notices), off by default. The original shows nothing in the world.
 - **`J`** opens the logbook; the original has only the button.
+- **Removing a reputation** removes the one named. The original's routine has a slip that loses or corrupts another entry unless the removed one is the last.
 - An alignment change flags followers for a loyalty check. See [companions](followers.md). Journal text rendered with TextMeshPro can break across pages differently from the original.
 
 ## Testing

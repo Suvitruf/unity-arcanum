@@ -10,20 +10,20 @@ live in the Unity project.
 |---|---|---|
 | The schematic records | `SchematicTable`, `SchematicInfo` | `Formats/World/SchematicTable.cs` |
 | The book: pages, readiness, the answers | `CraftingWindow` | `Runtime/UI/CraftingWindow.cs` |
-| Opening the book, the search of the pack, the combine step | `ArcanumSectorDemo` (`ToggleSchematicUi`, `StartSchematicUi`, `FindCraftComponent`, `CraftSchematic`) | `Runtime/World/ArcanumSectorDemo.Schematics.cs` |
-| Degrees, the buy rule, expertise | `Advancement` (`TryRaiseTechDegree`, `TechLevelPct`) | `Runtime/Character/Advancement.cs` |
+| Opening the book, the search of the pack, the combine step | `Crafting` (`ToggleBook`, `FindComponent`, `Craft`) | `Runtime/World/Crafting.cs` |
+| Degrees, the buy rule, expertise | `Advancement` (`TryRaiseTechDegree`, `TechLevelPct`) | `Rules/Character/Advancement.cs` |
 | Learning a paper | `ArcanumSectorDemo.ReadWrittenItem` | `Runtime/World/ArcanumSectorDemo.cs` |
 | An engine button: frames by state, the two sounds, press and release | `UiArtButton` | `Runtime/UI/UiArtButton.cs` |
 | The message window's memory: kept messages, the hint rule | `HudMessageLog`, `HudMessage`, `UiMessageKind` | `Runtime/UI/HudMessage.cs` |
 | The message window on the screen | `HudMessageWindow` | `Runtime/UI/HudMessageWindow.cs` |
-| Sending a message; the wording of each kind | `InterfaceHud.ShowMessage`, `ArcanumSectorDemo.ShowHudMessage` / `ShowHudWarning` / `ShowHudText` and the `…Message` builders | `Runtime/UI/InterfaceHud.cs`, `Runtime/World/ArcanumSectorDemo.Messages.cs` |
+| Sending a message; the wording of each kind | `HudMessages` | `Runtime/UI/HudMessages.cs` |
 | The prefabs | `CraftingWindowBuilder`, `InterfaceHudBuilder.AddMessageWindow` (menu *Arcanum → UI*) | `Assets/Editor/` |
 
 ## The book
 
 `CraftingWindow` is a big window like the inventory or the logbook: one is up at a time, and it opens
 through `ArcanumSectorDemo.ReturnToMainMode`, which closes the others and drops a spell, a skill or an
-item being aimed. `ToggleSchematicUi(crafter, viewer)` is the engine's one entry; the bar's button and
+item being aimed. `Crafting.ToggleBook(crafter, viewer)` is the engine's one entry; the bar's button and
 the key pass the player twice, the dialog action `su` passes the NPC and the player.
 
 The window keeps the page list of the current tab and view (`RebuildPages`) and draws it (`Render`).
@@ -43,7 +43,7 @@ The pictures of the disciplines are glyphs of two of the engine's fonts;
 
 ### Combining items
 
-`CraftingWindow` checks the current crafter's expertise and ingredients when drawing the page. `ArcanumSectorDemo.CraftSchematic` searches that inventory again on release. A companion may have equipped a weapon since the page was drawn. If a component has become unavailable, the book redraws and spends nothing. `FindCraftComponent` respects the order of alternatives and the inventory list. `InventoryTransactions.SetLocation` moves a manually repositioned item to the end of the list. `SchematicInfo.ProductFor` maps the selected alternatives to a product for both crafting and diagnostics.
+`CraftingWindow` checks the current crafter's expertise and ingredients when drawing the page. `Crafting.Craft` searches that inventory again on release. A companion may have equipped a weapon since the page was drawn. If a component has become unavailable, the book redraws and spends nothing. `FindComponent` respects the order of alternatives and the inventory list. `InventoryTransactions.SetLocation` moves a manually repositioned item to the end of the list. `SchematicInfo.ProductFor` maps the selected alternatives to a product for both crafting and diagnostics.
 
 The method records the crafter's tile before running destruction scripts. `TryCreateItemFor` reports whether creation succeeded, even when pickup was refused or a stack merge consumed the new instance. A missing icon uses the one-cell footprint. A missing product prototype stops the batch after consumption. The book clears its diagnostic answer on each press and preserves the HUD's message history. When only part of a batch fits, the remaining items stay in the world and the player can read the inventory warning one entry behind the success message.
 
@@ -60,18 +60,14 @@ The method records the crafter's tile before running destruction scripts. `TryCr
 pointer and, given nothing, wipes the window. Nothing is wiped by time.
 
 A sender does not hand over a string but a `HudMessage` — the kind, and the rows already put into
-words. The world builds the ones that need its tables (`SchematicMessage`, `TechMessage`,
-`DegreeMessage`, `LevelMessage`, `BlessCurseMessage`, `PrintedMessage` for a script's line);
-`HudMessage.Plain(kind, text)` covers an exclamation or a hint. To add a message, pick the kind the
-original sends it as — `ShowHudWarning` for an exclamation, `ShowHudMessage(UiMessageKind.Feedback, …)`
-for a hint.
+words. The service `HudMessages` puts them together (`Schematic`, `Discipline`, `Degree`, `Level`, `Mark`, `Printed` for a script's line) and sends them (`Show`). To add a message, pick the kind the original sends it as: `Warn` for an exclamation, `Hint` for a hint.
 
 ## Who an NPC is
 
 An NPC's race, class and gender are effects on its object (`WorldObject.AuthoredEffects` /
 `AuthoredEffectCauses`, read from the prototype and the placed object). `WorldObject.EnsureCritter`
-lays them on when it builds the critter, through `WorldObject.AuthoredEffectFactory`, which the world
-sets once `rules/effect.mes` is read. They are marked `Effect.IsAuthored` and are not written to a
+lays them on when it builds the critter. It asks `ICastingWorld.BuildAuthoredEffect` for them, which the
+world answers once `rules/effect.mes` is read. They are marked `Effect.IsAuthored` and are not written to a
 save — the next build lays them on again. Everything else on a critter is saved
 (`SpellSaveMapper.CaptureEffects`), including what an item's script laid on, which is how a technical
 manual's expertise survives a load.

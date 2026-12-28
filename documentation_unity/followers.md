@@ -18,12 +18,12 @@ A summon keeps its spell owner through kill attribution. Death queues interrupti
 | Walking after the leader | `FollowerController` | `anim_goal_follow_obj` |
 | Fighting alongside the leader, objections | `ArcanumSectorDemo.FollowerCombat`, `NpcCombatant` | `ai_attack` relay, `ai_check_upset_attacking` |
 | Fleeing | `ArcanumSectorDemo.ShouldFlee` | `ai_should_flee` |
-| Group orders on F1–F5 | `ArcanumSectorDemo.IssueGroupOrder` (`…FollowerOrders.cs`) | `broadcast_msg` |
+| Group orders on F1–F6 and named speech | `FollowerOrders.GiveToAll` and `Broadcast` | `broadcast_msg` |
 | Hover over a portrait to examine and highlight the companion. Folding and scrolling persist with the current save. | `FollowerPanel`, `HoverController`, `WorldSaveData` | `follower_ui_message_filter`, `follower_ui_save` |
-| Orders to one follower: the portrait's command menu, and the wait for a Walk or Attack target | `FollowerPanel`; `ArcanumSectorDemo.IssueFollowerOrder`, `BeginFollowerOrder`, `CompleteFollowerOrder`; `PlayerController.ClickOn` | `follower_ui_message_filter`, `follower_ui_execute_order`, `broadcast_msg` |
+| Orders to one follower: the portrait's command menu, and the wait for a Walk or Attack target | `FollowerPanel`; `FollowerOrders.GiveToOne`, `Aim`, `AimAt`; `Targeting`; `PlayerPointer.ClickOn` | `follower_ui_message_filter`, `follower_ui_execute_order`, `broadcast_msg` |
 | Remarks in a fight: near death, the player's critical hits and misses ("Combat taunts" option), fleeing | `ArcanumSectorDemo.CombatScripts` (`SayNearDeath`, `TauntPcCritical`, `CryOutFleeing`) | `ai_npc_near_death`, `ai_npc_witness_pc_critical`, `sub_4AABE0` |
 | Follower skills for disarming traps and picking locks | `SkillActions.PickBestFollower`, `ArcanumSectorDemo.PickSkillUser`, `GameplaySettings.FollowerSkills` | `skill_pick_best_follower` |
-| Levelling with the player | the auto-level schemes | `level.c` |
+| Levelling with the player | the auto-level schemes; `GameplaySettings.FollowerSchemes` lets the player choose one | `level.c`; the choice is ours |
 | Portraits | `FollowerPanel`, built by `InterfaceHudBuilder` | `follower_ui.c` |
 | Dialog orders `jo` `lv` `wa` `uw` `sc` `so` | `DialogScriptEvaluator`, `IDialogHost` | `dialog.c` |
 
@@ -43,6 +43,8 @@ Lines are taken from the follower's own override dialog when it has one, else fr
 `gd_npc_*` tables, as the engine does.
 
 ## Membership, movement and combat
+
+`Broadcast` shows the PC's words in green and matches commands using `mes/broadcast.mes` and `rules/broadcastrules.mes`. A leading `#` addresses every direct follower within ten tiles. A name addresses the first matching follower within that radius. The command must match a complete word or phrase after leading spaces. This also applies to the text sent by the portrait and group shortcuts. For example, the shipped F6 line says “Follow” without an address, so it only produces speech.
 
 `Party.Members` includes the whole active group. Use `DirectFollowersOf` for orders or script events that address only one leader's own followers. For example, a kill by a companion's follower can affect the player, but only the player's immediate followers receive `Sap.LeaderKilling`. A scripted teleport checks unconsciousness at the first level, then carries each travelling member's group recursively.
 

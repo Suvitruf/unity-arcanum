@@ -8,7 +8,7 @@ were added one by one. Each section names the original's rules page, the code, a
 Rules: [`documentation/weight-and-encumbrance.md`](../documentation/weight-and-encumbrance.md).
 
 A critter's load is weighed against its carry weight into one of seven levels. `Encumbrance`
-(`Runtime/World/Encumbrance.cs`) holds the rules and has no state of its own:
+(`Rules/World/Encumbrance.cs`) holds the rules and has no state of its own:
 
 | Member | What it answers |
 |---|---|
@@ -27,7 +27,7 @@ The level is always computed on demand (`CritterMovement.CanRun` is "level below
   weighed against.
 
 `ReweighLoad` also shows the player the original's message for the new level. An item that would take
-the load over the carry weight is refused in `TryTransferItem` with "The item is too heavy."
+the load over the carry weight is refused in `Packs.Transfer` with "The item is too heavy."
 
 The fatigue tick is advanced by `WorldSimulation` with the rest of game time (eight game seconds a
 real second, one game second per round of turn-based combat, the whole hour when an hour is slept).
@@ -91,9 +91,19 @@ Compare a corpse left behind on a different map with one kept in view. Check the
 
 ### Timers of objects that are away
 
-A timer on the current map can outlive its sector. `KeepForEvent` retains mobile participants in pending script calls and actors with running clocks, together with the items they own. For a fixed object or a laid charge, the streaming loop can load the required sector. The [original timing rules](../documentation/game-clock.md#events-and-objects-that-are-not-in-memory) also distinguish a sector unload from leaving the map.
+The [original game](../documentation/game-clock.md#events-and-objects-that-are-not-in-memory) runs events on the current map even when their owners are far from the player. Unity keeps mobile participants and their inventories registered while their clocks run. A waiting follower can leave the party and a poisoned actor can take damage after the surrounding terrain has been unloaded.
 
-`ArcanumSectorDemo.TimedEvents.cs` records sectors with active clocks and the time the party entered the map. For deferred decay and restocking, `EventNowMs` uses the due time, bounded by the map arrival time and the current clock. Events scheduled by that handler inherit the adjusted time. A corpse that remained out of view for several days can therefore lose its contents before the player sees the sector again.
+When a delayed script needs a missing object, the simulation collects sector requests for all due calls on the current map. Shared sectors load once. The streaming loop finishes one sector at a time, including its objects and inventories, before the queue dispatches the batch. Equal deadlines keep the newest call first. A call left on another map waits for the party to return.
+
+The save records absolute sector IDs for script participants and groups active clock sectors by map. Older saves can recover missing addresses from saved placements, inventory ownership, the map's mobile index and the sector keys of static objects. An unknown object without an address waits for materialization. A missing object in a fully restored sector cancels its call.
+
+Decay and restock can run when an object returns. A pool of blood has nothing to leave behind, so its record is simply dropped at its hour, on whatever map it lies. `ArcanumSectorDemo.TimedEvents.cs` computes the effective time of a delayed handler from its deadline and the last arrival on this map.
+
+```
+fired at = min(now, max(due, arrival of the party on this map))
+```
+
+A handler schedules follow-up events from `EventNowMs`. For example, a body left unseen for thirty hours has disappeared when the player returns and its dropped items have forty-two hours left. A teleport within the same map preserves the arrival time. A save without an arrival timestamp uses the time of loading.
 
 ## Dynamite and the time bomb
 
@@ -106,10 +116,7 @@ on the ground walks the player to within a tile first (`PlayerController.Approac
 the lit scenery there. Either way a `PendingBlast` is queued 88 game seconds ahead; `ProcessBlasts`
 casts its spell on the tile with no caster when the time comes and removes the lit object.
 
-Pending blasts are saved with the world (`WorldSaveData.Blasts`), each with its map: a charge on
-another map waits there.
-
-When a charge is due in an unloaded sector on the current map, the blast requests that sector and waits for it to be ready.
+Each saved charge in `WorldSaveData.Blasts` belongs to a map. When its fuse expires there, `BlastAreaReady` requests every sector touched by the spell's initial targeting radius. A charge at a corner can reach four sectors. The spell collects targets once the full area is ready. A charge on another map waits for the party to return. NPCs do not lay charges yet.
 
 Try two charges with different deadlines and reload while both are armed.
 

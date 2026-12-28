@@ -11,15 +11,15 @@ same `CharacterSheetWindow`. The shop reuses `InventoryWindow` in barter mode.
 | New profile | `ArcanumSectorDemo.InitWorldSystem` creates the player data with five points, then waits for acceptance before streaming the first sector. |
 | Picker | `MainMenuWindow` reuses art 329 and binds the first three commands to `mainmenu.mes` 420–422. Cancel reaches menu options with Save and Load locked. |
 | Pre-generated | `CharacterCreationWindow` uses art 766 and disables editing. Accept applies the prototype scheme and inventory, sets the story flags and goes directly to the world. |
-| Identity | `CharacterCreationWindow` changes the draft and asks `RunCharacterCreation` to advance or go back. |
-| Allocation | The menu owns a temporary `ChargenBar` and an `AdvancementSnapshot`. Back rebuilds the PC and preserves the name. Next opens the shop. |
-| Shopping | `OpenChargenShop` finds the shopping map and inventory source, builds a temporary keeper and store and calls `InventoryWindow.OpenBarter`. Back reopens allocation. Closing retires the temporary store. |
+| Identity | `CharacterCreationWindow` changes the draft and tells `CharacterCreation` to go on or back (`Navigate`). |
+| Allocation | `CharacterCreation` owns a temporary strip (`CreationBar`) and an `AdvancementSnapshot`. Back rebuilds the PC and preserves the name. Next opens the shop. |
+| Shopping | `CharacterCreation` finds the shopping map and inventory source, builds a temporary keeper and store and calls `InventoryWindow.OpenBarter`. Back reopens allocation. Closing retires the temporary store. |
 | HUD or C | `InterfaceHud.OpenCharacter` toggles the local player's sheet. This route has no pregame strip. |
 | Follower, dialog or Read Aura | `CharacterSheetWindow.Open` supplies the subject and Passive mode before the first refresh. Hiding clears the reference. |
 
 The first female PC prototype and its art control whether eight or twelve choices
-are available. `PreviewPregen` reads the draft identity from the chosen PC file.
-Only `StartPregen` spends the level-one budget, generates stock, clears the source
+are available. `CharacterCreation.ShowPregen` reads the draft identity from the chosen PC file.
+Only its acceptance spends the level-one budget, generates stock, clears the source
 and equips items. The save keeps the prototype number and age.
 
 The draft owns its inventory and effects. The world clock and simulation pause while
@@ -62,6 +62,8 @@ tables share the same range split for names and rules. Selection changes the sav
 player spending path once for each level gained. An absent ID means manual allocation.
 Players learn spells through the normal book and retain unspent points at completion.
 Followers keep their own college levels and continue with the standard NPC rule.
+On a sheet in Passive mode the rows cannot be clicked. The exception is a follower with
+the option **Choose follower schemes** on: `ArcanumSectorDemo.CanChooseScheme` decides.
 
 The Educator biography reacts to successful training and to player level changes
 after follower advancement. `EducateFollowers` visits direct followers in party order.
@@ -70,10 +72,10 @@ changed ranks through the standard growth record. Restoring packed skills is sil
 
 When extending the shared sheet, keep the following dependencies in view.
 
-- Both windows read derived values through `ArcanumSectorDemo.StatLevel`. The armor
+- Both windows read derived values through `StatLevels.Of`. The armor
   row is the AC adjustment. `SheetAdjustment` excludes innate causes from the tint.
   Skill bars use the effective level and training. A refund checks the paid ranks.
-- The sheet resolves the examined portrait through `ExaminePortrait` and renders
+- The sheet resolves the examined portrait through `PortraitGallery.Examine` and renders
   instrument arts 254 and 255 using effective alignment and aptitude. The technology
   page reads the same recipes as the schematic book and names each first alternative.
 - The player save stores base stats, CP, skills and training, spells, degrees, damage
@@ -83,7 +85,7 @@ When extending the shared sheet, keep the following dependencies in view.
   The technology aptitude setter also reevaluates the effects of worn items.
 - Inventory source and biography entries hold basic prototype numbers. The game adds
   the file-number offset once when creating an item. Restored records already contain
-  file numbers. `GenerateStartingInventory` rebuilds the pack and purse on every shop
+  file numbers. `CharacterCreation` rebuilds the pack and purse on every shop
   visit, including size-appropriate clothing and items for paid Heal and Pick Locks.
   The menu discards the temporary keeper and its stock. On acceptance it fills empty
   weapon and armor slots. The first snapshot records the accepted inventory.

@@ -48,7 +48,7 @@ interface, then tap the creature. A shorter way can be chosen on
 | Menu on tap | A tap on a creature stops the game and shows "Talk" and "Attack" over it. A tap elsewhere puts them away |
 | Two-finger tap | Tapping with two fingers around it; anywhere else the two fingers are the secondary button |
 
-The choice is kept per device (`TouchSettings`). The gestures are recognised by `TouchGestures`, a
+The choice is kept per device (`ClientSettings`). The gestures are recognised by `TouchGestures`, a
 plain class fed with the fingers once a frame; `TouchSource` reads them from the screen. Zooming and
 panning the view have no gesture yet, and the interface's own right-click actions (using an item in
 the inventory, removing a waypoint on a map) cannot be reached by touch.
@@ -65,7 +65,8 @@ The buttons do what they do in the original game:
 | Left click on an item | Pick up | Pick up |
 | Left click on the ground | Walk there | The same |
 | Right click | The player stops and turns to the pointer | From a standstill the player leaves combat mode; otherwise it stops |
-| Right click while aiming a spell | Cancels the spell | The same |
+| Left click while aiming a spell | Casts it at what is clicked, if the spell takes it. The spell stays aimed and the next click casts it again; a click on nothing does nothing | The same |
+| Right click while aiming a spell | Ends the aim | The same |
 | The pointer resting on a thing | The message window describes it, and its examine script runs | The same; followers and the dead are passed through unless Alt is held |
 
 Combat mode is switched by the button of the interface, by **R** and by the right click; it switches
@@ -75,23 +76,27 @@ party is under attack. Nothing switches it off when a fight ends.
 
 **Called shots.** Hold comma for the head, period for an arm or slash for a leg when starting the attack. The choice lasts through the approach and the weapon release. The cursor shows the intended body part. The arm and leg pictures correct a mix-up in the original interface.
 
+**Speaking to followers.** Press Enter to open the speech editor or Shift+Enter during your turn. Enter sends the line and Escape discards it. Use a follower's name or `#` for the whole group. For example, `#stay close` calls nearby followers in and `Virgil wait` addresses one companion. A Walk or Attack order uses the cursor position at submission. The [follower system](followers.md) resolves command words from the installed language tables.
+
 **Taking turns.** Tab switches between real time and turn-based play. The classic bar appears above the bottom panel during turns. Green lights show the points that would remain, orange lights show what the action would use and red lights show the shortfall. On another actor's turn three green lights move along the bar. Press Enter or click the arrow to pass when idle. You can rebind these keys in Controls.
 
 **Extra combat HUD.** Enable this in Options for the current profile to see health bars, numeric action points, initiative and two extra combat buttons. Health bars cover fighters. The turn queue can also include peaceful bystanders.
 
 **Speaking to a creature.** Every living NPC answers the click, dialog or no dialog. From under five
 tiles the player speaks from where it stands; from further it walks up to the NPC first
-(`PlayerController.InUseRange`, `ArcanumSectorDemo.TalkRange`). `ArcanumSectorDemo.StartDialog` then
+(`PlayerUse.Reaches`, `PlayerUse.TalkRange`). `ArcanumSectorDemo.StartDialog` then
 runs the NPC's dialog script, as the original does: a script that opens a conversation opens it, and
 when the script leaves the default to run — or there is no script — the NPC turns to the player and
 says its generic greeting over its head (`ArcanumSectorDemo.Greetings.cs`,
 `DialogConversation.GenericGreeting`), or runs away if it had surrendered to the party. The rules are
 in [`documentation/dialog.md`](../documentation/dialog.md#speaking-to-someone).
 
+**Reading and choosing replies.** The HUD holds the speaker's words until the next reply. Temporary speech shares eight slots and uses the Text Duration slider in Options. Its range is zero to ten seconds with a six-second default. Hovering a reply turns it yellow. Press the left mouse button or use the numbered keys to select it. Long replies widen the list around its centre. The next node restores the usual width if its replies fit.
+
 Dragging with the right (or the middle) button moves the view — that is this project's, not the
 original's; only a right button released where it went down is a click.
 
-Code: `PlayerController` (`LeftClick`, `RightClick`), `ArcanumSectorDemo.CombatMode.cs`,
+Code: `PlayerPointer` (`Click`, `SecondaryClick`), `ArcanumSectorDemo.CombatMode.cs`,
 `HoverController` (looking).
 
 ### The pointer's art
@@ -123,6 +128,9 @@ picture is built once per enlargement and kept.
 A finger and a controller have no pointer: `GameCursor` leaves the system's alone while one of them
 is the pointing device. Called shots use art 818 for the head, 820 for an arm and 819 for a leg.
 
+
+**Scrolling at the edge of the screen.** With the pointer against the edge of the window the view moves that way and the pointer turns into an arrow, as in the original: 20 pixels to the side or 10 up and down every 28 ms, and no farther from the character than Perception / 2 + 3 tiles. At the limit the arrow is crossed out. `ViewScroll` holds the rule, `ScreenEdge` finds the edge, `IsoCameraController` moves the view. It works in the world, while a target is picked and in a conversation, not under a window. When the character walks away from the middle, the view returns to it.
+
 To add a cursor mode, add its state to `CursorArt.State`, map it in `CursorArt.OfMode` and set the state in `GameCursor.Wanted`. Check the hot spot and animation at each interface scale.
 
 ### The action-point bar
@@ -137,17 +145,21 @@ begin; on bare ground, for the walk. `ActionPointLights` holds the split and the
 plain code. `PointerAndActionPointBarTests` checks this calculation.
 
 ```csharp
-GameInput input = GameInput.Instance;
-if (input.Down(PointerButton.Primary) && !PointerUi.IsOverUi())
-    WalkTo(camera.ScreenToWorldPoint(input.PointerPosition));
+[Inject] private GameInput _input;
+// ...
+if (_input.Down(PointerButton.Primary) && !PointerUi.IsOverUi(_input))
+    WalkTo(camera.ScreenToWorldPoint(_input.PointerPosition));
 ```
+
+`GameInput` and `InputMap` belong to the application and are the same in every scene. A component of the scene gets them by injection before its first `Start`; one that is added while the game runs has to come from a `ComponentFactory` ([services and scopes](services-and-scopes.md)).
 
 | Question | Member | With a mouse and a keyboard |
 |---|---|---|
 | Where is the pointer? | `PointerPosition`, `PointerPresent` | the cursor, in screen pixels from the bottom-left corner |
 | Was a button pressed, is it held, was it released? | `Down` / `Held` / `Up` (`PointerButton`) | `Primary` = left, `Secondary` = right, `Tertiary` = middle |
-| Is the pointer over the interface? | `PointerUi.IsOverUi()` | what the UI event system reports |
+| Is the pointer over the interface? | `PointerUi.IsOverUi(input)` | what the UI event system reports |
 | How far did the wheel turn? | `Scroll` | notches this frame; positive is away from the player |
+| How many whole steps is that? | `ScrollSteps` | for what moves in steps (a zoom level, a row): one per notch of a wheel, and as many for a swipe on a trackpad, which arrives as small fractions over many frames |
 | Which way is the view being pushed? | `Pan` | the arrow keys and W A S D, each axis from -1 to 1 |
 | A key that is not an action | `KeyDown` / `KeyHeld` / `KeyUp`, `KeyDownOrRepeat` | the key, named by `KeyCode` |
 | What was typed? | `Text` | printable characters only; Backspace and Enter are keys |
@@ -192,8 +204,8 @@ one notch of the wheel scrolls a list by exactly its `ScrollRect.scrollSensitivi
 | `ToggleCombatMode` | Tab | Turn-based mode |
 | `EndTurn` | Enter (keypad Enter always works too) | End turn |
 | `RecenterCamera` | Space | Centre on party |
-| `ZoomIn` | = (keypad + also works) | Zoom in one whole level |
-| `ZoomOut` | - (keypad - also works) | Zoom out one whole level |
+| `ZoomIn` | = (keypad + also works) | Zoom in — one whole level, with **Options → World view zoom** on |
+| `ZoomOut` | - (keypad - also works) | Zoom out — one whole level, with the same option on |
 | `QuickSave` | F7 | Quick save (the original's key) |
 | `QuickLoad` | F9 | Quick load: back to the last save |
 | `Rest` | S | Sleep / wait menu (the original's key) |
@@ -209,7 +221,6 @@ one notch of the wheel scrolls a list by exactly its `ScrollRect.scrollSensitivi
 | `ToggleQuestDebug` | Shift+2 | Debug: quests |
 | `ToggleRenderStats` | Shift+3 | Debug: render stats |
 | `ToggleFrameRate` | Shift+4 | Debug: frame rate |
-| `OpenChargen` | Shift+5 | Debug: new character |
 | `SceneryDiagnostics` | Shift+6 | Debug: scenery |
 
 F1–F6 are the original's group orders. The debug toggles answer only with Shift held; rebinding one
@@ -241,9 +252,11 @@ frame after the key press.
 Code asks the table instead of reading the keyboard:
 
 ```csharp
-if (InputMap.Instance.Down(GameAction.OpenMap)) …                              // a gameplay hotkey
-if (InputMap.Instance.Down(GameAction.Cancel, InputContext.WindowModal)) …     // a window's own Esc
-if (InputMap.Instance.DownGlobal(GameAction.QuickSave)) …                      // works in any state
+[Inject] private InputMap _keys;
+// ...
+if (_keys.Down(GameAction.OpenMap)) …                              // a gameplay hotkey
+if (_keys.Down(GameAction.Cancel, InputContext.WindowModal)) …     // a window's own Esc
+if (_keys.DownGlobal(GameAction.QuickSave)) …                      // works in any state
 ```
 
 Every poll names a **context**: `Gameplay` (the default), `WindowModal`, `Dialog`, `Cutscene` or
@@ -288,7 +301,7 @@ The map and note editor read some keys directly. Rebinding a global action to on
 | The device manager | `Assets/_Game/Scripts/Runtime/Controls/GameInput.cs` |
 | What a source is, one frame of input, the pointer's buttons | `Assets/_Game/Scripts/Runtime/Controls/InputSource.cs` |
 | Mouse and keyboard; the key name table | `MouseKeyboardSource.cs`, `KeyCodeMap.cs` (same folder) |
-| Touch screen: the fingers, what they mean, the player's choice | `TouchSource.cs`, `TouchGestures.cs`, `TouchSettings.cs` (same folder) |
+| Touch screen: the fingers, what they mean, the player's choice | `TouchSource.cs`, `TouchGestures.cs`, `TouchSecondary.cs` (same folder) |
 | The menu a tap brings up over a thing | `Assets/_Game/Scripts/Runtime/UI/TouchActionMenu.cs`; built by `Assets/Editor/InterfaceHudBuilder.cs` (`AddTouchActions`) |
 | Input routing to the interface | `UiInput.cs`, `PointerUi.cs` (same folder) |
 | Actions, contexts, the table, persistence | `Assets/_Game/Scripts/Runtime/Controls/InputMap.cs` |

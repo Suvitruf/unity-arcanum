@@ -46,8 +46,8 @@ var resources = tileMap.RenderSector(terrain, offX, offY, root, baseMaterial, so
 `RenderSector` parents its output under `root` and, when `batch` is true, produces a single mesh; otherwise it falls
 back to one sprite per tile via a caller-supplied `PlaceTileDelegate` (so the host keeps control of depth/Z order).
 Keep the returned resource handle with the sector. Call `resources?.Dispose()` when
-retiring its root. The handle owns the generated mesh, material and atlas. Source sprites
-can be shared by other sectors and live with the renderer.
+retiring its root. The handle owns the generated mesh, material and atlas. The pictures of the
+tiles are shared by all sectors and live with the renderer, as palette indices of one byte a pixel.
 
 `BlendMisses` / `BlendMissSamples` expose the tiles whose every blend variant was missing (they fell back to the
 base tile) — a diagnostic for terrain coverage.
@@ -56,19 +56,18 @@ base tile) — a diagnostic for terrain coverage.
 
 The in-game path (`batch: true`) builds **one mesh per sector** instead of 4096 GameObjects:
 
-1. Collect the sector's **distinct** tile textures and pack them into one `Texture2D` atlas (`PackTextures`).
-2. Emit one quad per tile, UV'd into the atlas. **Mirror-edge tiles** (the flip edges that reuse a canonical
-   neighbour drawn horizontally swapped) are handled by swapping the quad's U coordinates — no separate texture.
+1. Collect the sector's **distinct** tile pictures and write them into one `Texture2D` atlas. The colours are looked up on the way, so a tile never has a texture of its own. Tiles of different sizes go through `PackTextures`.
+2. Emit one quad per tile, UV'd into the atlas and laid around `IsoProjection.TileToWorld`, the middle of the tile and the point where things stand on it. The hotspot of the tile art is not used, as in the original. **Mirror-edge tiles** (the flip edges that reuse a canonical neighbour drawn horizontally swapped) are handled by swapping the quad's U coordinates — no separate texture.
 3. Order the quads **back-to-front by isometric depth** (`x + y`) so the diamond tile edges overlap correctly
    within the single transparent mesh.
-4. Give every vertex white vertex colours — the URP 2D lit sprite shader multiplies by vertex colour, so a bare
-   mesh would otherwise render black under lighting.
+4. Give every vertex a white colour and, as the third texture coordinate, the kind of its tile (indoors or outdoors). The ground shader multiplies by the first and chooses the light by the second, see [Light and shadows](lighting.md).
 
-The result is one draw call per sector. Terrain deliberately bypasses the shared runtime sprite atlas while
-building (each tile is packed into the *mesh* atlas instead), and restores it afterwards.
+The result is one draw call per sector. Terrain does not use the shared runtime sprite atlas: each tile is packed into the *mesh* atlas instead.
 
 For individual textures, `ArtTextureFactory` expands palette indices directly
-into the first mip of a readable RGBA32 texture via `GetPixelData<Color32>`.
+into the first mip of an RGBA32 texture via `GetPixelData<Color32>`. After `Apply` the
+texture lives on the graphics card only, unless the caller asks for `keepsPixels` because
+it reads the picture again, as the mouse pointer does with the icon it carries.
 The borrowed view lasts only through the write. It must never be cached across
 `Apply` or a texture resize. Palette index zero stays transparent, and empty
 frames get a cleared, nonzero-sized texture. The optional shared sprite atlas
@@ -89,18 +88,18 @@ Single-threaded WebGL uses the synchronous reader.
 
 On a plotted route the controller looks ahead up to 32 path steps. The streaming loop
 can prepare up to five missing sectors for the next square. A worker parses immutable
-records. The main thread warms tile sprites and builds inactive scenery in slices of
+records. The main thread warms tile pictures and builds inactive scenery in slices of
 about 2 ms. A change of direction discards obsolete layers. Only an actual request can
 register scripts, activate objects or publish collision data.
 
-`LoadSectorAsync` checks the path, mount generation and overrides before reusing a
+`SectorLoader.Load` checks the path, mount generation and overrides before reusing a
 prediction. On a miss it prepares the requested data first. It reserves a handle,
 registers scripts and builds terrain. The remaining stages publish static objects,
 roofs, lights, blocking and mobiles. The sector becomes walkable after the mobile stage.
-Saved items and connected roof groups follow. A reserved handle alone does not establish
+Saved items follow. A reserved handle alone does not establish
 walkability. The same loop serializes jumps and retires up to one sector per frame.
 
-Terrain resolution caches the selected sprite by packed ID. Mount changes invalidate
+Terrain resolution caches the selected picture by packed ID. Mount changes invalidate
 those choices. Loose art disables advance warming and forces a fresh choice on each
 build. All 4,096 cells share reusable geometry buffers. A complete grid uses one
 precomputed draw order. A grid with missing cells sorts its remaining indices to
@@ -119,6 +118,12 @@ Compare `gc` (bytes allocated during a frame) with `heapUsed` and `heapReserved`
 frames apart. Use the main-thread `GC.Collect` and `GarbageCollector.CollectIncremental`
 samples to locate pauses. They can overlap. Capture allocation stacks in a separate
 run and include the Editor timeline when investigating Editor UI overhead.
+
+## Bogs and sewers
+
+Tiles with the flag *sinkable* change how the things on them are drawn (see [Shallow water](../documentation/art-and-graphics.md#shallow-water)). `ShallowWater` belongs to the loaded map. It is told of everything that is placed on a tile, keeps the flag of the object up to date, and hands the material of whoever stands in water two values: how far down the picture goes and how much of it is under the surface. `WorldSprite.shader` does the rest.
+
+The `Transform` stays where it was, so walking, sorting and reach are not touched. Code that needs the place where the picture is seen, such as a click or a label, should ask for `WorldObject.PictureBounds` and not for `View.bounds`.
 
 ## Where it's used
 

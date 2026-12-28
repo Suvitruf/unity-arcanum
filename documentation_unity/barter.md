@@ -33,8 +33,8 @@ implementation keeps money as a counter on the character rather than as pile obj
 ## Pricing
 
 `BarterPricing` (in `Arcanum.Runtime`) is a line-for-line port of the engine's `item_cost`; the two
-functions that need the world — the NPC's script and its buy list — are
-`ArcanumSectorDemo.BarterSellPrice` and `BarterBuyPrice` (`ArcanumSectorDemo.Barter.cs`).
+functions that also need the world — the NPC's script and its buy list — are
+`Trade.SellPrice` and `BuyPrice` (`Runtime/World/Trade.cs`).
 
 - **Worth**: 300 for an item that is not identified, else `OBJ_F_ITEM_WORTH`, floored at 2.
 - **Selling**: the merchant pays `worth × (haggle/2 + 50) / 100` — from 50% of worth with no skill up to
@@ -47,7 +47,7 @@ functions that need the world — the NPC's script and its buy list — are
 
 **Who buys what** (`BarterPricing.CheckSell`, the engine's `item_check_sell`): nothing worthless or
 broken; below Expert training only what the NPC's script allows and its buy list names
-(`ArcanumSectorDemo.OnBuyList`, read from `rules/InvenSourceBuy.mes` by `InvenSourceTable.ReadBuyLists`);
+(`Trade.IsWanted`, read from `rules/InvenSourceBuy.mes` by `InvenSourceTable.ReadBuyLists`);
 stolen goods only to a fence. **What is sold** (`CheckBuy`): below Master training nothing flagged
 `OIF_WONT_SELL` and nothing the NPC wears. An item sold to a merchant becomes identified. An
 Apprentice is shown the markup, "(N%)", after the merchant's price.
@@ -69,8 +69,8 @@ stunned, mute) says nothing, as in the original.
 
 ## Playing for an item
 
-Drag merchandise onto the gambling box. The icon changes on entry, and the dealer states the price or reason for refusal. `BarterPricing.WagerLine` checks the opponent's Gambling points, the player's maximum stake, gold and training. `SkillActions.Invoke` consumes the pre-drawn roll stored on `CharacterStory`. The player save retains the next roll across a reload. Fate can override the result.
+Drag merchandise onto the gambling box. The icon changes on entry, and the dealer states the price or reason for refusal. The stake is the price of the item even when the dealer would not sell it (`Trade.WagerPrice`). `BarterPricing.WagerLine` checks the opponent's Gambling points, the player's maximum stake, gold and training. `SkillActions.Invoke` consumes the pre-drawn roll stored on `CharacterStory`. The player save retains the next roll across a reload. Fate can override the result.
 
-For ammunition and gold the quantity prompt comes after the roll. Cancelling leaves the goods and purses intact and consumes the roll. A loss transfers the stake to the merchant. A win transfers the requested items to the player free of charge and changes the dealer's reaction according to their worth.
+For ammunition and gold the quantity prompt comes after the roll. Cancelling leaves the goods and purses intact and consumes the roll. A loss transfers the stake to the merchant. A win transfers the requested items to the player free of charge and changes the dealer's reaction according to their worth. Goods the player cannot carry are laid at the player's feet. If a script forbids the transfer, the goods stay with the dealer and the reaction does not change (`Packs.DeliverWinnings`).
 
-Ordinary purchases and sales also use `DealReaction`. An Apprentice haggler sees the price markup on the merchant's quote.
+Ordinary purchases and sales also use `Trade.NoteDeal`. An Apprentice haggler sees the price markup on the merchant's quote.

@@ -7,8 +7,8 @@ This page says where they live in the Unity project.
 
 | Part | Type / member | File |
 |---|---|---|
-| Arming, switching off, using up | `FateRules` (`Activate`, `Deactivate`, `Resolve`), `Fate` | `Runtime/Character/FateRules.cs` |
-| The points and the armed fates | `PlayerCharacter.Story.FatePoints`, `ArmedFates` | `Runtime/Character/PlayerCharacter.cs` |
+| Arming, switching off, using up | `FateRules` (`Activate`, `Deactivate`, `Resolve`), `Fate` | `Rules/Character/FateRules.cs` |
+| The points and the armed fates | `PlayerCharacter.Story.FatePoints`, `ArmedFates` | `Rules/Character/PlayerCharacter.cs` |
 | The window | `FateWindow`, built by `FateWindowBuilder` (menu *Arcanum → UI → Create Fate Window Prefab*) | `Runtime/UI/FateWindow.cs` |
 | The button, the counter, the key | `InterfaceHud.OpenFate`, `FateText`; `GameAction.OpenFate` (F, rebindable) | `Runtime/UI/InterfaceHud.cs` |
 
@@ -22,11 +22,11 @@ A fate is used up by `FateRules.Resolve(critter, fate)`, called where the origin
 | the six skill fates | `SkillActions.Invoke`, after the critical has been rolled |
 | critical hit, critical miss | `CombatMath.ResolveAttack`, after the roll, the critical and the dodge |
 | force good reaction | `ArcanumSectorDemo.ApplyFateToConversation`, as a conversation opens |
-| spell at maximum | `Casting.ExecuteStage` — the caster's aptitude is overridden for that stage (`Critter.AptitudeOverride`) |
+| spell at maximum | `Casting.ExecuteStage` — the caster counts as having an aptitude of 100 for that casting (`MaintainedSpell.ParentAptitude`) |
 | save against magick | `Casting.RollResist` |
 
 `Resolve` answers false for anybody but a player's character, so the call sites need no test of
-their own. `FateRules.Resolved` tells the window to let a button up.
+their own. `PlayerCharacter.FateResolved` tells the window to let a button up.
 
 ## Testing
 

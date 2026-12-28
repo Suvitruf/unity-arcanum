@@ -9,30 +9,32 @@ This page says where they live in the Unity project.
 |---|---|---|
 | The tab with its four buttons and caption | `SkillTray`, built by `InterfaceHudBuilder` | `Runtime/UI/SkillTray.cs` |
 | What a button does | `ArcanumSectorDemo.PressSkillButton` | `Runtime/World/ArcanumSectorDemo.SkillBar.cs` |
-| Disarm Traps: the aim and the click in the world | `IsTargetingSkill`, `ApplySkillAt`, `HandleTrapDisarm` | same |
-| Repair: the aim into the inventory and the click | `IsAimingRepair`, `ApplyRepairTo` | same |
-| Repair inside the inventory window | `InventoryWindow.TakesRepairAim`, `FollowRepairAim`, `PickForRepair` | `Runtime/UI/InventoryWindow.cs` |
+| What is being aimed: one thing at a time, be it a skill, a spell, an item, a throw or an order | `Targeting` | `Runtime/World/Targeting.cs` |
+| What the pointer is on, for a look and for a click, with and without an aim | `PointerTargets` | `Runtime/World/PointerTargets.cs` |
+| Disarm Traps: the click in the world | `ApplySkillAt`, `HandleTrapDisarm` | `Runtime/World/ArcanumSectorDemo.SkillBar.cs` |
+| Repair: the click in the inventory | `AimRepair`, `ApplyRepairTo` | same |
+| Repair inside the inventory window | `InventoryWindow.TakesRepairAim`, `FollowAim`, `PickForRepair` | `Runtime/UI/InventoryWindow.cs` |
 | Pick Pocket: the click on a creature, the gate, the walk and the attempt | `ApplyPickPocketAt`, `OpenStealWindow`, `BeginTheft`, `NotifyCaughtStealing` | `Runtime/World/ArcanumSectorDemo.PickPocket.cs` |
 | The steal window | `InventoryWindow.OpenSteal`, `AttemptTheft` (`Mode.Steal`) | `Runtime/UI/InventoryWindow.cs` |
 | Prowling: the flags, the pose, what ends it, the hover line, the backstab's conditions | `ToggleProwling`, `SetConcealed`, `RevealAttacked`, `ProwlingStateLine`, `BackstabOn` | `Runtime/World/ArcanumSectorDemo.Prowling.cs` |
-| What an NPC sees and hears | `AiKos.SeeShortfall`, `HearShortfall`, `Perceives` | `Runtime/Combat/AiKos.cs` |
-| Lines through the world: sight, cover, the cost of sound | `SpellGeometry.Trace`, `SoundCost` | `Runtime/Combat/SpellGeometry.cs` |
-| Backstab and "unaware" in the attack roll | `CombatMath` (`Backstab`, `AttackOptions.TargetUnaware`) | `Runtime/Combat/CombatMath.cs` |
-| The rolls and their outcomes | `SkillActions.Invoke` (skill 5 Pick Pocket, 12 Repair, 15 Disarm Traps) | `Runtime/Character/SkillActions.cs` |
+| What an NPC sees and hears | `AiKos.SeeShortfall`, `HearShortfall`, `Perceives` | `Rules/Combat/AiKos.cs` |
+| Lines through the world: sight, cover, the cost of sound | `SpellGeometry.Trace`, `SoundCost` | `Rules/Combat/SpellGeometry.cs` |
+| Backstab and "unaware" in the attack roll | `CombatMath` (`Backstab`, `AttackOptions.TargetUnaware`) | `Rules/Combat/CombatMath.cs` |
+| The rolls and their outcomes | `SkillActions.Invoke` (skill 5 Pick Pocket, 12 Repair, 15 Disarm Traps) | `Rules/Character/SkillActions.cs` |
 | What the world does for a roll (messages, the trap, the lock) | `SkillActionEnvironment`, filled by `CreateSkillEnvironment` | `Runtime/World/ArcanumSectorDemo.Actions.cs` |
 
 ## Two kinds of aim
 
-A skill aimed at something **in the world** (Disarm Traps) is `IsTargetingSkill`: the player
-controller hands the next click to `ApplySkillAt`, and opening any window drops the aim.
+One thing is aimed at a time, and `Targeting` holds it: taking up a skill puts away the spell, the item or the order that waited for a click before. Every button but Repair also closes whatever window is open.
 
-Repair is aimed at an item **in a window**, so it is kept apart (`IsAimingRepair`) and lives while
-the inventory is open. The inventory window watches it every frame (`FollowRepairAim`):
+A skill aimed at something **in the world** (Disarm Traps, `AimMode.Skill`): the player controller hands the next click to `ApplySkillAt`, and opening any window drops the aim.
+
+Repair is aimed at an item **in a window** (`AimMode.Repair`) and lives while the inventory is open. The inventory window watches the aim every frame (`FollowAim`), and does the same for a spell cast at a carried item:
 
 - when the aim begins, the window rebuilds its items as targets — they cannot be dragged, and a
   click on one calls `ApplyRepairTo`;
 - the secondary button anywhere but on an item gives the aim up;
-- when the aim ends, for whatever reason, the window closes — as the original's does.
+- when the aim ends, for whatever reason, the window closes — as the original's does. Repair ends with the item that was picked. A spell does not end with its cast: it waits for the next item.
 
 Closing the window by hand ends the aim (`OnHide`).
 
@@ -47,7 +49,7 @@ across. A drag to the other side, or a secondary click, calls `ArcanumSectorDemo
 sends the player to the creature (`PlayerController.ApproachThen`) and closes the window; the roll is
 made on arrival.
 
-A creature's money is shown there as the object it is (`EnsureGoldPurse`), although the same purse is
+A creature's money is shown there as the object it is (`Packs.ShowMoney`), although the same purse is
 hidden in every other mode of the window.
 
 The original's window is laid out differently (the loot screen with the creature's portrait, and a
@@ -57,8 +59,8 @@ doll-or-pack switch on the player's side too); ours keeps the port's two-panel l
 
 Concealment is two bits of `WorldObject.CritterFlags` (`OcfConcealed`, `OcfMovingSilently`); the
 world sets them for a critter and its followers together (`SetConcealed`). The standing clip of a
-concealed critter is the crouch: `PlayerController.SetClip` and `FollowerController.SetClip` swap the
-stand animation for `ArcanumSectorDemo.StandAnimOf(body)`; the gait while moving comes from
+concealed critter is the crouch: `PlayerBody.Stand` and `FollowerController.SetClip` swap the
+stand animation for `Concealment.StandAnimOf(body)`; the gait while moving comes from
 `CritterMovement.Gait`.
 
 Nothing is rolled. `AiKos.SeeShortfall` and `AiKos.HearShortfall` are the original's two tests and

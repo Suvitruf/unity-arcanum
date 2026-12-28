@@ -11,10 +11,10 @@ are in the Unity project, what is missing, and how to test it.
 | The rules: when the menu opens, what an hour does, when the party wakes, getting into and out of a bed | `ArcanumSectorDemo` (partial) | `Runtime/World/ArcanumSectorDemo.Rest.cs` |
 | The menu (window art 565, eight rows) | `RestMenu`, built by `InterfaceHudBuilder` | `Runtime/UI/RestMenu.cs` |
 | The button and the key (`GameAction.Rest`, S) | `InterfaceHud.Rest` | `Runtime/UI/InterfaceHud.cs` |
-| What makes a bed | `Interaction.IsBed` | `Runtime/World/Interaction.cs` |
-| Using a bed | `PlayerController.Act` → `ArcanumSectorDemo.UseBed` | `Runtime/World/PlayerController.cs` |
-| Heal rate | `DerivedStats.HealRate(Critter)` | `Runtime/Character/DerivedStats.cs` |
-| What a jump of the clock makes overdue (fatigue, poison) | `WorldSimulation.ClockJumped`, `PoisonEffects.FireOverdue` | `Runtime/World/`, `Runtime/Character/` |
+| What makes a bed | `Interaction.IsBed` | `Rules/World/Interaction.cs` |
+| Using a bed | `PlayerUse.Use` → `ArcanumSectorDemo.UseBed` | `Rules/World/PlayerUse.cs` |
+| Heal rate | `DerivedStats.HealRate(Critter)` | `Rules/Character/DerivedStats.cs` |
+| What a jump of the clock makes overdue (fatigue, poison) | `WorldSimulation.ClockJumped`, `PoisonEffects.FireOverdue` | `Runtime/World/`, `Rules/Character/` |
 
 The world owns the state (`RestMenuOpen`, `IsResting`); the HUD only shows the menu while the world
 says it is open. While it is open the world takes no clicks.
@@ -46,7 +46,7 @@ written before beds were saved, a sleeper claims the free bed its standpoint sta
 
 - The wanderers that keep to the dark (`ONF_WANDERS_IN_DARK`) wander like the others.
 - A door is used from the next tile only (the original allows two tiles for scenery and doors;
-  scenery is done: `PlayerController.InUseRange`).
+  scenery is done: `PlayerUse.Reaches`).
 
 Since 2026-12-04: wanderers mill about their standpoint (`ArcanumSectorDemo.Wander`), an attack on a
 sleeper wakes it first and is easier to land (`AttackOptions.TurnedOutOfBed`), a barter ends when the

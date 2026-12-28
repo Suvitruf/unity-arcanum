@@ -9,7 +9,7 @@ target. Players, NPCs, items and scripts share this pipeline.
 | Type | Responsibility |
 |---|---|
 | `SpellRulesResolver` | Loads all 223 native entries; exposes the 80 learnable college spells separately |
-| `SpellComponentResolver` | Parses stage selectors, component order, flags, effect payloads and branches |
+| `SpellRulesResolver`, in `SpellComponentResolver.cs` | Parses stage selectors, component order, flags, effect payloads and branches |
 | `SpellRules` | Costs, mastery, resistance, duration intervals and maintain capacity |
 | `Casting` | Checks admission, pays costs, resolves resistance and executes components |
 | `SpellMaintenance` | Tracks invocation identity, target membership, owned mutations and scheduled stages |
@@ -101,8 +101,9 @@ that an earlier version did not record. See [save architecture](saves.md) for it
 ## Effects and interface
 
 All six eye-candy slots use the shipped art and component instructions. Playback supports separate
-front/back layers, authored sounds and light cookies, reverse/random-start flags and animation callbacks.
+front/back layers, authored sounds and light masks, reverse/random-start flags and animation callbacks.
 Projectiles and damage effects use the same invocation as the resulting gameplay effect.
+A projectile turns the way it flies and is drawn among the things of the tile under it, like an arrow. When its target has moved by the time it arrives, it flies on to where the target is then. When the spell has ended on the way, as by the death of the target, it flies on without an effect.
 An effect with no modifier row still has an ID and a cause. For example, the temporary
 marker for Strong Poison is independent of the character's poison level.
 

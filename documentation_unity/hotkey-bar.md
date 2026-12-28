@@ -7,21 +7,21 @@ This page says where they live in the Unity project.
 
 | Part | Type / member | File |
 |---|---|---|
-| What the slots hold and what a press does | `ArcanumSectorDemo` (`PutItemOnHotkey`, `PutSkillOnHotkey`, `PutSpellOnHotkey`, `MoveHotkey`, `ClearHotkey`, `ActivateHotkey`, `SyncHotkeys`) | `Runtime/World/ArcanumSectorDemo.Hotkeys.cs` |
+| What the slots hold and what a press does | `Hotkeys` (`PutItem`, `PutSkill`, `PutSpell`, `Move`, `Clear`, `Press`, `Sync`) | `Runtime/World/Hotkeys.cs` |
 | The bar on the screen: icons, counts, the digit keys | `HotkeyBar` | `Runtime/UI/HotkeyBar.cs` |
 | One slot under the pointer: click, drop, carry | `HotkeySlotView` | `Runtime/UI/HotkeySlotView.cs` |
 | A skill button or a spell slot that can be carried to the bar | `HotkeyDragSource` | `Runtime/UI/HotkeyDragSource.cs` |
 | The prefab | `InterfaceHudBuilder.AddHotkeyBar` (menu *Arcanum → UI → Create Main Interface HUD Prefab*) | `Assets/Editor/InterfaceHudBuilder.cs` |
-| The save | `WorldSaveData.Hotkeys` | `Runtime/Saves/WorldSaveData.cs` |
+| The save | `WorldSaveData.Hotkeys` | `Rules/Saves/WorldSaveData.cs` |
 
 ## How an item sits on the bar
 
 As in the original, the item is not referenced: its `InvLocation` becomes `2000 + slot`
-(`ArcanumSectorDemo.FirstHotkeyLocation`). It stays in the player's inventory list, so weight, saving
+(`Hotkeys.FirstLocation`). It stays in the player's inventory list, so weight, saving
 and every "does the player have this" test see it as before; the inventory window leaves such items
 out of the pack's grid.
 
-`SyncHotkeys` keeps the slots true to that: an item that is gone, is somebody else's, or is no longer
+`Hotkeys.Sync` keeps the slots true to that: an item that is gone, is somebody else's, or is no longer
 at its slot's location empties the slot; an item found at a hotkey location with no slot — after a
 load — is given it back. The view calls it five times a second, and every press calls it first. This
 is why only skill and spell slots are written to the save.

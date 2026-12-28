@@ -27,7 +27,7 @@ package holds x86-64 code only, and a phone refuses it with
 ## Game data on the device
 
 1. Copy the Arcanum install folder to the device's storage or to its SD card. The game needs
-   `arcanum1.dat`, `arcanum2.dat` and `modules/Arcanum.dat`; `arcanum3.dat` and `arcanum4.dat` are
+   `arcanum1.dat`, `arcanum2.dat` and `modules/Arcanum.dat`; `arcanum3.dat`, `arcanum4.dat` and `modules/Arcanum.PATCH0` are
    wanted for a complete game.
 2. Start the game. On the data screen press **Allow file access** and switch the permission on in the
    system page that opens.

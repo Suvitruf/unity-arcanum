@@ -1,8 +1,9 @@
 # Scripts, actions and gameplay events
 
 The script VM is an engine-independent assembly. `ScriptVm` evaluates conditions, resolves operands
-and object sets, executes control flow, and calls `IScriptHost` for world behavior. The world host
-connects those requests to inventory, combat, movement, skills, dialogue and UI services.
+and object sets, executes control flow, and calls `IScriptHost` for world behavior. `ScriptHost` answers
+from the creature or thing it is asked about, the player's story and the tables of the game, and passes
+on to the world (`IScriptWorld`) what moves, fights, appears or goes there.
 
 All 142 action types have dispatch handlers, and all 53 condition types have substantive query bodies.
 Bad associates, maximum followers and physical breakage use shared ownership, stat and object-state rules.
@@ -62,7 +63,7 @@ trap flags are implemented independently of the remaining general material-damag
 ## Script attachments
 
 `ObjectInstanceReader` and `ObjectProtoInfo` retain all 36 sparse attachment slots, including script
-numbers, local flags and four packed counters. `InitializeScriptAttachments` follows whole-array
+numbers, local flags and four packed counters. `ObjectBuilder.FillScripts` follows whole-array
 inheritance: an absent instance array inherits the prototype; a present array replaces it completely.
 An explicit empty array clears the attachment list.
 
@@ -71,6 +72,14 @@ An explicit empty array clears the attachment list.
 snapshot preserve replacements, explicit zero removals and cleared authored flags/counters. Follower
 records preserve the same complete attachments and local state across maps, together with whether the
 first heartbeat already ran. Restore reconstructs this state without replaying gameplay events.
+
+## Dialogue hand-off
+
+`CALL_SCRIPT_EX` preserves the selected triggerer when invoking the conversation slot. Only a PC triggerer can open a conversation with `SAT_DIALOG`. The VM flushes local flags and counters before the first node reads them. Returning from the conversation resumes the speaker’s current dialogue attachment.
+
+`FLOAT_LINE` checks the viewport-sized vicinity around the triggerer for a PC and visits every resolved speaker. A missing listener also prevents the line's effects. `PRINT_LINE` uses the attachee and sends the requested message kind to the HUD.
+
+Nested `CALL_SCRIPT` invocations start with the called file's header and share it across the selected pairs. Each timer starts with a fresh header. Its `SAP_USE` attachment point lets the VM identify the event while the object's use slot retains its own flags, counters and script number.
 
 ## The game clock and the AI tick
 
@@ -149,8 +158,8 @@ approach and animation goals do not yet resume from saves.
 Skill checks use the available perception queries. Where the native luminance query is unavailable,
 its difficulty contribution is omitted; no synthetic light reading is supplied. This remains a fidelity
 limit, along with the broader perception and lock-admission behavior.
-Ranged cover uses the existing tile line-of-sight query. Native guard notification after a lock attempt,
-skill-result UI feedback, and weapon magical hit/critical adjustment fields remain incomplete.
+Ranged cover uses the existing tile line-of-sight query. Native guard notification after a lock attempt
+and skill-result UI feedback remain incomplete.
 
 Gold transfers avoid an original currency-duplication bug: if destruction of an exhausted source stack
 is vetoed by its script, the recipient is not credited while that stack remains intact.

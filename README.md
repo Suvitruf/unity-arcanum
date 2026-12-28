@@ -9,7 +9,7 @@ The engine reads maps, sprites, dialog, scripts and sound from your installation
 
 ## Run in the Unity Editor
 
-1. Open the repository root with **Unity 6000.3.11f1**. Let Unity resolve the packages and finish importing.
+1. Open the repository root with **Unity 6000.3.15f1**. Let Unity resolve the packages and finish importing.
 2. Open [DataBoot.unity](Assets/_Game/Scenes/DataBoot.unity) and press **Play**.
 3. When prompted, enter your install directory and choose **Apply folder**. The loader looks for `arcanum1.dat`, `arcanum2.dat` and `modules/Arcanum.dat`. Keep `arcanum3.dat` and `arcanum4.dat` available when present.
 4. Choose **Single Player** on the title screen. For an existing character, use Load Game or Last Save. [Unity saves](documentation_unity/saves.md) have their own format.
@@ -43,12 +43,12 @@ Keep archives, local configuration edits and player saves out of commits. The pr
 
 | Area | Implementation guides |
 |---|---|
-| World | [Terrain and streaming](documentation_unity/terrain-rendering.md), [town maps and travel](documentation_unity/world-travel.md), [clocks and events](documentation_unity/timed-systems.md) |
+| World | [Terrain and streaming](documentation_unity/terrain-rendering.md), [light and shadows](documentation_unity/lighting.md), [roofs and near walls](documentation_unity/roofs-and-walls.md), [town maps and travel](documentation_unity/world-travel.md), [clocks and events](documentation_unity/timed-systems.md) |
 | Characters | [Creation and advancement](documentation_unity/character-editor.md), [skills](documentation_unity/skill-bar.md), [companions](documentation_unity/followers.md) |
 | Encounters | [Combat and AI](documentation_unity/combat.md), [magic](documentation_unity/magick-spells.md), [fate points](documentation_unity/fate-points.md) |
 | Conversations | [Scripts and dialog](documentation_unity/scripting.md), [quests and journal](documentation_unity/quests.md) |
 | Items | [Inventory](documentation_unity/inventory.md), [barter](documentation_unity/barter.md), [crafting](documentation_unity/crafting-and-messages.md), [locks](documentation_unity/locks.md) |
-| Interface | [Controls](documentation_unity/controls.md), [windows and skins](documentation_unity/ui-skins.md), [gameplay options](documentation_unity/gameplay-options.md) |
+| Interface | [Controls](documentation_unity/controls.md), [windows and skins](documentation_unity/ui-skins.md), [films](documentation_unity/movies.md), [gameplay options](documentation_unity/gameplay-options.md) |
 
 Use the [original engine reference](documentation/README.md) to look up game rules and file formats. The [Unity guide](documentation_unity/README.md) maps those systems to assemblies, scenes and tests.
 

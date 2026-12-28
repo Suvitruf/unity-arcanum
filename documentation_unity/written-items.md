@@ -39,7 +39,7 @@ and can be run headless.
 
 ## Step by step
 
-1. **Opening.** Using a written item calls `ArcanumSectorDemo.UseItem`, which opens `WrittenWindow` with
+1. **Opening.** Using a written item calls `ArcanumSectorDemo.UseItemOnObject`, which opens `WrittenWindow` with
    the item's subtype and its text start line — for a newspaper, the issue number. The Vendigroth Times is
    chosen by the item's prototype. `WrittenWindow.Open` loads the matching `.mes` file once and caches it.
 2. **Fonts.** `UiSpriteProvider.GetInterfaceFont(artNum)` resolves the art number through
