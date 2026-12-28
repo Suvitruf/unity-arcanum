@@ -1,4 +1,5 @@
 using Arcanum.Runtime.Character;
+using Arcanum.Runtime.Combat;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -27,28 +28,26 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
-        public void OnlyTheOwnerCanReleaseTheWorldResolvers()
+        public void OnlyTheWorldThatAnswersTheRulesCanLeaveThem()
         {
-            var previousEffect = WorldObject.AuthoredEffectFactory;
-            var previousControl = ReputationRules.IsMindControlledBy;
             try
             {
                 var oldWorld = _first.AddComponent<ArcanumSectorDemo>();
                 var current = _second.AddComponent<ArcanumSectorDemo>();
-                oldWorld.BindWorldResolvers();
-                current.BindWorldResolvers();
-                oldWorld.ClearWorldResolvers();
-                Assert.AreSame(current, WorldObject.AuthoredEffectFactory.Target);
-                Assert.AreSame(current, ReputationRules.IsMindControlledBy.Target);
+                oldWorld.EnterRules();
+                current.EnterRules();
+                oldWorld.LeaveRules();
+                Assert.AreSame(current, Casting.World);
+                Assert.AreSame(current, CombatScriptCallbacks.World);
 
-                current.ClearWorldResolvers();
-                Assert.IsNull(WorldObject.AuthoredEffectFactory);
-                Assert.IsNull(ReputationRules.IsMindControlledBy);
+                current.LeaveRules();
+                Assert.AreSame(NoCastingWorld.Instance, Casting.World);
+                Assert.AreSame(NoCombatWorld.Instance, CombatScriptCallbacks.World);
             }
             finally
             {
-                WorldObject.AuthoredEffectFactory = previousEffect;
-                ReputationRules.IsMindControlledBy = previousControl;
+                Casting.World = null;
+                CombatScriptCallbacks.World = null;
             }
         }
     }

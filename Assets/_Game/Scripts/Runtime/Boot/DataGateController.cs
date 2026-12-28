@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using ApanasikDI;
 using Arcanum.Runtime.Controls;
 using Arcanum.Runtime.UI;
 using Arcanum.World;
@@ -23,6 +24,8 @@ namespace Arcanum.Runtime.Boot
     /// </summary>
     public sealed class DataGateController : MonoBehaviour
     {
+        [Inject] private GameInput _input;
+
         private const float PanelWidth = 760f, Margin = 20f;
         private const float AutoEnterDelay = 1.5f, RescanInterval = 1f;
 
@@ -83,8 +86,7 @@ namespace Arcanum.Runtime.Boot
         private void Update()
         {
             // Any click or key keeps the player on this screen.
-            GameInput input = GameInput.Instance;
-            if (_autoAt > 0f && (input.AnyDown || input.Down(PointerButton.Primary))) CancelAutoEnter();
+            if (_autoAt > 0f && (_input.AnyDown || _input.Down(PointerButton.Primary))) CancelAutoEnter();
             if (_autoAt > 0f && Time.time >= _autoAt && !_loading) EnterGame();
 
             // The files can arrive behind the game's back (copied into the folder on Android).

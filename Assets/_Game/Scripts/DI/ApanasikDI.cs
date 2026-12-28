@@ -3,47 +3,38 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace ApanasikDI
 {
-    public enum ServiceLifetime { Singleton, Transient, Pooled }
-
-    [AttributeUsage(AttributeTargets.Constructor | AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Parameter)]
-    public sealed class InjectAttribute : Attribute
+    public enum ServiceLifetime
     {
-        public bool Optional { get; }
-        public InjectAttribute(bool optional = false) => Optional = optional;
+        /// <summary>One for the container it is registered in, and for the scopes inside it.</summary>
+        Singleton,
+
+        /// <summary>A new one for everybody who asks. Whoever asked also disposes it.</summary>
+        Transient,
     }
 
     public interface IContainer : IDisposable
     {
         T Resolve<T>();
+        object Resolve(Type type);
+
+        /// <summary>False when the type is registered neither here nor further out. What goes wrong while a registered one is
+        /// made is thrown: a fault in a constructor must not look like a missing registration.</summary>
         bool TryResolve<T>(out T value);
-        object Resolve(Type t);
-        IEnumerable<T> ResolveAll<T>();
 
-        // Pooled retrieval (returns a lease that auto-returns to pool on Dispose)
-        Pooled<T> ResolvePooled<T>();
-    }
+        /// <summary>Every registration of a type, from the outermost container inwards.</summary>
+        IReadOnlyList<T> ResolveAll<T>();
 
-    public interface IObjectPool<T>
-    {
-        T Get();
-        void Return(T item);
-        int Count { get; }
-    }
+        /// <summary>Borrows an object from the pool of its type. Disposing the lease gives it back.</summary>
+        Pooled<T> ResolvePooled<T>() where T : class;
 
-    public readonly struct Pooled<T> : IDisposable
-    {
-        private readonly IObjectPool<T> _pool;
-        public T Value { get; }
-        internal Pooled(IObjectPool<T> pool, T value)
-        {
-            _pool = pool;
-            Value = value;
-        }
-        public void Dispose() => _pool?.Return(Value);
+        /// <summary>Makes an object of a class that need not be registered, with what its constructor and its
+        /// <see cref="InjectAttribute"/> members ask for. The caller owns it.</summary>
+        T Create<T>();
     }
 
     public interface IFactory<T>
@@ -56,494 +47,378 @@ namespace ApanasikDI
         T Create(TArg arg);
     }
 
-    internal sealed class ServiceDescriptor
-    {
-        public Type ServiceType { get; }
-        public ServiceLifetime Lifetime { get; }
-        public Func<Container, object> Factory { get; }
-        public object SingletonInstance; // cached
-        public object Tag; // optional extra (e.g., pool)
-
-        public ServiceDescriptor(Type serviceType, ServiceLifetime lifetime, Func<Container, object> factory)
-        {
-            ServiceType = serviceType;
-            Lifetime = lifetime;
-            Factory = factory;
-        }
-    }
-
+    /// <summary>
+    /// Holds the services of one lifetime and hands them out. A scope (<see cref="CreateScope"/>) is a container inside
+    /// another one: it asks further out for what it does not have itself, and is thrown away as a whole with all it made.
+    /// </summary>
+    /// <remarks>
+    /// Nothing is made up: a class that nobody registered is an error with its name, never a second private instance of it.
+    /// <see cref="Dispose"/> takes the scopes inside first, then what this container made, the last one first. What was handed
+    /// over ready made stays with whoever made it. Of the main thread only.
+    /// </remarks>
     public sealed class Container : IContainer
     {
-        private readonly Dictionary<Type, List<ServiceDescriptor>> _map = new();
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Delegate> _bakedCache = new();
+        private sealed class Registration
+        {
+            public readonly Container Owner;
+            public readonly Type Service;
+            public readonly ServiceLifetime Lifetime;
+            public readonly Func<Container, object> Make; // null: handed over ready made
+            public object Instance;
 
-        /// <summary>One reflected injection plan per TYPE (fields/properties bearing [Inject], hierarchy
-        /// included) — instances share it, so injecting 500 objects of one type reflects once, and types
-        /// with no [Inject] members return through the cached Empty plan without touching reflection.
-        /// Static: plans are pure type metadata, container-independent.</summary>
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, InjectionPlan> PlanCache = new();
+            public Registration(Container owner, Type service, ServiceLifetime lifetime, Func<Container, object> make, object instance = null)
+            {
+                Owner = owner;
+                Service = service;
+                Lifetime = lifetime;
+                Make = make;
+                Instance = instance;
+            }
+        }
 
+        /// <summary>The members of a type that carry <see cref="InjectAttribute"/>, base classes included. Looked up once for each
+        /// type; they say nothing about a container and so are shared by all.</summary>
         private sealed class InjectionPlan
         {
-            public static readonly InjectionPlan Empty = new InjectionPlan(
-                Array.Empty<(FieldInfo, bool)>(), Array.Empty<(PropertyInfo, bool)>());
+            private static readonly ConcurrentDictionary<Type, InjectionPlan> Plans = new();
 
-            public readonly (FieldInfo Field, bool Optional)[] Fields;
-            public readonly (PropertyInfo Property, bool Optional)[] Properties;
-            public bool IsEmpty => Fields.Length == 0 && Properties.Length == 0;
+            public readonly List<(FieldInfo Field, bool Optional)> Fields = new();
+            public readonly List<(PropertyInfo Property, bool Optional)> Properties = new();
+            public bool IsEmpty => Fields.Count == 0 && Properties.Count == 0;
 
-            public InjectionPlan((FieldInfo, bool)[] fields, (PropertyInfo, bool)[] properties)
+            public static InjectionPlan Of(Type type) => Plans.GetOrAdd(type, t => new InjectionPlan(t));
+
+            private InjectionPlan(Type type)
             {
-                Fields = fields;
-                Properties = properties;
-            }
-        }
-
-        private static InjectionPlan GetPlan(Type type) => PlanCache.GetOrAdd(type, t =>
-        {
-            // Walk the inheritance chain with DeclaredOnly: plain GetFields on the runtime type OMITS
-            // private fields declared in base classes (e.g. BaseWindow's [Inject]s on derived windows).
-            const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-            List<(FieldInfo, bool)> fields = null;
-            List<(PropertyInfo, bool)> properties = null;
-            for (var cur = t; cur != null && cur != typeof(object) && cur != typeof(MonoBehaviour); cur = cur.BaseType)
-            {
-                foreach (var f in cur.GetFields(Flags))
+                // Class by class: GetFields of the type itself leaves out the private fields of its base classes.
+                const BindingFlags Declared = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+                for (Type t = type; t != null && t != typeof(object) && t != typeof(MonoBehaviour); t = t.BaseType)
                 {
-                    var inj = f.GetCustomAttribute<InjectAttribute>();
-                    if (inj != null) (fields ??= new List<(FieldInfo, bool)>()).Add((f, inj.Optional));
-                }
-                foreach (var p in cur.GetProperties(Flags))
-                {
-                    var inj = p.GetCustomAttribute<InjectAttribute>();
-                    if (inj != null && p.CanWrite) (properties ??= new List<(PropertyInfo, bool)>()).Add((p, inj.Optional));
+                    foreach (FieldInfo field in t.GetFields(Declared))
+                        if (field.GetCustomAttribute<InjectAttribute>() is { } mark) Fields.Add((field, mark.Optional));
+                    foreach (PropertyInfo property in t.GetProperties(Declared))
+                        if (property.CanWrite && property.GetCustomAttribute<InjectAttribute>() is { } mark) Properties.Add((property, mark.Optional));
                 }
             }
-            if (fields == null && properties == null) return InjectionPlan.Empty;
-            return new InjectionPlan(
-                fields?.ToArray() ?? Array.Empty<(FieldInfo, bool)>(),
-                properties?.ToArray() ?? Array.Empty<(PropertyInfo, bool)>());
-        });
-
-        // Tracks already-injected instances (recursion guard). A ConditionalWeakTable, NOT a HashSet:
-        // weak keys let destroyed windows/NPCs be collected instead of being retained by the container
-        // for the app's lifetime, and its reference identity avoids UnityEngine.Object's overloaded
-        // Equals (the native alive-check) during lookups.
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> _injected = new();
-
-        private bool _disposed;
-        private readonly HashSet<Type> _implicitWarned = new();
-
-        /// <summary>When true, resolving an unregistered type ALWAYS throws — no implicit self-binding.
-        /// Default keeps the lenient behaviour but logs a warning per fabricated type, because a silently
-        /// constructed private instance (e.g. a second GameState) is a classic hidden-state bug.</summary>
-        public bool StrictRegistration;
-
-        public void InjectInto(object obj) => InjectMembers(obj);
-
-        public Container RegisterSingleton<TService>(TService instance)
-        {
-            var sd = new ServiceDescriptor(typeof(TService), ServiceLifetime.Singleton, _ => instance) { SingletonInstance = instance };
-            Add(sd);
-            return this;
         }
 
-        public Container RegisterSingleton(Type serviceType, object instance)
+        private readonly string _name;
+        private readonly Container _parent;
+        private readonly List<Container> _scopes = new();
+        private readonly Dictionary<Type, List<Registration>> _registrations = new();
+        private readonly Dictionary<Type, Func<Container, Type[], object>> _openGenerics = new();
+        private readonly List<IDisposable> _made = new();       // in the order they were made
+        private readonly List<(object Key, Type Type)> _making; // what waits for its dependencies now, of all scopes together
+
+        // Weak: a component that is destroyed must not be kept by the container that served it. By identity: the == of a Unity
+        // object asks the engine.
+        private readonly ConditionalWeakTable<object, object> _injected = new();
+        private bool _isDisposed;
+
+        public Container(string name = "application") : this(name, null)
         {
-            var sd = new ServiceDescriptor(serviceType, ServiceLifetime.Singleton, _ => instance) { SingletonInstance = instance };
-            Add(sd);
-            return this;
         }
 
-        public Container RegisterSingleton<TService, TImpl>() where TImpl : TService
-            => RegisterFactory<TService>(c => c.Construct(typeof(TImpl)));
-
-        public Container RegisterTransient<TService, TImpl>() where TImpl : TService
-            => RegisterFactory<TService>(_ => Construct(typeof(TImpl)), ServiceLifetime.Transient);
-
-        public Container RegisterTransient<TService>(Func<IContainer, TService> factory)
-            => RegisterFactory<TService>(c => factory(c));
-
-        public Container RegisterFactory<TService>(Func<Container, object> factory, ServiceLifetime lifetime = ServiceLifetime.Singleton)
+        private Container(string name, Container parent)
         {
-            var sd = new ServiceDescriptor(typeof(TService), lifetime, factory);
-            Add(sd);
-            return this;
+            _name = name;
+            _parent = parent;
+            _making = parent?._making ?? new List<(object, Type)>();
+            RegisterSingleton(new ComponentFactory(this));
         }
 
-        public Container RegisterPooled<TService>(Func<Container, TService> creator, int initial = 0, int capacity = 64, Action<TService> onRent = null, Action<TService> onReturn = null)
+        public override string ToString() => _parent == null ? _name : $"{_parent}/{_name}";
+
+        /// <summary>A container inside this one. It lives no longer than this one.</summary>
+        public Container CreateScope(string name)
         {
-            // onRent lives in the pool's Get() so it fires for REUSED items too, not only fresh ones —
-            // wrapping it into the creator (as before) skipped the hook whenever the bag had an item,
-            // handing out rented objects still in their onReturn state (e.g. deactivated vfx).
-            var pool = new SimplePool<TService>(() => creator(this), onReturn, capacity, onRent);
-
-            // Warm up
-            for (int i = 0; i < initial; i++) pool.Return(creator(this));
-
-            var sd = new ServiceDescriptor(typeof(TService), ServiceLifetime.Pooled, _ => pool.Get()) { Tag = pool };
-            Add(sd);
-            return this;
+            ThrowIfDisposed();
+            var scope = new Container(name, this);
+            _scopes.Add(scope);
+            return scope;
         }
 
-        // Convenience overload where the container constructs TImpl via DI
-        public Container RegisterPooled<TService, TImpl>(int initial = 0, int capacity = 64, Action<TImpl> onRent = null, Action<TImpl> onReturn = null) where TImpl : TService
+        // -------- Registration. The last one of a type wins, and one in a scope hides those further out. --------
+
+        /// <summary>A service that exists already. It is not disposed here: whoever made it does that.</summary>
+        public Container RegisterSingleton<TService>(TService instance) => RegisterSingleton(typeof(TService), instance);
+
+        /// <inheritdoc cref="RegisterSingleton{TService}(TService)"/>
+        public Container RegisterSingleton(Type service, object instance)
         {
-            return RegisterPooled<TService>(c => (TService)c.Construct(typeof(TImpl)), initial, capacity, x => onRent?.Invoke((TImpl)x), x => onReturn?.Invoke((TImpl)x));
+            if (instance == null) throw new ArgumentNullException(nameof(instance), $"No {service.Name} was handed over.");
+            return Add(new Registration(this, service, ServiceLifetime.Singleton, null, instance));
         }
 
-        // Register factory interfaces so you can resolve IFactory<...>
+        /// <summary>A service that is made when it is first asked for, and disposed with this container.</summary>
+        public Container RegisterSingleton<TService>(Func<IContainer, TService> make)
+            => Add(new Registration(this, typeof(TService), ServiceLifetime.Singleton, c => make(c)));
+
+        /// <inheritdoc cref="RegisterSingleton{TService}(Func{IContainer, TService})"/>
+        public Container RegisterSingleton<TService, TImplementation>() where TImplementation : TService
+            => Add(new Registration(this, typeof(TService), ServiceLifetime.Singleton, c => c.Construct(typeof(TImplementation))));
+
+        /// <summary>Everybody gets a new one, with the services of the container they ask.</summary>
+        public Container RegisterTransient<TService>(Func<IContainer, TService> make)
+            => Add(new Registration(this, typeof(TService), ServiceLifetime.Transient, c => make(c)));
+
+        /// <inheritdoc cref="RegisterTransient{TService}(Func{IContainer, TService})"/>
+        public Container RegisterTransient<TService, TImplementation>() where TImplementation : TService
+            => Add(new Registration(this, typeof(TService), ServiceLifetime.Transient, c => c.Construct(typeof(TImplementation))));
+
+        /// <summary>A pool, to be asked for as <see cref="IObjectPool{T}"/>. See <see cref="ObjectPool{T}"/> for the hooks.</summary>
+        public Container RegisterPooled<T>(Func<IContainer, T> make, int initial = 0, int capacity = 64,
+            Action<T> onRent = null, Action<T> onReturn = null, Action<T> onDiscard = null) where T : class
+            => RegisterSingleton<IObjectPool<T>>(c => new ObjectPool<T>(() => make(c), initial, capacity, onRent, onReturn, onDiscard));
+
+        /// <summary>Lets <see cref="IFactory{T}"/> and <see cref="IFactory{TArg, T}"/> be asked for without a registration of each.</summary>
         public Container EnableFactorySupport()
         {
-            // IFactory<T>
-            RegisterFactory(typeof(IFactory<>), (c, closedTypeArgs) =>
-            {
-                var tOut = closedTypeArgs[0];
-                var factoryType = typeof(FactoryImpl<>).MakeGenericType(tOut);
-                return Activator.CreateInstance(factoryType, this);
-            }, ServiceLifetime.Transient);
-
-            // IFactory<TArg, T>
-            RegisterFactory(typeof(IFactory<,>), (c, closedTypeArgs) =>
-            {
-                var tArg = closedTypeArgs[0]; var tOut = closedTypeArgs[1];
-                var factoryType = typeof(FactoryImpl<,>).MakeGenericType(tArg, tOut);
-                return Activator.CreateInstance(factoryType, this);
-            }, ServiceLifetime.Transient);
-
+            _openGenerics[typeof(IFactory<>)] = (c, types) => Activator.CreateInstance(typeof(Factory<>).MakeGenericType(types), c);
+            _openGenerics[typeof(IFactory<,>)] = (c, types) => Activator.CreateInstance(typeof(Factory<,>).MakeGenericType(types), c);
             return this;
         }
 
-        // -------- Resolve API --------
+        private Container Add(Registration registration)
+        {
+            ThrowIfDisposed();
+            if (!_registrations.TryGetValue(registration.Service, out List<Registration> list))
+                _registrations[registration.Service] = list = new List<Registration>();
+            list.Add(registration);
+            return this;
+        }
+
+        // -------- Resolving --------
+
         public T Resolve<T>() => (T)Resolve(typeof(T));
 
-        /// <summary>False when the type has no way to resolve (not registered, no implicit binding).
-        /// A registered type whose FACTORY throws propagates the exception — a construction bug must not
-        /// masquerade as "not registered".</summary>
+        public object Resolve(Type type)
+        {
+            ThrowIfDisposed();
+            for (Container c = this; c != null; c = c._parent)
+            {
+                if (c._registrations.TryGetValue(type, out List<Registration> list)) return Get(list[^1]);
+                if (type.IsGenericType && c._openGenerics.TryGetValue(type.GetGenericTypeDefinition(), out Func<Container, Type[], object> make))
+                    return make(this, type.GetGenericArguments());
+            }
+
+            throw new InvalidOperationException($"{type.Name} is not registered in '{this}'.{Chain()}");
+        }
+
         public bool TryResolve<T>(out T value)
         {
-            if (!CanResolve(typeof(T)))
-            {
-                value = default;
-                return false;
-            }
-            value = Resolve<T>();
-            return true;
+            bool isRegistered = IsRegistered(typeof(T));
+            value = isRegistered ? Resolve<T>() : default;
+            return isRegistered;
         }
 
-        public object Resolve(Type t)
+        public IReadOnlyList<T> ResolveAll<T>()
         {
-            // An explicit registration for the CLOSED type always wins.
-            if (_map.TryGetValue(t, out var list) && list.Count > 0)
-                return GetFromDescriptor(list.Last(), t); // last registration wins
-
-            // Open-generic bindings (IFactory<> / IFactory<,>), closed on demand. These route through
-            // the open-generic overload — the plain one would hit the deliberate NotSupported stub.
-            if (t.IsGenericType && _map.TryGetValue(t.GetGenericTypeDefinition(), out var generics))
-                return GetFromDescriptor(generics.Last(), t, isOpenGeneric: true);
-
-            // Implicit self-binding: construct concrete types without registration. Loud, because the
-            // caller gets a PRIVATE instance — if a shared one was meant, it must be registered.
-            if (!StrictRegistration && !t.IsAbstract && !t.IsInterface)
-            {
-                if (_implicitWarned.Add(t))
-                    Debug.LogWarning($"[DI] '{t.Name}' is not registered — implicitly constructing a private instance. " +
-                                     "Register it if a shared instance was intended.");
-                return Construct(t);
-            }
-
-            throw new InvalidOperationException($"Type not registered: {t}");
+            ThrowIfDisposed();
+            var all = new List<T>();
+            if (_parent != null) all.AddRange(_parent.ResolveAll<T>());
+            if (!_registrations.TryGetValue(typeof(T), out List<Registration> list)) return all;
+            foreach (Registration registration in list) all.Add((T)Get(registration));
+            return all;
         }
 
-        public IEnumerable<T> ResolveAll<T>()
+        public Pooled<T> ResolvePooled<T>() where T : class => Resolve<IObjectPool<T>>().Rent();
+
+        public T Create<T>()
         {
-            var t = typeof(T);
-            if (!_map.TryGetValue(t, out var list)) yield break;
-            foreach (var sd in list)
-                yield return (T)GetFromDescriptor(sd, t);
+            ThrowIfDisposed();
+            object made = Guarded(typeof(T), typeof(T), c => c.Construct(typeof(T)));
+            InjectInto(made);
+            return (T)made;
         }
 
-        public Pooled<T> ResolvePooled<T>()
+        private bool IsRegistered(Type type)
         {
-            var t = typeof(T);
-            if (!_map.TryGetValue(t, out var list))
-                throw new InvalidOperationException($"No registrations for pooled type {t}");
-            var sd = list.Last();
-            if (sd.Lifetime != ServiceLifetime.Pooled)
-                throw new InvalidOperationException($"Type {t} is not registered as pooled");
-            var pool = (IObjectPool<T>)sd.Tag;
-            var item = (T)sd.Factory(this);
-            return new Pooled<T>(pool, item);
-        }
-
-        // -------- Core mechanics --------
-        private void Add(ServiceDescriptor sd)
-        {
-            if (!_map.TryGetValue(sd.ServiceType, out var list))
-                _map[sd.ServiceType] = list = new List<ServiceDescriptor>();
-            list.Add(sd);
-        }
-
-        private object GetFromDescriptor(ServiceDescriptor sd, Type requestedType)
-        {
-            switch (sd.Lifetime)
-            {
-                case ServiceLifetime.Singleton:
-                    return sd.SingletonInstance ??= sd.Factory(this);
-                case ServiceLifetime.Transient:
-                    return sd.Factory(this);
-                case ServiceLifetime.Pooled:
-                    return sd.Factory(this); // Raw object; prefer ResolvePooled<T>() for lease semantics
-                default:
-                    throw new ArgumentOutOfRangeException();
-            }
-        }
-
-        internal object Construct(Type t)
-        {
-            var m = t.GetMethod("__ApanasikDI_BakedCreate", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
-            if (m != null && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType == typeof(Container))
-            {
-                var del = (Func<Container, object>)_bakedCache.GetOrAdd(t, _ => (Func<Container, object>)m.CreateDelegate(typeof(Func<Container, object>)));
-                return del(this);
-            }
-
-            // Choose constructor: [Inject] wins; else the greediest resolvable
-            var ctors = t.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (ctors.Length == 0)
-                throw new InvalidOperationException($"Type {t} has no accessible constructors");
-
-            ConstructorInfo chosen = ctors.FirstOrDefault(c => c.GetCustomAttribute<InjectAttribute>() != null);
-            if (chosen == null)
-            {
-                // Sort by parameter count desc
-                foreach (var c in ctors.OrderByDescending(c => c.GetParameters().Length))
-                {
-                    if (CanSatisfy(c)) { chosen = c; break; }
-                }
-            }
-            if (chosen == null) throw new InvalidOperationException($"No satisfiable constructor for {t}");
-
-            var args = BuildArgs(chosen.GetParameters());
-            var obj = chosen.Invoke(args);
-            InjectMembers(obj);
-            return obj;
-        }
-
-        private bool CanSatisfy(ConstructorInfo ctor)
-        {
-            foreach (var p in ctor.GetParameters())
-            {
-                var optional = p.GetCustomAttribute<InjectAttribute>()?.Optional == true;
-                if (optional) continue;
-                if (!CanResolve(p.ParameterType)) return false;
-            }
-            return true;
-        }
-
-        private bool CanResolve(Type t)
-        {
-            if (_map.ContainsKey(t)) return true;
-            if (t.IsGenericType && _map.ContainsKey(t.GetGenericTypeDefinition())) return true;
-            if (!t.IsAbstract && !t.IsInterface) return true; // implicit self-binding
+            for (Container c = this; c != null; c = c._parent)
+                if (c._registrations.ContainsKey(type) || (type.IsGenericType && c._openGenerics.ContainsKey(type.GetGenericTypeDefinition()))) return true;
             return false;
         }
 
-        private object[] BuildArgs(ParameterInfo[] parameters)
+        // A singleton belongs to where it is registered and sees only what is there and further out: it lives longer than the
+        // scope that happens to ask first.
+        private object Get(Registration registration)
         {
-            var args = new object[parameters.Length];
-            for (int i = 0; i < parameters.Length; i++)
+            if (registration.Lifetime == ServiceLifetime.Transient)
             {
-                var p = parameters[i];
-                var optional = p.GetCustomAttribute<InjectAttribute>()?.Optional == true;
-                if (optional && !CanResolve(p.ParameterType))
-                {
-                    args[i] = p.HasDefaultValue ? p.DefaultValue : GetDefault(p.ParameterType);
-                    continue;
-                }
-                args[i] = Resolve(p.ParameterType);
+                object made = Guarded(registration, registration.Service, registration.Make);
+                InjectInto(made);
+                return made;
             }
-            return args;
+
+            Container owner = registration.Owner;
+            if (registration.Instance == null)
+            {
+                object made = owner.Guarded(registration, registration.Service, registration.Make);
+                registration.Instance = made ?? throw new InvalidOperationException($"The registration of {registration.Service.Name} gave nothing.");
+                if (made is IDisposable disposable) owner._made.Add(disposable);
+            }
+
+            owner.InjectInto(registration.Instance); // after it is known here: two services may name each other in their members
+            return registration.Instance;
         }
 
-        private void InjectMembers(object obj)
+        // Two services that ask for each other in their constructors would go round for ever.
+        private object Guarded(object key, Type type, Func<Container, object> make)
         {
-            if (obj == null) return;
-
-            InjectionPlan plan = GetPlan(obj.GetType());
-            if (plan.IsEmpty) return; // nothing to inject — cached Empty, and the guard table stays small
-
-            // Skip if already injected (prevents infinite loops and ensures recursive injection).
-            if (_injected.TryGetValue(obj, out _)) return;
-            _injected.Add(obj, null);
-
-            foreach ((FieldInfo f, bool optional) in plan.Fields)
+            foreach ((object waiting, _) in _making)
+                if (Equals(waiting, key)) throw new InvalidOperationException($"{type.Name} needs itself.{Chain()} > {type.Name}");
+            _making.Add((key, type));
+            try
             {
-                if (!CanResolve(f.FieldType))
-                {
-                    if (optional) continue;
-                    throw new InvalidOperationException($"Cannot inject field {f.Name} of {f.DeclaringType}");
-                }
-                var resolved = Resolve(f.FieldType);
-                f.SetValue(obj, resolved);
-                InjectMembers(resolved); // recursively inject into the resolved dependency
+                return make(this);
             }
-            foreach ((PropertyInfo p, bool optional) in plan.Properties)
+            finally
             {
-                if (!CanResolve(p.PropertyType))
-                {
-                    if (optional) continue;
-                    throw new InvalidOperationException($"Cannot inject property {p.Name} of {p.DeclaringType}");
-                }
-                var resolved = Resolve(p.PropertyType);
-                p.SetValue(obj, resolved);
-                InjectMembers(resolved); // recursively inject into the resolved dependency
+                _making.RemoveAt(_making.Count - 1);
             }
         }
 
-        private static object GetDefault(Type t) => t.IsValueType ? Activator.CreateInstance(t) : null;
+        private string Chain() => _making.Count == 0 ? "" : " Asked for by " + string.Join(" > ", _making.Select(m => m.Type.Name));
+
+        // -------- Making and injecting --------
+
+        private object Construct(Type type)
+        {
+            MethodInfo baked = type.GetMethod("__ApanasikDI_BakedCreate", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(Container) }, null);
+            if (baked != null) return baked.Invoke(null, new object[] { this });
+
+            ConstructorInfo[] constructors = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            ConstructorInfo chosen = Array.Find(constructors, c => c.IsDefined(typeof(InjectAttribute)));
+            if (chosen == null)
+            {
+                Array.Sort(constructors, (one, other) => other.GetParameters().Length.CompareTo(one.GetParameters().Length));
+                chosen = Array.Find(constructors, c => Array.TrueForAll(c.GetParameters(), p => IsOptional(p) || IsRegistered(p.ParameterType)));
+            }
+
+            // Without one that can be served the longest is tried, and the message names what it lacks.
+            chosen ??= constructors.FirstOrDefault() ?? throw new InvalidOperationException($"{type.Name} has no constructor.");
+            try
+            {
+                return chosen.Invoke(Array.ConvertAll(chosen.GetParameters(), Argument));
+            }
+            catch (TargetInvocationException e) when (e.InnerException != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw();
+                throw;
+            }
+        }
+
+        private static bool IsOptional(ParameterInfo parameter)
+            => parameter.HasDefaultValue || parameter.GetCustomAttribute<InjectAttribute>()?.Optional == true;
+
+        private object Argument(ParameterInfo parameter)
+        {
+            if (!IsOptional(parameter) || IsRegistered(parameter.ParameterType)) return Resolve(parameter.ParameterType);
+            if (parameter.HasDefaultValue) return parameter.DefaultValue;
+            return parameter.ParameterType.IsValueType ? Activator.CreateInstance(parameter.ParameterType) : null;
+        }
+
+        /// <summary>Fills in the <see cref="InjectAttribute"/> members of an object, once. One that cannot be served does not keep
+        /// the others from it; the exception at the end names them all.</summary>
+        public void InjectInto(object target)
+        {
+            ThrowIfDisposed();
+            if (target == null) return;
+            InjectionPlan plan = InjectionPlan.Of(target.GetType());
+            if (plan.IsEmpty || _injected.TryGetValue(target, out _)) return;
+            _injected.Add(target, null);
+
+            List<Exception> faults = null;
+            foreach ((FieldInfo field, bool optional) in plan.Fields)
+                if (TryServe(field, field.FieldType, optional, ref faults, out object value)) field.SetValue(target, value);
+            foreach ((PropertyInfo property, bool optional) in plan.Properties)
+                if (TryServe(property, property.PropertyType, optional, ref faults, out object value)) property.SetValue(target, value);
+            if (faults == null) return;
+            throw new InvalidOperationException($"{target.GetType().Name} was not served in full: {string.Join(" ", faults.Select(f => f.Message))}", faults[0]);
+        }
+
+        private bool TryServe(MemberInfo member, Type type, bool optional, ref List<Exception> faults, out object value)
+        {
+            value = null;
+            if (optional && !IsRegistered(type)) return false;
+            try
+            {
+                value = Resolve(type);
+                return true;
+            }
+            catch (Exception e)
+            {
+                (faults ??= new List<Exception>()).Add(new InvalidOperationException($"{member.DeclaringType?.Name}.{member.Name}: {e.Message}", e));
+                return false;
+            }
+        }
+
+        // -------- The end --------
 
         public void Dispose()
         {
-            if (_disposed) return; _disposed = true;
-
-            foreach (var pair in _map)
+            if (_isDisposed) return;
+            while (_scopes.Count > 0) _scopes[^1].Dispose(); // takes itself off the list
+            _isDisposed = true;
+            _parent?._scopes.Remove(this);
+            for (int i = _made.Count - 1; i >= 0; i--)
             {
-                foreach (var sd in pair.Value)
+                try
                 {
-                    if (sd.SingletonInstance is IDisposable d1) d1.Dispose();
-                    if (sd.Tag is IDisposable d2) d2.Dispose();
+                    _made[i].Dispose();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e); // the others are still to go
                 }
             }
-            _map.Clear();
+
+            _made.Clear();
+            _registrations.Clear();
+            _openGenerics.Clear();
         }
 
-        private Container RegisterFactory(Type openGenericService, Func<Container, Type[], object> factory, ServiceLifetime lifetime)
+        private void ThrowIfDisposed()
         {
-            var sd = new ServiceDescriptor(openGenericService, lifetime, c => throw new NotSupportedException("Use open generic resolver"))
-            {
-                Tag = factory
-            };
-            Add(sd);
-            return this;
+            if (_isDisposed) throw new ObjectDisposedException(ToString());
         }
 
-        private object GetFromDescriptor(ServiceDescriptor sd, Type requestedType, bool isOpenGeneric)
+        private sealed class Factory<T> : IFactory<T>
         {
-            if (isOpenGeneric)
-            {
-                var factory = (Func<Container, Type[], object>)sd.Tag;
-                return factory(this, requestedType.GetGenericArguments());
-            }
-            return GetFromDescriptor(sd, requestedType);
+            private readonly Container _container;
+            public Factory(Container container) => _container = container;
+            public T Create() => _container.IsRegistered(typeof(T)) ? _container.Resolve<T>() : _container.Create<T>();
         }
 
-        private sealed class FactoryImpl<T> : IFactory<T>
+        /// <summary>The argument goes to the first parameter of the longest constructor that takes it there. Without one it goes to
+        /// the first property or field of its type.</summary>
+        private sealed class Factory<TArg, T> : IFactory<TArg, T>
         {
-            private readonly Container _c;
-            public FactoryImpl(Container c) => _c = c;
-            public T Create() => (T)_c.Resolve(typeof(T));
-        }
-        private sealed class FactoryImpl<TArg, T> : IFactory<TArg, T>
-        {
-            private readonly Container _c;
-            public FactoryImpl(Container c) => _c = c;
+            private readonly Container _container;
+            public Factory(Container container) => _container = container;
+
             public T Create(TArg arg)
             {
-                // If T has a ctor accepting TArg, prefer it; else try property/field injection after construct
-                var tType = typeof(T);
-                var ctor = tType.GetConstructors().OrderByDescending(x => x.GetParameters().Length)
-                    .FirstOrDefault(x => x.GetParameters().FirstOrDefault()?.ParameterType.IsAssignableFrom(typeof(TArg)) == true);
-                if (ctor != null)
+                ConstructorInfo constructor = typeof(T).GetConstructors().OrderByDescending(c => c.GetParameters().Length)
+                    .FirstOrDefault(c => c.GetParameters().FirstOrDefault()?.ParameterType.IsAssignableFrom(typeof(TArg)) == true);
+                if (constructor != null)
                 {
-                    var pars = ctor.GetParameters();
-                    var args = new object[pars.Length];
-                    args[0] = arg;
-                    for (int i = 1; i < pars.Length; i++) args[i] = _c.Resolve(pars[i].ParameterType);
-                    var obj = (T)ctor.Invoke(args);
-                    _c.InjectMembers(obj);
-                    return obj;
+                    ParameterInfo[] parameters = constructor.GetParameters();
+                    var arguments = new object[parameters.Length];
+                    arguments[0] = arg;
+                    for (int i = 1; i < parameters.Length; i++) arguments[i] = _container.Argument(parameters[i]);
+                    var made = (T)constructor.Invoke(arguments);
+                    _container.InjectInto(made);
+                    return made;
                 }
-                var created = (T)_c.Construct(tType);
-                // Try to inject into a matching settable property/field
-                var assigned = false;
-                foreach (var p in tType.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                {
-                    if (p.CanWrite && p.PropertyType.IsAssignableFrom(typeof(TArg))) { p.SetValue(created, arg); assigned = true; break; }
-                }
-                if (!assigned)
-                {
-                    foreach (var f in tType.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                    {
-                        if (f.FieldType.IsAssignableFrom(typeof(TArg))) { f.SetValue(created, arg); assigned = true; break; }
-                    }
-                }
+
+                const BindingFlags All = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                var created = _container.Create<T>();
+                PropertyInfo property = typeof(T).GetProperties(All).FirstOrDefault(p => p.CanWrite && p.PropertyType.IsAssignableFrom(typeof(TArg)));
+                if (property != null) property.SetValue(created, arg);
+                else typeof(T).GetFields(All).FirstOrDefault(f => f.FieldType.IsAssignableFrom(typeof(TArg)))?.SetValue(created, arg);
                 return created;
             }
         }
     }
-
-    public sealed class SimplePool<T> : IObjectPool<T>, IDisposable
-    {
-        private readonly Func<T> _factory;
-        private readonly Action<T> _onReturn;
-        private readonly Action<T> _onRent;
-        private readonly ConcurrentBag<T> _bag = new();
-        private readonly int _capacity;
-        public int Count => _bag.Count;
-
-        public SimplePool(Func<T> factory, Action<T> onReturn = null, int capacity = 64, Action<T> onRent = null)
-        {
-            _factory = factory ?? throw new ArgumentNullException(nameof(factory));
-            _onReturn = onReturn;
-            _onRent = onRent;
-            _capacity = Math.Max(1, capacity);
-        }
-
-        public T Get()
-        {
-            if (!_bag.TryTake(out var item)) item = _factory();
-            _onRent?.Invoke(item); // on EVERY rent — undo whatever onReturn parked
-            return item;
-        }
-
-        public void Return(T item)
-        {
-            _onReturn?.Invoke(item);
-            if (_bag.Count < _capacity)
-                _bag.Add(item);
-            // else drop on the floor (GC will reclaim)
-        }
-
-        public void Dispose()
-        {
-            // If pooled items are IDisposable, try to dispose what we currently hold
-            while (_bag.TryTake(out var item))
-            {
-                if (item is IDisposable d) d.Dispose();
-            }
-        }
-    }
 }
-
-// ---------------- Example Usage ----------------
-// var c = new ApanasikDI.Container()
-//     .EnableFactorySupport()
-//     .RegisterSingleton(new GameConfig())
-//     .RegisterTransient<IEnemy, Goblin>()
-//     .RegisterPooled<IBullet, Bullet>(initial: 16, capacity: 128);
-//
-// var enemy = c.Resolve<IEnemy>();
-// using (var bullet = c.ResolvePooled<IBullet>())
-// {
-//     bullet.Value.Fire();
-// }
-//
-// public class Player
-// {
-//     [ApanasikDI.Inject] private GameConfig _cfg; // field injection
-//     public IEnemy Enemy { get; }
-//     [ApanasikDI.Inject(Optional:true)] public ILogger Logger { get; set; } // property injection
-//     [ApanasikDI.Inject]
-//     public Player(IEnemy enemy) { Enemy = enemy; }
-// }

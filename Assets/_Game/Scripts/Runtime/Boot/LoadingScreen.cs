@@ -1,4 +1,7 @@
+using System;
 using System.Text;
+using ApanasikDI;
+using Arcanum.Runtime.Controls;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -8,24 +11,35 @@ namespace Arcanum.Runtime.Boot
     /// <summary>
     /// Full-screen overlay shown while <see cref="GameBoot"/> initialises: a progress bar + each system's
     /// status. Builds its own top-most canvas (so it covers the world as it streams in) and hides itself —
-    /// revealing the game — when boot completes. Created and bound by <c>GameInitializer</c>.
+    /// revealing the game — when boot completes. When a system fails it says why and waits for a key, which
+    /// leads back to the title. Created and bound by <c>GameInitializer</c>.
     /// </summary>
     public sealed class LoadingScreen : MonoBehaviour
     {
+        [Inject] private GameInput _input;
+        [Inject] private UI.ScreenFader _fader;
+
         private const float BarWidth = 460f, BarHeight = 14f;
 
         private GameBoot _boot;
         private RectTransform _barFill;
         private TextMeshProUGUI _status;
+        private Func<bool> _canGoToTitle;
+        private Action _leave;
+        private string _failure;
 
-        public void Bind(GameBoot boot)
+        /// <param name="canGoToTitle">Whether a failed start can be left for the title; if not, the game ends.</param>
+        /// <param name="leave">Leaves a failed start one way or the other.</param>
+        public void Bind(GameBoot boot, Func<bool> canGoToTitle, Action leave)
         {
             _boot = boot;
+            _canGoToTitle = canGoToTitle;
+            _leave = leave;
             BuildUi();
             boot.ProgressChanged += OnProgress;
             boot.SystemStatusChanged += (_, __) => Refresh();
             boot.Ready += Hide;
-            boot.SystemFailed += (_, __) => Refresh();
+            boot.SystemFailed += (_, error) => ShowFailure(error);
             Refresh();
             OnProgress(boot.Progress);
         }
@@ -35,13 +49,30 @@ namespace Arcanum.Runtime.Boot
             if (_barFill != null) _barFill.sizeDelta = new Vector2(BarWidth * Mathf.Clamp01(p), BarHeight);
         }
 
+        // The start may break off behind a menu, a film or a fade, all of which hide this screen.
+        private void ShowFailure(Exception error)
+        {
+            _failure = $"\n<color=#FF9A7A>The game cannot be loaded: {error.Message}</color>\n\nThe saved game was not touched. "
+                + (_canGoToTitle() ? "Press any key to go back to the title." : "Press any key to leave.");
+            _fader.Release();
+            gameObject.SetActive(true);
+            Refresh();
+        }
+
+        private void Update()
+        {
+            if (_failure == null || !_input.AnyDown) return;
+            _failure = null;
+            _leave();
+        }
+
         private void Refresh()
         {
             if (_status == null || _boot == null) return;
             var sb = new StringBuilder();
             foreach (IGameSystem s in _boot.Systems)
                 sb.AppendLine($"{Glyph(_boot.StatusOf(s))}  {s.Name}");
-            _status.text = sb.ToString();
+            _status.text = sb.Append(_failure).ToString();
         }
 
         private static string Glyph(SystemStatus st)
@@ -95,10 +126,10 @@ namespace Arcanum.Runtime.Boot
             _barFill.sizeDelta = new Vector2(0f, BarHeight);
             fill.GetComponent<Image>().color = new Color(0.55f, 0.78f, 0.5f, 1f);
 
-            _status = Text("Status", root, "", 16, new Vector2(0, -40));
+            _status = Text("Status", root, "", 16, new Vector2(0, -120)); // its upper edge is under the bar
             _status.alignment = TextAlignmentOptions.Top;
             _status.color = new Color(0.8f, 0.8f, 0.8f);
-            ((RectTransform)_status.transform).sizeDelta = new Vector2(400, 200);
+            ((RectTransform)_status.transform).sizeDelta = new Vector2(600, 260);
         }
 
         private static TextMeshProUGUI Text(string name, Transform parent, string text, float size, Vector2 pos)
@@ -113,7 +144,7 @@ namespace Arcanum.Runtime.Boot
             return t;
         }
 
-        private static GameObject Child(string name, Transform parent, params System.Type[] comps)
+        private static GameObject Child(string name, Transform parent, params Type[] comps)
         {
             var go = new GameObject(name, comps);
             go.transform.SetParent(parent, false);

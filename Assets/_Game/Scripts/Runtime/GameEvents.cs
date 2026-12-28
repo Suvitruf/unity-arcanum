@@ -1,4 +1,5 @@
 using System;
+using Arcanum.Formats.Dialog;
 using Arcanum.Magick;
 using Arcanum.Runtime.World;
 
@@ -43,16 +44,22 @@ namespace Arcanum.Runtime
         public readonly ItemEvents Items = new ItemEvents();
         public readonly MagickEvents Magick = new MagickEvents();
         public readonly UiEvents Ui = new UiEvents();
+        public readonly SpeechEvents Speech = new SpeechEvents();
     }
+
+    /// <summary>What is heard of a death: nothing from a body that lay already.</summary>
+    public enum DeathCry { None, Plain, Gruesome }
 
     public sealed class CombatEvents
     {
         public event Action<AttackEvent> AttackResolved;
-        public event Action<WorldObject> CritterDied;
+        public event Action<WorldObject, Combat.Weapon, bool> WeaponReleased; // attacker, weapon, false = out of ammunition
+        public event Action<WorldObject, DeathCry> CritterDied;
         public event Action<bool> CombatChanged; // true = fighting somewhere near the player
 
         public void RaiseAttackResolved(in AttackEvent e) => AttackResolved?.Invoke(e);
-        public void RaiseCritterDied(WorldObject critter) => CritterDied?.Invoke(critter);
+        public void RaiseWeaponReleased(WorldObject attacker, Combat.Weapon weapon, bool fired) => WeaponReleased?.Invoke(attacker, weapon, fired);
+        public void RaiseCritterDied(WorldObject critter, DeathCry cry) => CritterDied?.Invoke(critter, cry);
         public void RaiseCombatChanged(bool active) => CombatChanged?.Invoke(active);
     }
 
@@ -62,13 +69,19 @@ namespace Arcanum.Runtime
         public event Action<WorldObject, bool> PortalToggled;    // portal, opened
         public event Action<WorldObject, bool> ContainerToggled; // container, opened
         public event Action<int, int> SchemeChanged;             // music idx, ambient idx (map/sector/script)
+        public event Action MapLeft;                             // another map is about to open
         public event Action<bool> TravelChanged;                 // a journey over the world map began / ended
+        public event Action<bool> SlidesChanged;                 // a slide show began / ended
+        public event Action<bool> MovieChanged;                  // a film began / ended
 
         public void RaiseFootstep(WorldObject walker, int tileSound) => Footstep?.Invoke(walker, tileSound);
         public void RaisePortalToggled(WorldObject portal, bool open) => PortalToggled?.Invoke(portal, open);
         public void RaiseContainerToggled(WorldObject container, bool open) => ContainerToggled?.Invoke(container, open);
         public void RaiseSchemeChanged(int music, int ambient) => SchemeChanged?.Invoke(music, ambient);
+        public void RaiseMapLeft() => MapLeft?.Invoke();
         public void RaiseTravelChanged(bool travelling) => TravelChanged?.Invoke(travelling);
+        public void RaiseSlidesChanged(bool showing) => SlidesChanged?.Invoke(showing);
+        public void RaiseMovieChanged(bool showing) => MovieChanged?.Invoke(showing);
     }
 
     public sealed class ItemEvents
@@ -90,5 +103,14 @@ namespace Arcanum.Runtime
         public event Action<UiSound> Played;
 
         public void Raise(UiSound sound) => Played?.Invoke(sound);
+    }
+
+    public sealed class SpeechEvents
+    {
+        public event Action<SpeechId, bool> Spoken; // the recording of a line that is said, true = to a man
+        public event Action Silenced;               // whoever speaks breaks off
+
+        public void RaiseSpoken(SpeechId speech, bool listenerIsMale) => Spoken?.Invoke(speech, listenerIsMale);
+        public void RaiseSilenced() => Silenced?.Invoke();
     }
 }

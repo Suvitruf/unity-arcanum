@@ -79,27 +79,16 @@ namespace Arcanum.Runtime.Boot
         private IEnumerator RunSystem(IGameSystem system, Action onComplete)
         {
             SetStatus(system, SystemStatus.Initializing);
-            IEnumerator init = system.InitAsync(p => { _progress[system] = Mathf.Clamp01(p); EmitProgress(); });
-
-            // Manual iteration so we can catch a system's exception (can't try/catch around a yield).
-            while (true)
+            Exception error = null;
+            yield return GuardedRoutine.Run(system.InitAsync(p => { _progress[system] = Mathf.Clamp01(p); EmitProgress(); }), e => error = e);
+            if (error != null)
             {
-                bool moved;
-                Exception error = null;
-                try { moved = init.MoveNext(); }
-                catch (Exception ex) { error = ex; moved = false; }
-
-                if (error != null)
-                {
-                    Debug.LogError($"GameBoot: system '{system.Name}' failed: {error}");
-                    SetStatus(system, SystemStatus.Failed);
-                    Phase = BootPhase.Failed;
-                    SystemFailed?.Invoke(system, error);
-                    onComplete();
-                    yield break;
-                }
-                if (!moved) break;
-                yield return init.Current;
+                Debug.LogError($"GameBoot: system '{system.Name}' failed: {error}");
+                Phase = BootPhase.Failed;
+                SetStatus(system, SystemStatus.Failed);
+                SystemFailed?.Invoke(system, error);
+                onComplete();
+                yield break;
             }
 
             _progress[system] = 1f;

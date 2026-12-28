@@ -1,4 +1,6 @@
 using ApanasikDI;
+using Arcanum.Formats.Art;
+using Arcanum.Formats.Objects;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.UI;
@@ -8,109 +10,191 @@ using UnityEngine;
 namespace Arcanum.Runtime
 {
     /// <summary>
-    /// Composition root. Builds the DI container, constructs and registers the shared service instances
-    /// (the game VFS, the UI sprite provider, the prefab factory, the windows manager, the world demo),
-    /// then injects them into every [Inject] scene object. Runs before everything else.
+    /// Composition root of a session, from one load to the next. Builds its scope inside that of the <see cref="GameApplication"/>,
+    /// registers what the session shares (the game VFS, the UI sprite provider, the windows, the world demo, audio, saves), then
+    /// injects into every component of the scene. Runs before everything else. The container makes the services and disposes them, except those that are handed over ready made.
     /// </summary>
     [DefaultExecutionOrder(-10000)]
     public sealed class GameInitializer : MonoBehaviour
     {
+        private Container _application;
         private Container _container;
         private SaveSystem _saves;
 
-        // public Container Container => _container;
+        /// <summary>The scope the session is built in (<see cref="GameApplication"/>, before <c>Start</c>).</summary>
+        public void Init(Container application) => _application = application;
 
         private void Start()
         {
-            _container = new Container();
-
             // The world demo mounts the game-data VFS in Awake, so it's ready by our Start.
             var demo = FindFirstObjectByType<ArcanumSectorDemo>();
-            if (demo == null || demo.Vfs == null)
+            if (!demo || demo.Vfs == null)
             {
                 Debug.LogError($"{nameof(GameInitializer)}: no {nameof(ArcanumSectorDemo)} with a mounted VFS found.", this);
                 return;
             }
 
-            _container.RegisterSingleton(demo);                              // game state access for windows
-            _container.RegisterSingleton(demo.Vfs);                          // shared game-data VFS
-            _container.RegisterSingleton(new UiSpriteProvider(demo.Vfs));    // runtime UI sprites from the install
-            _container.RegisterSingleton(new PrefabFactory(_container));     // DI-injected prefab instantiation
-
-            var windows = FindFirstObjectByType<WindowsManager>();
-            if (windows != null) _container.RegisterSingleton(windows);
-
-            // Global boot coordinator: runs the async init systems and gates the game on all being ready.
-            var boot = new GameObject("GameBoot").AddComponent<Boot.GameBoot>();
-            boot.transform.SetParent(transform, false);
-            _container.RegisterSingleton(boot);
-
-            _container.RegisterSingleton(new LocalPlayer());  // the controlled PlayerCharacter (set when the PC spawns)
-            _container.RegisterSingleton(new GameState());    // shared world flags
-
-            // The session-wide art cache (decoded .art + built sprites + the packing atlas). The world builds
-            // it when it mounts the .dats; registering it here is what makes it shared rather than the world's
-            // private state — any screen that needs art asks for the same instance. Disposed with the container.
-            if (demo.Art != null) _container.RegisterSingleton(demo.Art);
-
-            // Spell visuals: a DI object POOL of reusable effect GameObjects (no per-cast Instantiate), played
-            // through SpellVfxPlayer. Rented on cast, returned when the bolt/flash finishes.
-            _container.RegisterPooled<SpellVfx>(c => SpellVfx.Create(), initial: 0, capacity: 64,
-                onRent: v => v.gameObject.SetActive(true), onReturn: v => v.Recycle());
-            _container.RegisterSingleton(new SpellVfxPlayer(_container));
-
-            // Input: the device manager, and on top of it the central action map + modal context stack
-            // (documentation_unity/controls.md). Same instances as the static accessors — injection and self-bootstrapped
-            // components see one stack.
-            _container.RegisterSingleton(Controls.GameInput.Instance);
-            _container.RegisterSingleton(Controls.InputMap.Instance);
-
-            _saves = new SaveSystem { LoadingWorld = true };                        // character persistence (JSON, background writer)
-            _saves.Init();
-            _container.RegisterSingleton(_saves);
-
-            // Audio: preloaded sound bank + services; gameplay publishes GameEvents, AudioDirector is the
-            // only subscriber (see documentation_unity/audio.md). All bindings come from the install's mes data.
-            var events = new GameEvents();
-            _container.RegisterSingleton(events);
-            var audioGo = new GameObject("Audio");
-            audioGo.transform.SetParent(transform, false);
-            var sfx = audioGo.AddComponent<Audio.AudioService>();
-            var music = audioGo.AddComponent<Audio.MusicService>();
-            Audio.SoundBank bank = Audio.SoundBank.Load(demo.Vfs);
-            sfx.Init(bank, demo.RenderPixelsPerUnit);
-            music.Init(bank, demo.Vfs, sfx, () => demo.Clock != null ? demo.Clock.Hour : 12f);
-            sfx.EffectsVolume = PlayerPrefs.GetFloat(UI.MainMenuWindow.EffectsVolumeKey, 0.8f);
-            music.MusicVolume = PlayerPrefs.GetFloat(UI.MainMenuWindow.MusicVolumeKey, 0.8f);
-            _container.RegisterSingleton(sfx);
-            _container.RegisterSingleton(music);
-            _container.RegisterSingleton(new Audio.AudioDirector(events, sfx, music));
+            _container = _application.CreateScope("session");
+            RegisterWorld(demo);
+            RegisterAudio(demo);
+            _saves = _container.Resolve<SaveSystem>();
+            _container.Resolve<Audio.AudioDirector>(); // nobody asks for it: it listens to the events
 
             // Surface dialog test/effect codes we don't model yet (helps fill gaps over time).
             Formats.Dialog.DialogScriptEvaluator.OnUnsupported =
                 (code, arg) => Debug.Log($"Dialog: unsupported script code '{code}' (arg {arg}) — skipped.");
 
-            // Inject into every scene MonoBehaviour (including inactive windows). The container caches
-            // one injection plan per TYPE, so this sweep reflects each component type once — types with
-            // no [Inject] members return through the cached Empty plan.
+            // Every component of the scene, inactive windows included. A service that one of them lacks is reported by
+            // its name and does not keep the others from theirs.
+            var components = _container.Resolve<ComponentFactory>();
             MonoBehaviour[] all = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            for (int i = 0; i < all.Length; i++) _container.InjectInto(all[i]);
+            for (int i = 0; i < all.Length; i++) components.TryInjectInto(all[i]);
 
             Debug.Log($"{nameof(GameInitializer)}: container ready; swept {all.Length} scene components for injection.", this);
 
             // Start the async boot behind a loading screen: the world's systems init (resolvers + scripts in
             // parallel, then the world streams in); the loading screen hides — revealing the game — when ready.
+            var boot = _container.Resolve<Boot.GameBoot>();
             boot.Register(demo.CreateBootSystems());
-            var loading = new GameObject("LoadingScreen").AddComponent<Boot.LoadingScreen>();
-            loading.transform.SetParent(transform, false);
-            loading.Bind(boot);
+            var loading = components.Make<Boot.LoadingScreen>("LoadingScreen", transform);
+            loading.Bind(boot, () => demo.CanReturnToTitle, demo.LeaveFailedStart);
             demo.BootMenuChanged += visible => loading.gameObject.SetActive(!visible);
             boot.Begin();
+        }
+
+        private void RegisterWorld(ArcanumSectorDemo demo)
+        {
+            _container.RegisterSingleton(demo);        // game state access for windows
+            _container.RegisterSingleton(demo.Vfs);    // shared game-data VFS; the world mounted it and closes it
+            // The session-wide art cache (decoded .art + built sprites + the packing atlas). The world builds it when it
+            // mounts the .dats and disposes it; registered here, any screen that needs art asks for the same one.
+            if (demo.Art != null) _container.RegisterSingleton(demo.Art);
+            _container.RegisterSingleton(_ => new UiSpriteProvider(demo.Vfs)); // runtime UI sprites from the install
+
+            var windows = FindFirstObjectByType<WindowsManager>();
+            if (windows) _container.RegisterSingleton(windows);
+            var hud = FindFirstObjectByType<InterfaceHud>(FindObjectsInactive.Include); // UiSkinHost made it in its Awake
+            if (hud) _container.RegisterSingleton(hud);
+
+            _container.RegisterSingleton(c => c.Resolve<ComponentFactory>().Make<Boot.GameBoot>("GameBoot", transform)); // runs the async init systems
+            _container.RegisterSingleton(_ => new GameTexts(demo.Vfs));
+            _container.RegisterSingleton(c => new GameTables(demo.Vfs, c.Resolve<GameTexts>()));
+            _container.RegisterSingleton(_ => demo.OpenPrototypes());
+            _container.RegisterSingleton(_ => new ObjectArt(demo.Vfs));
+            _container.RegisterSingleton(c => new HudMessages(hud, c.Resolve<GameTexts>(), c.Resolve<GameTables>(), c.Resolve<ProtoLibrary>(), c.Resolve<LocalPlayer>()));
+            _container.RegisterSingleton(_ => new LocalPlayer()); // the controlled PlayerCharacter (set when the PC spawns)
+            _container.RegisterSingleton(_ => new GameState());   // shared world flags
+            _container.RegisterSingleton(_ => new GameEvents());
+            _container.RegisterSingleton(c => c.Resolve<ComponentFactory>().Make<Cutscenes>("Cutscenes", transform));
+            _container.RegisterSingleton(c => new TownMapBook(demo.Vfs, c.Resolve<GameTexts>()));
+            _container.RegisterSingleton(_ => new Hotkeys(demo));
+            _container.RegisterSingleton(_ => new HotkeyDrag());
+            _container.RegisterSingleton(_ => new Targeting());
+            _container.RegisterSingleton(c => new FollowerOrders(demo, c.Resolve<GameTexts>(), c.Resolve<Targeting>()));
+            _container.RegisterSingleton(c => new PointerTargets(demo, c.Resolve<Targeting>(), c.Resolve<Controls.GameInput>()));
+            _container.RegisterSingleton(_ => new SectorFiles(demo.Vfs));
+            _container.RegisterSingleton(c => new WorldAreas(c.Resolve<GameTables>(), c.Resolve<LocalPlayer>()));
+            _container.RegisterSingleton(c => new WorldTravel(demo, c.Resolve<WorldAreas>(), c.Resolve<TownMapBook>(), c.Resolve<GameEvents>(),
+                c.Resolve<HudMessages>()));
+
+            _container.RegisterSingleton(c => new RandomEncounters(demo, demo.Vfs, c.Resolve<GameTexts>(), c.Resolve<GameTables>(),
+                c.Resolve<GameState>(), c.Resolve<WorldTravel>()));
+            _container.RegisterSingleton(c => new HeroIdentity(c.Resolve<LocalPlayer>(), c.Resolve<GameTables>()));
+            _container.RegisterSingleton(c => new PortraitGallery(c.Resolve<GameTexts>(), demo.Art, c.Resolve<HeroIdentity>(), c.Resolve<LocalPlayer>()));
+            _container.RegisterSingleton(c => new Crafting(demo, windows, c.Resolve<ProtoLibrary>(), c.Resolve<ObjectArt>(), demo.Art, c.Resolve<Packs>()));
+            _container.RegisterSingleton<ICreationWorld>(demo);
+            _container.RegisterSingleton(c => c.Resolve<ComponentFactory>().Make<CharacterCreation>("CharacterCreation", transform));
+
+            _container.RegisterSingleton<IInventoryWorld>(demo);
+            _container.RegisterSingleton(c => new ItemPictures(c.Resolve<ObjectArt>(), demo.Art));
+            _container.RegisterSingleton(c => new ItemRules(demo, c.Resolve<HeroIdentity>(), c.Resolve<ObjectArt>(), c.Resolve<ItemPictures>()));
+            _container.RegisterSingleton(c => new Packs(demo, c.Resolve<ItemRules>(), c.Resolve<GameTexts>(), c.Resolve<HudMessages>()));
+            _container.RegisterSingleton(c => new Trade(demo, c.Resolve<LocalPlayer>(), c.Resolve<GameTables>(), c.Resolve<Packs>()));
+
+            // Spell visuals: a pool of effect GameObjects (no Instantiate for a cast), lent until the bolt or flash is over.
+            _container.RegisterPooled(_ => SpellVfx.Create(), onRent: v => v.gameObject.SetActive(true),
+                onReturn: v => v.Recycle(), onDiscard: v => v.Discard());
+            _container.RegisterSingleton(c => new SpellVfxPlayer(c.Resolve<IObjectPool<SpellVfx>>(), c.Resolve<Audio.AudioService>()));
+            _container.RegisterSingleton(c => new ScriptEffects(c.Resolve<SpellVfxPlayer>(), c.Resolve<GameTables>(), demo.Art));
+
+            _container.RegisterSingleton(c => new ScriptHost(demo, c.Resolve<LocalPlayer>(), c.Resolve<GameState>(), c.Resolve<HeroIdentity>(),
+                c.Resolve<GameTexts>(), c.Resolve<GameTables>(), c.Resolve<HudMessages>(), c.Resolve<ProtoLibrary>(), c.Resolve<Packs>(),
+                c.Resolve<Cutscenes>(), c.Resolve<ScriptEffects>(), c.Resolve<Audio.AudioService>(), c.Resolve<GameEvents>()));
+
+            _container.RegisterSingleton(_ => new WorldMaterials());
+            _container.RegisterSingleton(c => new WorldLight(demo, demo.Vfs, demo.Art, c.Resolve<SpellVfxPlayer>()));
+            _container.RegisterSingleton(c => new SunShadows(demo, c.Resolve<WorldLight>(), c.Resolve<WorldMaterials>()));
+
+            _container.RegisterSingleton(c => new ObjectBuilder(c.Resolve<ProtoLibrary>(), c.Resolve<GameTexts>(), c.Resolve<ObjectArt>(), demo.Art,
+                c.Resolve<WorldMaterials>(), c.Resolve<WorldLight>(), c.Resolve<SunShadows>(), () => demo.AnimateScenery));
+            _container.RegisterSingleton(c => new SectorLoader(demo, demo.Vfs, c.Resolve<SectorFiles>(), c.Resolve<ProtoLibrary>(), c.Resolve<GameTables>(),
+                c.Resolve<ObjectArt>(), demo.Art, c.Resolve<WorldMaterials>(), c.Resolve<WorldLight>(), c.Resolve<ObjectBuilder>()));
+            RegisterSpells(demo);
+
+            _container.RegisterSingleton(_ => // character persistence (JSON, background writer)
+            {
+                var saves = new SaveSystem { LoadingWorld = true };
+                saves.Init();
+                return saves;
+            });
+        }
+
+        // A preloaded sound bank and the services over it. Gameplay publishes GameEvents, AudioDirector is the only
+        // subscriber (documentation_unity/audio.md). All bindings come from the install's mes data.
+        private void RegisterSpells(ArcanumSectorDemo demo)
+        {
+            _container.RegisterSingleton(_ => new ActorControllers());
+            _container.RegisterSingleton(c => new SpellTargets(demo, c.Resolve<ActorControllers>()));
+            _container.RegisterSingleton(c => new Hazards(demo, c.Resolve<SpellTargets>(), c.Resolve<ObjectArt>(), demo.Art));
+            _container.RegisterSingleton(c => new SpellLook(demo, c.Resolve<SpellTargets>(), c.Resolve<WorldMaterials>()));
+            _container.RegisterSingleton(c => new SpellPictures(demo, c.Resolve<Hazards>(), c.Resolve<SpellVfxPlayer>(), c.Resolve<GameTables>(), demo.Art));
+            _container.RegisterSingleton(c => new SpellEffects(demo, c.Resolve<SpellTargets>(), c.Resolve<SpellPictures>(), c.Resolve<SpellLook>(),
+                c.Resolve<ScriptEffects>(), c.Resolve<GameTexts>(), c.Resolve<GameTables>(), c.Resolve<HudMessages>(), c.Resolve<ProtoLibrary>(),
+                c.Resolve<WorldAreas>(), c.Resolve<ItemRules>(), c.Resolve<Packs>(), c.Resolve<GameEvents>()));
+            _container.RegisterSingleton(c => new SpellCasts(demo, c.Resolve<SpellTargets>(), c.Resolve<SpellPictures>(), c.Resolve<SpellLook>(),
+                c.Resolve<SpellEffects>(), c.Resolve<SpellVfxPlayer>(), demo.Art));
+        }
+
+        private void RegisterAudio(ArcanumSectorDemo demo)
+        {
+            var host = new GameObject("Audio");
+            host.transform.SetParent(transform, false);
+            _container.RegisterSingleton(_ => Audio.SoundBank.Load(demo.Vfs));
+            _container.RegisterSingleton(c =>
+            {
+                var sfx = c.Resolve<ComponentFactory>().Add<Audio.AudioService>(host);
+                sfx.Init(c.Resolve<Audio.SoundBank>(), demo.RenderPixelsPerUnit);
+                sfx.EffectsVolume = c.Resolve<ClientSettings>().Effects;
+                return sfx;
+            });
+            _container.RegisterSingleton(c =>
+            {
+                var music = c.Resolve<ComponentFactory>().Add<Audio.MusicService>(host);
+                music.Init(c.Resolve<Audio.SoundBank>(), demo.Vfs, c.Resolve<Audio.AudioService>(), () => demo.Clock != null ? demo.Clock.Hour : 12f);
+                music.MusicVolume = c.Resolve<ClientSettings>().Music;
+                return music;
+            });
+            _container.RegisterSingleton(c =>
+            {
+                var voice = c.Resolve<ComponentFactory>().Add<Audio.VoiceService>(host);
+                voice.Init(demo.Vfs);
+                voice.VoiceVolume = c.Resolve<ClientSettings>().Voice;
+                return voice;
+            });
+            _container.RegisterSingleton(c => new Audio.AudioDirector(c.Resolve<GameEvents>(), c.Resolve<Audio.AudioService>(),
+                c.Resolve<Audio.MusicService>(), c.Resolve<Audio.VoiceService>()));
         }
 
         private void Update() => _saves?.Tick(Time.deltaTime);
 
         private void OnApplicationQuit() => _saves?.Shutdown();
+
+        // A phone may end the game in the background without OnApplicationQuit. A pause on a computer is a window
+        // that has lost the focus.
+        private void OnApplicationPause(bool isPaused)
+        {
+            if (isPaused && Application.isMobilePlatform) _saves?.SaveNow();
+        }
 
         private void OnDestroy()
         {
