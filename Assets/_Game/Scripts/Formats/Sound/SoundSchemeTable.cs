@@ -14,22 +14,35 @@ namespace Arcanum.Formats.Sound
         public bool IsLoop;        // looping song, plays while the hour is inside the window
         public bool IsAnchor;      // non-looping song
         public bool IsTransition;  // "/over": one-shot that restores the previous scheme when done
-        public int Frequency;      // ambients: chance per 250ms tick, d1000 < Frequency (gsound.c:1497)
+        public int Frequency = 5;  // ambients: chance per 250ms tick, d1000 < Frequency (gsound.c:1497)
         public int HourStart = -1; // "/time:a-b" window in game hours; -1 = always
         public int HourEnd = -1;
-        public int VolMin = 100, VolMax = 100; // percent (converted to raw 0-127 at play time)
-        public int BalMin = -1, BalMax = -1;   // random pan range; -1 = centered
-        public int Scatter;                    // "/scatter:N": derives random vol/pan spreads (positional feel)
+        public int VolMin = 100, VolMax = 100; // percent; a song has the lesser one
+        public int BalMin = 50, BalMax = 50;   // percent from the left; "/scatter:N" sets both ranges
 
+        /// <summary>A song has a sound of its own and belongs to the music; the rest are effects thrown in now and then.</summary>
         public bool IsMusic => IsLoop || IsAnchor || IsTransition;
 
-        /// <summary>Whether the game hour falls inside the window (wrapping windows like 19-0 supported).</summary>
+        /// <summary>A volume or a balance out of a range of percents, 0..127 (<c>gsound_update</c>, retail 0x41BAF0).
+        /// The engine makes 127 of a hundred percent and then divides by 100, so a full volume is 1.27 of the slider's.
+        /// <paramref name="roll"/> gives a number from the first to the second, both included.</summary>
+        public static int Raw(int min, int max, Func<int, int, int> roll)
+        {
+            min = Math.Min(Math.Max(SoundParams.VolumeMax * min / 100, 0), SoundParams.VolumeMax);
+            max = Math.Min(Math.Max(SoundParams.VolumeMax * max / 100, 0), SoundParams.VolumeMax);
+            return max > min ? min + roll(0, max - min - 1) : min;
+        }
+
+        /// <summary>Whether the game hour falls inside the window. The engine compares the hour with both ends and
+        /// so never finds one inside a window over midnight like 19-0 (0x41BB8E): the night sounds of fifteen
+        /// schemes were silent until midnight. Such a window wraps here. One that ends at 0 ends with the day:
+        /// the entry after it goes on from 0 with the same sound.</summary>
         public bool InHourWindow(int hour)
         {
             if (HourStart < 0) return true;
             return HourStart <= HourEnd
                 ? hour >= HourStart && hour <= HourEnd
-                : hour >= HourStart || hour <= HourEnd;
+                : hour >= HourStart || (HourEnd > 0 && hour <= HourEnd);
         }
     }
 
@@ -137,10 +150,16 @@ namespace Arcanum.Formats.Sound
                         e.BalMin = a;
                         e.BalMax = b;
                         break;
-                    case "scatter": e.Scatter = a; break;
+                    case "scatter":
+                        e.VolMin = 100 - a;
+                        e.VolMax = 100;
+                        e.BalMin = 50 - a / 2;
+                        e.BalMax = 50 + a / 2;
+                        break;
                 }
             }
 
+            if (e.IsTransition) e.IsLoop = false; // retail 0x41C12E
             return e;
         }
 

@@ -18,25 +18,26 @@ namespace Arcanum.Runtime.Audio
         private SoundBank _bank;
         private float _pixelsPerUnit = 1f;
         private Vector3 _listener;
-        private readonly List<AudioSource> _pool = new List<AudioSource>();
-        private readonly List<float> _poolBaseVolume = new List<float>(); // engine volume 0..1 per source
-        private float _effectsVolume = 0.8f;
+        private readonly List<SoundChannel> _pool = new List<SoundChannel>();
+        private float _effectsVolume = 1f;
 
-        /// <summary>Effects channel volume 0..1 (the engine's 0–10 user scale × 0.8 headroom). Setting it
-        /// re-scales sounds that are ALREADY playing, so the options slider is heard immediately.</summary>
+        /// <summary>Effects channel volume 0..1 (the engine's 0–10 scale, of which it plays
+        /// <see cref="ClientSettings.Headroom"/>). Setting it re-scales sounds that are ALREADY playing, so the options
+        /// slider is heard immediately.</summary>
         public float EffectsVolume
         {
             get => _effectsVolume;
             set
             {
                 _effectsVolume = value;
-                for (int i = 0; i < _pool.Count; i++)
-                    if (_pool[i].isPlaying)
-                        _pool[i].volume = _poolBaseVolume[i] * value;
+                foreach (SoundChannel channel in _pool) channel.Master = value * ClientSettings.Headroom;
             }
         }
 
         public SoundBank Bank => _bank;
+
+        /// <summary>No sound begins while a film is shown.</summary>
+        public bool IsLocked { get; set; }
 
         public void Init(SoundBank bank, float pixelsPerUnit)
         {
@@ -44,11 +45,7 @@ namespace Arcanum.Runtime.Audio
             _pixelsPerUnit = pixelsPerUnit;
             for (int i = 0; i < PoolSize; i++)
             {
-                var src = gameObject.AddComponent<AudioSource>();
-                src.playOnAwake = false;
-                src.spatialBlend = 0f; // engine audio is 2D with manual volume/pan
-                _pool.Add(src);
-                _poolBaseVolume.Add(0f);
+                _pool.Add(new SoundChannel(gameObject) { Master = _effectsVolume * ClientSettings.Headroom });
             }
         }
 
@@ -56,7 +53,7 @@ namespace Arcanum.Runtime.Audio
         public void SetListener(Vector3 worldPos) => _listener = worldPos;
 
         /// <summary>A UI/global sound: full volume, centered.</summary>
-        public void PlayUi(int soundId) => Play(_bank?.Clip(soundId), SoundParams.VolumeMax, SoundParams.BalanceCenter, 1f);
+        public void PlayUi(int soundId) => Play(_bank?.Clip(soundId), SoundParams.VolumeMax, SoundParams.BalanceCenter);
 
         /// <summary>A positional sound at a world position (gsound_play_sfx_at_loc).</summary>
         public void PlayAt(int soundId, Vector3 worldPos, SoundSize size = SoundSize.Large)
@@ -64,11 +61,17 @@ namespace Arcanum.Runtime.Audio
             AudioClip clip = _bank?.Clip(soundId);
             if (clip == null) return;
             (int vol, int bal) = Positional(worldPos, size);
-            Play(clip, vol, bal, 1f);
+            Play(clip, vol, bal);
         }
 
         /// <summary>A positional clip by file (scheme ambients), with explicit engine volume/balance.</summary>
-        public void PlayClip(AudioClip clip, int volume, int balance) => Play(clip, volume, balance, 1f);
+        public void PlayClip(AudioClip clip, int volume, int balance) => Play(clip, volume, balance);
+
+        /// <summary>Every effect that is heard dies away (<c>gsound_stop_all</c>).</summary>
+        public void StopAll(float fadeOut)
+        {
+            foreach (SoundChannel channel in _pool) channel.Stop(fadeOut);
+        }
 
         /// <summary>Engine volume (0–127) + balance (0–127) for a source at a world position.</summary>
         public (int volume, int balance) Positional(Vector3 worldPos, SoundSize size)
@@ -80,27 +83,22 @@ namespace Arcanum.Runtime.Audio
             return (_bank.Params.Volume(size, dist), _bank.Params.Balance(dxPx));
         }
 
-        private void Play(AudioClip clip, int volume, int balance, float pitch)
+        private void Update()
         {
-            if (clip == null || volume <= 0) return;
-            int i = FreeSource();
-            if (i < 0) return;
-            AudioSource src = _pool[i];
-            _poolBaseVolume[i] = volume / 127f;
-            src.clip = clip;
-            src.volume = _poolBaseVolume[i] * _effectsVolume;
-            src.panStereo = (balance - SoundParams.BalanceCenter) / 63f;
-            src.pitch = pitch;
-            src.loop = false;
-            src.Play();
+            foreach (SoundChannel channel in _pool) channel.Update();
         }
 
-        private int FreeSource()
+        // All 16 busy — the sound is dropped (engine channel limit behaves the same). The engine divides a volume of
+        // up to 127 by 100 (0x41B318).
+        private void Play(AudioClip clip, int volume, int balance)
         {
-            for (int i = 0; i < _pool.Count; i++)
-                if (!_pool[i].isPlaying)
-                    return i;
-            return -1; // all 16 busy — drop the sound (engine channel limit behaves the same)
+            if (clip == null || volume <= 0 || IsLocked) return;
+            foreach (SoundChannel channel in _pool)
+            {
+                if (channel.IsPlaying) continue;
+                channel.Play(clip, volume / 100f, (balance - SoundParams.BalanceCenter) / 63f);
+                return;
+            }
         }
     }
 }

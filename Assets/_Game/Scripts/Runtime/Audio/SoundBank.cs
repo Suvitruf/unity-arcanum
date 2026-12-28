@@ -10,8 +10,8 @@ namespace Arcanum.Runtime.Audio
     /// The preloaded sound bank: at boot it walks every id of every loaded <c>snd_*.mes</c> table, decodes
     /// the WAV from the VFS (<see cref="WavPcm"/>) and bakes the <see cref="AudioClip"/> — runtime playback
     /// is a pure dictionary hit, zero I/O or decoding on the hot path. Missing/undecodable files are
-    /// counted once at boot instead of surfacing mid-fight. Music MP3s are NOT here — they stream (engine
-    /// does the same). Also holds the parsed positional params and schemes.
+    /// counted once at boot instead of surfacing mid-fight. The songs and the sounds of the schemes are not here, see
+    /// <see cref="SoundFiles"/>. Also holds the parsed positional params and schemes.
     /// </summary>
     public sealed class SoundBank
     {
@@ -27,7 +27,9 @@ namespace Arcanum.Runtime.Audio
             var bank = new SoundBank();
             float started = Time.realtimeSinceStartup;
 
-            MesFile LoadMes(string path) => vfs != null && vfs.Exists(path) ? MesReader.Read(vfs.ReadAllBytes(path)) : null;
+            MesFile LoadMes(string path) => vfs != null && vfs.Exists(path)
+                ? RetailTextCorrections.Apply(path, MesReader.Read(vfs.ReadAllBytes(path)))
+                : null;
 
             bank.Table = SoundTable.Load(LoadMes);
             bank.Params = SoundParams.Read(LoadMes("sound/soundparams.mes"));
@@ -51,32 +53,34 @@ namespace Arcanum.Runtime.Audio
         /// <summary>The preloaded clip for a sound id, or null when the id is unmapped.</summary>
         public AudioClip Clip(int soundId) => _clips.GetValueOrDefault(soundId);
 
-        /// <summary>A clip by VFS path (scheme ambient entries reference files directly); cached.</summary>
-        public AudioClip ClipByPath(DatVirtualFileSystem vfs, string path)
+        /// <summary>The preloaded clip of a file, or null when no sound id names it.</summary>
+        public AudioClip ClipByPath(string path) => _byPath.GetValueOrDefault(path);
+
+        // Several ids may name one file.
+        private AudioClip LoadClip(DatVirtualFileSystem vfs, string path)
         {
-            if (string.IsNullOrEmpty(path)) return null;
-            if (_byPath.TryGetValue(path, out AudioClip cached)) return cached;
-            AudioClip clip = LoadClip(vfs, path);
-            _byPath[path] = clip; // cache nulls too — don't retry a missing file every tick
+            if (_byPath.TryGetValue(path, out AudioClip clip)) return clip;
+            clip = MakeClip(path, Decode(vfs, path));
+            if (clip) _byPath[path] = clip;
             return clip;
         }
 
-        private AudioClip LoadClip(DatVirtualFileSystem vfs, string path)
+        internal static PcmData Decode(DatVirtualFileSystem vfs, string path)
         {
-            if (_byPath.TryGetValue(path, out AudioClip cached)) return cached;
             if (vfs == null || !vfs.Exists(path)) return null;
-            PcmData pcm;
-            try { pcm = WavPcm.Decode(vfs.ReadAllBytes(path)); }
+            try { return WavPcm.Decode(vfs.ReadAllBytes(path)); }
             catch (System.Exception ex)
             {
                 Debug.LogWarning($"[Audio] '{path}' failed to decode: {ex.Message}");
-                pcm = null;
+                return null;
             }
+        }
 
+        internal static AudioClip MakeClip(string path, PcmData pcm)
+        {
             if (pcm == null || pcm.FrameCount == 0) return null;
             var clip = AudioClip.Create(path, pcm.FrameCount, pcm.Channels, pcm.SampleRate, false);
             clip.SetData(pcm.Samples, 0);
-            _byPath[path] = clip;
             return clip;
         }
     }

@@ -41,14 +41,16 @@ namespace Arcanum.Runtime.Audio
 
         private readonly AudioService _sfx;
         private readonly MusicService _music;
+        private readonly VoiceService _voice;
         private readonly GameEvents _events; // kept so Dispose can detach exactly what the ctor attached
         // Qualified: `using System` (for IDisposable) makes a bare `Random` ambiguous.
         private static int Rand(int lo, int hi) => UnityEngine.Random.Range(lo, hi + 1);
 
-        public AudioDirector(GameEvents events, AudioService sfx, MusicService music)
+        public AudioDirector(GameEvents events, AudioService sfx, MusicService music, VoiceService voice)
         {
             _sfx = sfx;
             _music = music;
+            _voice = voice;
             _events = events;
 
             events.Ui.Played += OnUi;
@@ -56,12 +58,18 @@ namespace Arcanum.Runtime.Audio
             events.World.ContainerToggled += OnContainerToggled;
             events.World.Footstep += OnFootstep;
             events.World.SchemeChanged += OnSchemeChanged;
+            events.World.MapLeft += OnMapLeft;
             events.World.TravelChanged += OnTravelChanged;
+            events.World.SlidesChanged += OnSlidesChanged;
+            events.World.MovieChanged += OnMovieChanged;
             events.Items.Moved += OnItemMoved;
             events.Combat.AttackResolved += OnAttackResolved;
+            events.Combat.WeaponReleased += OnWeaponReleased;
             events.Combat.CritterDied += OnCritterDied;
             events.Combat.CombatChanged += OnCombatChanged;
             events.Magick.SpellCast += OnSpellCast;
+            events.Speech.Spoken += _voice.Say;
+            events.Speech.Silenced += OnSilenced;
         }
 
         public void Dispose()
@@ -73,12 +81,18 @@ namespace Arcanum.Runtime.Audio
             _events.World.ContainerToggled -= OnContainerToggled;
             _events.World.Footstep -= OnFootstep;
             _events.World.SchemeChanged -= OnSchemeChanged;
+            _events.World.MapLeft -= OnMapLeft;
             _events.World.TravelChanged -= OnTravelChanged;
+            _events.World.SlidesChanged -= OnSlidesChanged;
+            _events.World.MovieChanged -= OnMovieChanged;
             _events.Items.Moved -= OnItemMoved;
             _events.Combat.AttackResolved -= OnAttackResolved;
+            _events.Combat.WeaponReleased -= OnWeaponReleased;
             _events.Combat.CritterDied -= OnCritterDied;
             _events.Combat.CombatChanged -= OnCombatChanged;
             _events.Magick.SpellCast -= OnSpellCast;
+            _events.Speech.Spoken -= _voice.Say;
+            _events.Speech.Silenced -= OnSilenced;
         }
 
         private void OnUi(UiSound sound)
@@ -123,6 +137,13 @@ namespace Arcanum.Runtime.Audio
             _sfx.PlayUi(id); // inventory moves are UI-close, engine plays them flat
         }
 
+        // The shot or the swing itself, or the click of an empty gun (combat.c:812-830). No fallback for either.
+        private void OnWeaponReleased(WorldObject attacker, Combat.Weapon weapon, bool fired)
+        {
+            int id = SfxSelect.ObjectSound(weapon?.SoundEffect ?? 0, (int)(fired ? WeaponSound.Use : WeaponSound.OutOfAmmo));
+            if (id > 0) _sfx.PlayAt(id, attacker.transform.position);
+        }
+
         private void OnAttackResolved(AttackEvent e)
         {
             if (e.Target == null) return;
@@ -148,9 +169,12 @@ namespace Arcanum.Runtime.Audio
             }
         }
 
-        private void OnCritterDied(WorldObject critter)
+        // The cry belongs to the dying clip, which a body on the ground skips (AG_DYING, 0x5A93D0).
+        private void OnCritterDied(WorldObject critter, DeathCry cry)
         {
-            int id = SfxSelect.ObjectSound(critter.SoundEffect, (int)CritterSound.Dying);
+            if (cry == DeathCry.None) return;
+            CritterSound sound = cry == DeathCry.Gruesome ? CritterSound.DyingGruesome : CritterSound.Dying;
+            int id = SfxSelect.ObjectSound(critter.SoundEffect, (int)sound);
             if (id > 0) _sfx.PlayAt(id, critter.transform.position);
         }
 
@@ -158,7 +182,43 @@ namespace Arcanum.Runtime.Audio
 
         private void OnSchemeChanged(int music, int ambient) => _music.PlayScheme(music, ambient);
 
-        private void OnTravelChanged(bool travelling) => _music.SetTravel(travelling);
+        // gsound_stop_all(0), map.c:826
+        private void OnMapLeft()
+        {
+            _sfx.StopAll(0f);
+            _voice.Stop();
+            _music.Cut();
+        }
+
+        private void OnTravelChanged(bool travelling)
+        {
+            if (travelling) FadeSounds(); // wmap_ui.c:1696
+            _music.SetTravel(travelling);
+        }
+
+        private void OnSlidesChanged(bool showing)
+        {
+            if (showing) FadeSounds(); // slide_ui.c:128
+            _music.SetSlides(showing);
+        }
+
+        // gsound_lock and gsound_unlock (retail 0x40DEFC, 0x40DF3F): nothing begins under a film. What is heard
+        // already, such as the sound of the script that shows it, goes on.
+        private void OnMovieChanged(bool showing)
+        {
+            _music.SetMovie(showing);
+            _sfx.IsLocked = showing;
+            _voice.IsLocked = showing;
+        }
+
+        // gsound_stop_all(25). The music service lets its own sounds die away.
+        private void FadeSounds()
+        {
+            _sfx.StopAll(SoundChannel.LongFade);
+            _voice.Stop(SoundChannel.LongFade);
+        }
+
+        private void OnSilenced() => _voice.Stop();
 
         private void OnSpellCast(Spell spell, WorldObject caster, WorldObject target)
         {

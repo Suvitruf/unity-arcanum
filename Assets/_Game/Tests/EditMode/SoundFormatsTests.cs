@@ -58,7 +58,7 @@ namespace Arcanum.Formats.Tests
             SchemeEntry rooster = scheme.Entries[1];
             Assert.IsFalse(rooster.IsMusic);
             Assert.AreEqual(30, rooster.Frequency);
-            Assert.AreEqual(100, rooster.Scatter);
+            Assert.AreEqual((0, 100, 0, 100), (rooster.VolMin, rooster.VolMax, rooster.BalMin, rooster.BalMax));
 
             SchemeEntry drip = scheme.Entries[2];
             Assert.AreEqual(1, drip.BalMin);
@@ -68,13 +68,30 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void Schemes_AnEntryWithoutOptionsIsAnEffectThrownInNowAndThen()
+        {
+            SchemeEntry mine = SoundSchemeTable.Read(Mes((36, "A.Mines #3600")), Mes((3600, "mine_active.wav"))).Get(36).Entries[0];
+            Assert.IsFalse(mine.IsMusic);
+            Assert.AreEqual(5, mine.Frequency);
+            Assert.AreEqual(63, SchemeEntry.Raw(mine.BalMin, mine.BalMax, (lo, hi) => hi));
+        }
+
+        [Test]
+        public void Schemes_RangesAreRolledOnTheScaleOfTheEngine()
+        {
+            Assert.AreEqual(12, SchemeEntry.Raw(10, 20, (lo, hi) => lo));
+            Assert.AreEqual(24, SchemeEntry.Raw(10, 20, (lo, hi) => hi)); // 127 * 20 / 100 is 25, never rolled
+            Assert.AreEqual(127, SchemeEntry.Raw(100, 100, (lo, hi) => 0));
+        }
+
+        [Test]
         public void Schemes_WrappingHourWindow()
         {
             var table = SoundSchemeTable.Read(
                 Mes((1, "night #10")), Mes((10, "village_night.wav /loop /time:19-0")));
             SchemeEntry e = table.Get(1).Entries[0];
             Assert.IsTrue(e.InHourWindow(22));
-            Assert.IsTrue(e.InHourWindow(0));
+            Assert.IsFalse(e.InHourWindow(0), "the next entry, 0-5, goes on with the same sound");
             Assert.IsFalse(e.InHourWindow(12));
         }
 
