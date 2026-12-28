@@ -139,7 +139,7 @@ int32   count
 count × JumpPoint:                 // 0x20 = 32 bytes each
   /* 0x00 */ uint32  flags         // always 0 in shipped data
   /* 0x08 */ int64   loc           // trigger tile (packed location)
-  /* 0x10 */ int32   dst_map       // 1-based MapList id; 0 ⇒ same map
+  /* 0x10 */ int32   dst_map       // 1-based MapList id; -1 ⇒ same map
   /* 0x18 */ int64   dst_loc       // destination tile (packed location)
 ```
 

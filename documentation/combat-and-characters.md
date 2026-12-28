@@ -221,6 +221,7 @@ for skills flagged for it — DODGE is clamped, but BOW/MELEE/THROWING/FIREARMS 
 | Out of range | `+ 1000000` | skill.c:2357 |
 | Long shot | `+ 5·(dist − PER/2)` | skill.c:2370 |
 | Blocked line of fire | `+ 1000000` | skill.c:2382 |
+| Cover on the line of fire | `+ cover`: 20 or 40 for a living creature in between, 100 for a way of 1000 pixels or more ([Whether there is a line of fire](#whether-there-is-a-line-of-fire)) | skill.c:2386 |
 | Darkness | up to `+30 · (255 − light)/255` | skill.c:2425 |
 | Target paralyzed/unconscious/asleep | `− 50` | skill.c:2290 |
 | Target stunned/knocked-down | `− 30` | skill.c:2295 |
@@ -264,12 +265,108 @@ FUMBLE ⇔  d100 ≤ max(chance, 2)      // floor of 2%
 
 (A Melee Master never fumbles — gated in the caller, `skill.c:1580`.)
 
-The *outcome* of a critical is computed procedurally, not from a static table. A crit hit
-(`combat_process_crit_hit`, `combat.c:2327`) first rolls a bonus-damage tier — `+200%`, `+100%`, or `+50%`
-depending on how far under the chance the roll lands (`combat.c:2381`) — then rolls hit-location/body-type
-gated effects: stun, knockout, knockdown, cripple an arm or leg, blind, knock off a helmet or weapon, damage
-weapon or armour. A crit miss (`combat.c:2503`) can damage the attacker's own weapon/ammo and has a 50% chance
-to escalate into a full self-inflicted critical.
+### Before the roll: aptitude
+
+Two checks come before the attack is rolled. Neither applies to throwing or to bare hands.
+
+- **A technological weapon in a magickal hand fails outright.** The chance is `complexity × aptitude / 100` percent, counting the size of the weapon's technological complexity and the wielder's magickal aptitude. The result is a critical miss, also against a door or a chest.
+- **A target of the opposite aptitude cancels the weapon.** A magickal melee weapon then strikes as plain steel: its magickal bonuses to hit, damage and criticals are left out for that blow. Any other weapon misses, and the miss is neither a dodge nor a critical.
+
+### What a critical hit does
+
+Only creatures take critical wounds, and only from creatures. Every chance below is a d100 roll against a base called *severity*: the weapon's magickal critical effect adjusted by the attacker's aptitude, changed by the attacker's effects, plus 10 for a called shot. Most weapons have a severity of 0. Several results can come from one blow.
+
+| Result | Chance (severity +) | Conditions |
+|---|---|---|
+| Damage ×3, else ×2, else ×1.5 | 10, 30, 60, each a new roll | not for an NPC striking a player |
+| Stun | 5, +10 crushing or electrical, +10 bare head | a failed Constitution check at −5 |
+| Knocked out | the same again | after a stun; never a player |
+| Crippled arm or leg | 1 | the place struck; a failed Constitution check at −5 |
+| Blinded | 1, or 0 through a helmet | head, not by a crushing weapon, not an NPC striking a player; a failed Constitution check |
+| Helmet knocked off | 5 | head, crushing weapon |
+| Scar | 5 | players only |
+| Knocked down | 5, +5 crushing, +10 leg | two-legged bodies |
+| Weapon damaged | 10 | the target holds one |
+| Weapon dropped | 10 | the target holds one; not an NPC striking a player |
+| Armour damaged | 10 | the piece over the place struck |
+
+If nothing at all comes up, the blow does one and a half times its damage. The damage bonus applies to normal, electrical and fire damage after resistances and difficulty.
+
+The body limits the wounds. Shapeless creatures take none of them. Snakes have no limbs to cripple and birds no arms. The undead cannot be stunned, crippled, blinded or scarred, but can be knocked down.
+
+A damaged item loses 10 points and breaks at zero. A crippled arm also makes the creature let go of whatever it can no longer hold. Dropped gear lands two to four tiles away. Fire damage, and some weapons, damage armour without any critical.
+
+### What a critical miss does
+
+The blow lands on the one who dealt it. Half of the time that is all. Otherwise it is also a critical hit on its own attacker, with these risks added:
+
+| Result | Chance (severity +) | Weapons |
+|---|---|---|
+| Weapon destroyed | 1 | any held weapon |
+| Weapon explodes and is destroyed | 1 | explosive, fire and electrical |
+| All ammunition destroyed | 1 | those that use it |
+| Five shots of ammunition lost | 11 | those that use it, when none was destroyed |
+
+That goes for blows and for weapons that fire no missile, such as guns. An arrow or a thrown thing never gets to its owner, by [a mistake of the code](#missiles-in-flight).
+
+Severity here comes from the weapon's critical miss effect. The table of critical hits is rolled twice on a self-inflicted critical: once when the miss is decided and once when the damage lands.
+
+### Wear of the striking weapon
+
+A melee blow that takes hit points also costs the weapon some, by the material of what it struck. Throwing, shooting and spells wear nothing.
+
+| Material struck | Points |
+|---|---:|
+| Metal, fire | 5 |
+| Stone | 4 |
+| Brick | 3 |
+| Wood | 2 |
+| Plant | 1 |
+| Glass | 5, bare fists only |
+| Flesh and the rest | 0 |
+
+A magickal or technological weapon wears less, by as many percent as its complexity. An axe then loses two points less, a mace or a staff one less. Bare fists pay from their owner's hit points, down to one at the least. A blow that breaks a door or a chest leaves the weapon unharmed.
+
+### On the ground
+
+A creature that is knocked down plays its fall, lies for a fifth of a second and gets up. A creature that runs out of fatigue falls the same way, whatever tired it out, and lies until some fatigue is back. In turn-based combat getting up costs five action points when it is the creature's own turn. Out of its turn, stunned or paralysed, it is on its feet at once for nothing.
+
+A creature that dies on the ground stays as it lies: it plays no death animation and makes no sound. The same goes for a blow that knocks down and kills at once.
+
+### Ice
+
+The ground can knock somebody down as well. On every tile of ice a walker rolls a d20 (`anim.c`, `0x430D23`). When the roll is higher than Dexterity + 6, the walker falls, gets up after a moment and has forgotten where it was going. A Dexterity of 14 and more never slips, with 8 it happens on three tiles out of ten.
+
+The rule is the same for the player, companions and strangers, walking or running. Who floats or is a body of air does not touch the ground. A flag of the creature (`OCF2_NO_SLIP`) would keep it safe, but no creature of the game has it.
+
+Only the ground `ICE` of `art/tile/tilename.mes` is slippery. The shipped maps have 1,868 tiles of it, all on the main map and in four places: 1,218 around (82600, 45620), 315 around (83600, 48200), 215 beside Stillwater at (76050, 47960) and 120 around (103060, 90330).
+
+### The manner of death
+
+The blow that kills decides how the body falls. It goes by the hit points that blow took, after resistances and bonuses:
+
+| Killing blow | Animation |
+|---|---|
+| 20 points or fewer, or an effect that kills outright | the ordinary fall |
+| more than 20, to the head | decapitation |
+| more than 20, to a leg | a severed leg |
+| more than 20, anywhere else, spells and traps included | a hole blown through the body |
+
+The three bloody ones come with the creature's "gruesome" death sound. Only some bodies have the art for them; the others play the ordinary fall, but still with the gruesome sound. With the **Violence Filter** option on (it is off by default), everybody dies by the ordinary fall and no pool of blood appears.
+
+The player dies the same way, and the death slides begin when the body has fallen.
+
+### The lines over the heads
+
+What a blow does is told in short lines that rise over the creature it happened to: "Critical hit", "Stunned", "Dodge!", the result of a skill. Lines of one blow follow each other. Red lines are the player's, yellow the followers', white everybody else's. A creature that dies says only what is already on the screen.
+
+Two options govern them. **Floats** has three levels: *never*, *minimal* (the default) and *verbose*. Only the verbose level tells the points: "5 HT 3 FT" is five hit points and three points of fatigue, and a green line gives the new poison. Over a door or a chest the order is the other way round, "HT 5". **Float Speed** runs from 0 to 10 and is 2 by default.
+
+### An empty gun
+
+The engine does not look at the ammunition before an attack. The attack animation runs and the action points are spent, and only at the moment of the shot does the weapon turn out to be empty. It then plays its out-of-ammunition sound: a click for pistols and rifles, nothing for bows. A player keeps the empty weapon in hand, and with Auto Attack on goes on clicking. A companion clicks once, then looks for another weapon and for ammunition. NPCs outside the player's party never run out.
+
+With the **Auto Switch Weapons** option on (it is off by default), a player whose weapon breaks, is knocked away or has no ammunition left takes the best remaining one from the pack.
 
 **Hit location** is rolled when the attacker isn't aiming at the torso (`combat_random_hit_loc`,
 `combat.c:2564`):
@@ -429,6 +526,24 @@ that worth (`critter_notify_killed`). A follower's kill is credited to its playe
 pool and kill bonus are separate, so spending the damage pool does not remove the kill bonus.
 Spell-summoned creatures have both values set to zero (`magictech_effect_summon`).
 
+### Game difficulty
+
+The Difficulty option has three steps, named in `mes\OptionsDifficulty.mes`: Easy (0), Moderate (1, the default) and Hard (2). It is a setting of the game (`difficulty` in the settings file), not part of a saved game, and can be changed at any moment. The executable reads it in exactly four places, and all four concern the player's character only. Monsters, followers and the damage the player takes are untouched.
+
+| What is scaled | Easy | Hard | Where |
+|---|---|---|---|
+| Experience given to a player character, from any source | + ½ | − ¼ | `critter_give_xp`, 0x45F110 |
+| Effectiveness of the local player's basic skills | + ½ | − ¼ | `basic_skill_effectiveness`, 0x4C62E0 |
+| Effectiveness of the local player's technological skills | + ½ | − ¼ | `tech_skill_effectiveness`, 0x4C69F0 |
+| Hit point damage dealt when the attacker is a player character | + ½ | − ¼ | `combat_dmg`, 0x4B4390 |
+
+All four use whole-number arithmetic: `value + value / 2` and `value − value / 4`.
+
+- **Experience** is scaled first, and the character's experience effects (a background, a blessing) are applied to the result. The retail executable takes a quarter away on Hard (0x45F15A). The arcanum-ce decompilation shows a half there, which the executable does not do.
+- **Skill effectiveness** is scaled after the bonus for extraordinary Intelligence and before the cap at 95, so a capped skill on Easy is still 95 at most. Since to-hit, haggling, healing, lock picking and every other skill roll start from effectiveness, the setting reaches all of them.
+- **Damage** is the single amount made of normal, electrical and fire damage after the target's resistances. It is scaled before critical bonus damage (+50 %, +100 %, +200 %) is applied, and for doors and containers before the material's reduction. Fatigue and poison are not scaled. The same amount then feeds the damage share of combat experience, so on Easy a hit both does more and earns more. The attacker is whoever the damage is attributed to in the damage routine: a weapon attack or a spell of the player counts, a trap or a script's damage does not.
+- A spell that deals "full" or "death" damage sets the amount to the target's current hit points before this step. Read literally, on Hard such a spell from the player leaves a quarter of them. This follows from the order of the code and has not been observed in play.
+
 ### XP → level thresholds
 
 The XP needed for each level is a table loaded from `rules\xp_level.mes` into `level_xp_tbl[]`
@@ -436,6 +551,22 @@ The XP needed for each level is a table loaded from `rules\xp_level.mes` into `l
 (level 1 forced to 0). XP-to-next is `level_xp_tbl[level] − currentXP` (`level.c:366`). When a critter's
 experience changes, `level_recalc` (`level.c:454`) bumps `STAT_LEVEL` while the remaining XP for the next
 level is ≤ 0.
+
+**The last level is 50.** The file has 51 rows, and row 51 is a ceiling rather than a level: at 1,380,000 XP the total is put back to row 50's 1,300,000 and the level stays (retail 0x4A6A47–0x4A6A81; arcanum-ce differs in detail).
+
+**The table follows a rule.** Each level costs 4 % more than the one before it, plus about 412 XP, and the totals are rounded to a hundred:
+
+| Level | Total XP | Cost of this level |
+|---|---|---|
+| 2 | 2,100 | 2,100 |
+| 10 | 38,300 | 6,700 |
+| 20 | 146,700 | 14,700 |
+| 30 | 356,800 | 26,800 |
+| 40 | 717,100 | 44,600 |
+| 50 | 1,300,000 | 71,000 |
+| (51) | 1,380,000 | 80,000 |
+
+A curve of this kind, `A + B·L + C·1.04^L`, passes within 60 XP of every row from 1 to 50. Row 51 is outside it: the rule would give a cost of about 74,300. A comment in the file says that only rows 1 to 50 are valid, and that all values are a quarter of what was planned.
 
 ### Character points awarded
 
@@ -483,6 +614,8 @@ player stays nine levels behind for the rest of the game. The points are the sam
 level and one more on every fifth. The game shows no message and plays no sound for a follower's level.
 
 ### Auto-level schemes
+
+The player chooses a scheme for the own character on the fourth page of the character sheet. The sheet of a follower shows the page too, with the name of his scheme, but nothing on it can be clicked. A follower keeps the scheme of his data unless a script sets another.
 
 The points are spent by the critter's **auto-level scheme**, a number in `OBJ_F_CRITTER_AUTO_LEVEL_SCHEME`
 (field 245):
@@ -672,6 +805,47 @@ Its `CATCHING_THIEF_PC` script receives the property and can veto the reaction. 
 warning lowers the awake witness's reaction to the player leader by 20. At or below its
 hostility threshold, it attacks the offender. Destruction can provoke an immediate attack.
 
+### Whether there is a line of fire
+
+Before an attacker swings or shoots, the game follows the straight line to the target and adds up what stands in between (`0x4ADE00`). Whoever finds the target out of range, the way blocked, or 26 points of cover or more goes nearer instead (`0x429960`). The game looks a second time on the frame on which the blow falls or the shot is let go (`0x5A7DD0`, states 4 and 13). If the target has got away by then, or has been switched off, the swing is broken off, and no arrow is spent.
+
+| On the line | Counts as |
+|---|---|
+| A wall, or a thing that nothing can be shot through | blocked |
+| A living creature | 20 points, or 40 behind a corner (see below). All creatures of the game are flagged so that one can see and shoot past them, and that they give cover (0x4030). |
+| A thing that can be shot through, but not seen through | 50 points |
+| A corpse, and the creatures and things on the tile of the target | nothing |
+| A way of 1000 pixels or more on the screen | 100 points. That is 13 tiles straight to the left or right, and 25 straight up or down or along an axis of the map. |
+
+So one creature in the way usually makes a shot harder by 20, and at a target behind two of them nobody shoots.
+
+Corners are the exception. Where the line goes from one tile to another across the corner between them, the game asks four times instead of once: from the tile to each of the two beside the corner, and from each of these to the tile behind it (`0x43FE26` to `0x440028`). What stands on the tile behind the corner is met twice, so a creature there counts 40 and stops a shot alone. One on either tile beside the corner counts 20, although the line does not touch that tile. Straight up and down the screen, and straight to the right, the line crosses a corner with every tile. Straight to the left and along an axis of the map it crosses none. Of all 624 ways within twelve tiles 197 have such a corner somewhere, worked out from the code.
+
+A spell is refused only from 100 points (`0x456BC0`). Boomerangs and chakrams are refused like shots. Whatever else is thrown never is, the points only make the throw harder.
+
+### Missiles in flight
+
+An arrow, a thrown knife and the bolt of a Tesla gun are objects of the game for as long as they fly (`combat_create_projectile`, `0x4B24F0`). Such an object is drawn with whatever stands on the tile under it: a wall or a tree nearer to the viewer covers it, and under a roof it is not seen from outside. Where it passes the middle of a tile it is drawn over whoever stands there (`0x4F21B4`). It throws no shadow and is given no height. The height is part of the picture: in the arts made for missiles the hotspot lies below what is drawn.
+
+| | |
+|---|---|
+| Picture | The missile art of the weapon. A thrown thing without one flies with the picture it has on the ground. |
+| Direction | One of 32, set once when the missile is let go (`0x4B6A00`): 0 is up the screen, the others follow clockwise. Four arts with numbers in a row hold eight of them each (`0x4B6B10`). The missiles of the boomerangs, the Aerial Decapitator, the Tesla guns and the Grenade Launcher have only one picture for all directions, and so has whatever flies as it looks on the ground. |
+| Speed | The way is a straight line on the screen with a sample every ten pixels along its longer axis. Every 35 milliseconds the missile goes on by four samples: by two for boomerangs, chakrams, Azram's Star and the Aerial Decapitator, by one for Bronwyck's gun. These are the `Proj Speed:` of `rules/WeaponEyeCandy.mes`, key (basic prototype − 6029) · 10 + 3. The picture goes on by one frame with every sample. An update that comes late is not made up for. |
+| What it strikes | It is tested on every tile that it leaves (`0x4B2870`). One that is bound to hit passes everybody on the way to its target. One that misses can strike anybody else on the way who is alive, one time out of three each. Walls, shut doors and things that nothing can be shot through stop it behind its aim, and a throw at the ground from the start. A gate and a barred window count as shut doors here, though one can see and aim through them, and so does a curtain, at which nobody shoots (50 points) but which a throw can hit. |
+| Behind the aim | A missile that hits nobody there goes on along the same line, up to the range of the weapon (`0x4B2E3E`), the distance the thrower can throw, or 20 tiles for the arrow of a trap. |
+| The way back | A boomerang turns where it is at the end of its step, keeps its picture and flies past everybody to where its owner stands by then (`0x435A00`). |
+| Size | Whatever comes from a weapon keeps its size. A thrown thing that is no weapon, and the arrow of a trap, grow on the first half of the way and shrink on the second, as if they flew in an arc (`0x4B2870`): 200 − 150 · \|D − 2p\| / D percent, where D is the length of the way in tiles and p what is left of it. Until they leave the first tile they have their full size. |
+| Light | A missile is lit like everything around it. Those of weapons flagged `OWF_TRANS_PROJECTILE` (0x20: the Tesla guns, the Grenade Launcher and Bronwyck's gun) are added to the picture and shine in the dark. |
+
+The missile of a spell is drawn in the same way, but it follows its target and strikes nothing on the way: [Magick](magick.md).
+
+Three mistakes of the original belong to these flights. They were read in the executable, not seen in play.
+
+- **Too long a way.** A path holds 100 samples (`0x420330`), one for every ten pixels, so there is none for 1000 pixels or more. Shots and spells are refused then, but a throw is not: the thing drops at the thrower's feet. A boomerang that is so far away when it turns is gone.
+- **The aim after the first leg.** When a missile has reached its aim, the aim goes on with it. The code takes the first step of the way to the side, in pixels, for one of the eight directions (`0x42F9AB`), so on ways that lead 5 to 40 degrees to the right of straight up or down the screen the aim lands on a neighbouring tile, whichever that number names. It counts from the next group of samples. Worked out for a bottle and all 624 tiles within twelve tiles of the thrower, 578 are hit, 39 are flown past and in 7 cases it comes down beside. A returning boomerang goes on by two samples at a time and can pass its owner in the same way, on 104 of the 624 ways, straight up and down among them. Then it flies to the edge of the map, for its range is not tested (`0x4B2A9E`).
+- **A missile aimed at the tile where it starts** is at its end before it strikes (goal table `0x5A9DD0`, `0x424D90`). So a critical miss, which turns the missile on its owner, hurts nobody, and what else it would cost, the weapon or the ammunition, is not lost either, for only the missile carries that (`0x4B2523`). The arrow that was shot is spent all the same (`0x4B3219`). A failed throw at a neighbouring tile goes one tile aside, one time in eight to the thrower's own; a grenade does not go off there.
+
 ### How a creature retreats
 
 When an NPC reacts to an attacker, its row in `rules/ai_params.mes` determines whether it fights or
@@ -694,7 +868,8 @@ Walking costs two. Concealed critters need master prowling training to run. See
 
 If the route fails, the NPC yields its turn and can gain the no-flee flag. A surrendered NPC remembers
 the threat until it disappears, dies or loses consciousness. At 80% health or above it also has
-a one-in-500 chance to recover on an AI evaluation.
+a one-in-500 chance to recover on an AI evaluation. Until it recovers it stays where it ran to:
+it returns to its daily post, patrols and wanders only when it is in no danger.
 
 ### How the movement goal chooses tiles
 
@@ -728,6 +903,8 @@ As a walker starts a step, finding a previously unknown floor trap interrupts th
 before the walker enters. Walking onto a trap invokes the first trap on the destination
 tile and ends the current movement goal. Floating and Body of Air avoid this contact.
 
+The shipped maps have 2,063 objects of the type trap (1,998 traps and the 65 sources from which the arrows of a trap fly): 900 in the castle of S'nel N'fa, 388 in the Tulla battle in the air, 262 in the Black Mountain Clan, 149 on the main map. Each is an object of its own type with the prototypes 26020 to 26027, whose script (30000 to 30007) decides the kind of damage. A trap has `OF_DONTDRAW` until the party spots it. Then it is seen as one frame of a visual effect, laid flat on the ground and [added to it](art-and-graphics.md#blend-modes-and-size). `OBJ_F_TRAP_DIFFICULTY` is added to the difficulty of disarming it. Only 56 traps of the trap school in Caladon set it, from 10 to 50.
+
 ### Looking
 
 There is no "examine" click. When the cursor has rested on an object for 35 ms the object's examine
@@ -739,6 +916,17 @@ the click. The window is wiped when the cursor comes onto empty ground.
 
 In combat mode followers and the dead cannot be pointed at without Alt, exactly as they cannot be
 clicked.
+
+### What the cursor is on
+
+`sub_43D9F0` (`0x43D9F0`, `src/game/object.c`) goes through the tiles of the view from the nearest one and through the objects of each, and takes the first whose picture is drawn at that point. A bare pixel (palette index 0) and a shadow pixel (index 1) do not count. It leaves out objects with `OF_CLICK_THROUGH` and the walls that are seen through, and it finds nothing where a roof is drawn. For somebody in a bed it answers with the sleeper.
+
+What it finds is then tested as a target (`sub_4F28A0`, `0x4F28A0`). A wall is none. The objects behind it are not looked at. Instead the first valid object on the tile under the cursor counts, and failing that the tile itself.
+
+The routine has two slips:
+
+- **The tolerance never works.** It is told to look up to two pixels around the point when nothing is drawn right there, but it overwrites that number with the flags of the first object (`0x43DBB5`).
+- **Mirrored walls, doors and roofs are asked unmirrored.** The function that reads the pixel (`sub_502FD0`, `0x502FD0`) mirrors creatures only, so at the edges of such a piece it answers for the other side.
 
 ### The cursor
 

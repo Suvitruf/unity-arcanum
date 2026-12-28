@@ -49,6 +49,8 @@ item that has a holder (`item.c:635`, `:786`). When the test fails nothing moves
 told why — as the giver and as the taker — with line 100 + reason of `mes/item.mes`; an NPC that
 could not pick a loose item up shows the line over its head.
 
+Picking a loose item up costs one action point and does not run its use script (`anim.c:7850`, retail 0x42AA70). A note that starts a quest does so when it is read. A polymorphed player picks nothing up and opens no door or container (`intgame.c:3328-3482`).
+
 A transfer may name a cell. The item goes there if its block is free there, else to the cell the
 test found (`item.c:660`). An item sent to an empty worn slot needs no cell at all.
 

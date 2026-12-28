@@ -67,6 +67,21 @@ verbatim. Directory entries (flag `0x400`) exist only so the archive can answer 
 Multiple archives can be mounted at once; lookups walk the open archives, so a patch archive can shadow
 files in a base archive. An archive can also carry an "ignore list" that hides specific entries.
 
+**A module and its patches.** The game mounts `modules/<name>.dat`, then up to ten patches beside it, `<name>.patch0` to `<name>.patch9`, each over the last, and finally the loose folder `modules/<name>` over them all. The shipped game has one, `modules/Arcanum.PATCH0`: it limits most of the random encounters to parties below a certain level, corrects the text of one quest and changes single objects of the maps through `rules/map.patch`.
+
+`rules/map.patch` is a text file with one object a line, named by its id and followed by attributes: `G_49794656_F91D_4271_8EF8_8A697F9EA583: item_flag OIF_NO_NPC_PICKUP`. A `!` before a flag takes it away. The game applies the file at the end of every map load, over what the saved game says, and also to things the party carries.
+
+| Attribute | Sets |
+|---|---|
+| `internal_name`, `known_name` | the object's script name, its description |
+| `alignment`, `origin`, `faction`, `level_scheme` | the critter's numbers of that name |
+| `notify_npc` | whom a door or a chest calls |
+| `magic_hit_adjust`, `magic_tech_complexity` | a weapon's magical bonus to hit, an item's place between magick and technology |
+| `obj_flag`, `portal_flag`, `item_flag`, `critter_flag`, `npc_flag` | one flag |
+| `training` *level* *skill* | training, one step up at a time |
+| `script` *point* *number* | the script at an attachment point; a number without a script is ignored |
+| `daystand`, `nightstand` *x* *y* | where an NPC stands by day and by night |
+
 ---
 
 ## `.mes` message tables — number → string
@@ -92,7 +107,7 @@ So a line looks like:
 Strings are read literally, including any internal punctuation, up to the closing brace; a `{` seen while
 reading a value is flagged as a probably-missing `}`. Text is 8-bit (Latin-1). After loading, entries are
 sorted by number and looked up by binary search (`mes.c`), and duplicate numbers are reported. A value can
-span lines, since newlines inside a field are just part of the string.
+span lines, since newlines inside a field are just part of the string. The engine opens the file as text, so a carriage return and a line feed reach it as one character.
 
 Some `.mes` files are pure data tables where the *value* itself is structured (tab- or slash-separated
 columns the caller splits further) — the `.mes` layer only ever sees "number → one string"; any internal

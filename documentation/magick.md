@@ -88,6 +88,20 @@ and on upkeep (`sub_452F20`). Losing concentration can end a spell the character
 In turn-based combat an ordinary spell costs four action points. Checking whether the character
 can aim, spending action points on the casting animation and charging fatigue are separate steps.
 
+## Aiming
+
+A spell that needs a target puts the interface into its spell mode (`spell_ui_activate`, `ui/spell_ui.c:115`, `0x57BC70`). One that takes only its caster, no target at all or all things within a radius is cast at once. One that may be cast on a creature is cast on the caster at once when Shift is held, and stays aimed for the next click (`0x57BF26`).
+
+| Input in spell mode | What it does |
+| --- | --- |
+| Left button on something the spell takes | Casts it (`spell_ui_apply`, `0x57C110`). **The spell stays aimed**, and the next click casts it again |
+| Left button on anything else, or on nothing | Nothing. The spell stays aimed. Only a healing spell says why: "The target is already fully healed." |
+| Right button | Ends the mode (`spell_ui_cancel`, `0x57BFF0`) |
+
+The mode also ends when another one begins: a skill, an item or another spell is taken up, a window opens, a conversation starts. A spell aimed at a carried thing, Divine Magick, waits in the inventory window, and the right button beside an item ends the mode and closes the window with it: leaving a spell or a skill always leaves the mode below it too (`intgame_mode_set`, `0x551A80`). Over an item the button belongs to the item, and the spell goes on waiting.
+
+An item that is aimed behaves otherwise: it is used once and the mode is over (`item_ui_apply`, `0x571CB0`).
+
 ## From a cast order to the effect
 
 A spell order occupies its caster until the casting animation finishes. In real time up to four more orders can wait behind it. The oldest waiting order goes first. Turn-based combat refuses a second order while the first is running. An effect triggered by an item event takes a separate path and skips the ordinary checks to stand up and leave concealment.
@@ -103,7 +117,7 @@ starting at `1000 + 50·n` for IDs 0–139 and `3000 + 50·n` for IDs 140–222
 | Key | Line | Contents |
 |---|---|---|
 | +0 | targeting | `AoE:` flag list, plus per-action lists (`[Begin]AoE:`, `[End]AoE:`, `[Callback]AoE:`) and `Radius:`/`Count:`. The plain `AoE:` list is OR'd into **every** action; the `[Begin]` list ORs into the BEGIN action — their union is what the targeting cursor uses. |
-| +1 | header | `IQ:`, `Cost:`, `Maintain: (cost @ period)`, `Duration: (period @ stat)`, `DurationStatInfo: (level @ modifier)`, `DurationTriggerCount:`, `Resist: (stat_name @ value)`, `Range:` (default 99), `Info: neutral/friendly/aggressive/may_be_aggressive`, `Disabled:` |
+| +1 | header | `IQ:`, `Cost:`, `Maintain: (cost @ period)`, `Duration: (period @ stat)`, `DurationStatInfo: (level @ modifier)`, `DurationTriggerCount:`, `Resist: (stat_name @ value)`, `Range:` in tiles (default 99; all 80 spells of the book keep it; a cast beyond it is refused without a word, `0x4564E0`), `Info: neutral/friendly/aggressive/may_be_aggressive`, `Disabled:` |
 | +2 | animation | `CastingAnim:`, `Missile:`, per-action caster/target fx pairs (`[Begin]Caster:` …), `Is_Tech:` |
 | +3 | stacking | `No_Stack:`, `Cancels_SF:`, `Disallowed_SF/TSF/TCF:`, `ItemTriggers:` |
 | +4 | AI | `AI_Offensive:`, `AI_Defensive:`, …, `No_Resist:`, `No_Reflect:` |
@@ -347,6 +361,12 @@ and so on; keys 56–59 in that block are unused padding before spell 6's block 
 since only 6 of every 10 slots carry data — see `magictech.c:6193`.)
 
 A spell missile moves in groups of ten-pixel path samples. The first group moves on the next animation update. Further groups are spaced 35 milliseconds apart. The missile pauses for one art frame at its destination before the effect begins. A shot within the same tile needs no flight. The 200-byte path holds 100 pairs of offsets.
+
+The missile is an object like [the arrow of a bow](combat-and-characters.md#missiles-in-flight). It flies from the middle of the caster's tile to the middle of the target's, is drawn with whatever stands on the tile under it, and takes one of 32 directions from four arts with numbers in a row, beginning at the `Art:` of its entry. Stone Throw (entry 161), Disintegrate (341) and entry 1221 have the same picture for all directions. In the entries 1161 to 1201 the slot of the missile names the lights of runes, and the four numbers from there are four different runes. The `Scale:` of the entry is not used for it, only for effects that hang on a body, so it has its full size. It carries the light of its entry and is not lit itself.
+
+Nothing on the way stops it (`0x42F390`). A target that has moved is followed: at the end of the way the missile sets out again from there to the tile where the target is by then, without turning its picture, and the effect begins only when it has caught up (goal table `0x5A8DD0`, `0x42A180`). Nobody casts at a target 1000 pixels or more away on the screen, because there is no path so long (`0x456BC0`).
+
+Much can happen to the target in the meantime. When it dies, the spell is over at once and is paid for (`0x45DA20`, `0x456FA0`), and the missile flies on to the body and vanishes. And when the missile arrives, the flags of the target of BEGIN are asked for once more, though not the spell flags (`0x456A90`). If they do not fit any more, because the target has been switched off or needs no healing by then, nothing begins and nothing is paid. The same goes for a target that gets 1000 pixels away from the missile (`0x426840`).
 
 The quick-save key is available in flight on the player's turn. During another actor's turn the game refuses a quick save with message 5065. The animation save records path progress and the next update time.
 

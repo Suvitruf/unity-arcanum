@@ -40,6 +40,9 @@ The id spaces are part of the format — the engine hardcodes these same constan
 
 Details that bite:
 
+- A **footstep** sounds when the frame 3 or 8 of a walk or run clip gives way to the next (`anim.c:11477-11485`): twice in a stride of ten
+  frames, which is what ordinary critters have, however many tiles the stride covers. A few unique NPCs have clips of
+  another length: one of 8 frames sounds once in a stride. The stealth walk is another clip and is silent, and so is every monster.
 - The **tile surface** comes from the tile-name table's sound suffix (`a_name.c:467-503`), the **armor
   class** from bits 20–23 of the walker's critter art id (chain = 3, plate = 4/6).
 - The melee **target material** is the victim's **worn armor's** material when it wears one, else its body
@@ -65,8 +68,13 @@ Details that bite:
 
 ## Music & ambience schemes
 
-Two concurrent scheme **slots** — slot 0 music, slot 1 ambient. A map names its pair in `mapinfo.txt`
-(`SoundScheme: music,ambient`, `map.c:1626`); sectors can override per sector (sector sound list).
+Two schemes are heard at a time, as a rule one with the music and one with the surroundings. A pair is named by:
+
+- **the map**, in `mapinfo.txt` (`SoundScheme: music,ambient`, `map.c:1626`), when it opens;
+- **the sector**, in its `.sec` file, when the player comes into it (`0x4F2330`). A sector with 0 and 0 changes nothing. 628 of the 2,094 shipped sectors have a pair, among them most templates of wilderness terrain;
+- **a script** (action 87). Script 30286 lies on tiles at the gates and in the houses of the towns and plays the pair stored in the counters of the tile.
+
+A scheme that is already heard goes on, and only the other one is replaced (`gsound_play_scheme`, `0x41BD50`). Songs fade in and out in 2.5 seconds.
 
 `sound/schemeindex.mes` maps a scheme name to `#N`, the start line of up to 100 consecutive entries in
 `sound/schemelist.mes` (`gsound.c:1382-1397`). Each entry is `file [options]` in a small option language:
@@ -75,10 +83,39 @@ Two concurrent scheme **slots** — slot 0 music, slot 1 ambient. A map names it
 |---|---|
 | `/loop` | looping track (music) |
 | `/vol:50` | volume percent |
-| `/time:5-19` | only between those game hours (a looping track is gated in/out; hours wrap midnight) |
-| `/freq:30` | ambient one-shot: every 250 ms tick, play when `rand(0,999) < freq` |
-| `/scatter:100` | randomize pan/volume per one-shot |
-| `/over` | a transition stinger: plays once **over** the current scheme, which then resumes |
+| `/time:5-19` | only between those game hours, both included. A window over midnight never opens: with `/time:19-0` the engine looks for an hour that is 19 or later and 0 or earlier, so the night loops of fifteen schemes begin only at midnight, with their second entry `/time:0-5`. The pub's `/time:24-4` never opens at all |
+| `/freq:30` | ambient one-shot: every 250 ms tick, play when `rand(0,999) < freq`; one at most in a scheme, the entries after it wait for the next tick (0x41BCAE) |
+| `/bal:1-100` | range of the stereo balance of a one-shot, 50 = middle |
+| `/scatter:N` | both at random: volume from 100−N to 100, balance N/2 to either side of the middle |
+| `/anchor` | plays once when the scheme is taken up |
+| `/over` | the same, and when it ends, the schemes that were heard before come back |
 
-**Combat music** (`gsound.c:1718-1786`): entering combat saves the active scheme, plays a random
-`music/combat <1..6>.mp3` stinger, then loops `combatmusic.mp3`; leaving combat restores the saved scheme.
+No shipped entry uses `/anchor` or `/over`. The scheme of the wastes names `wastland_day.wav` and `wastland_night.wav`, but the files are spelt `wasteland_…`: there the original is silent.
+
+**Combat music** (`gsound.c:1718-1786`): entering combat saves the active schemes and starts a random
+`music/combat <1..6>.mp3` stinger together with the loop `combatmusic.mp3`; leaving combat restores the schemes.
+
+## Voices
+
+The main characters are voiced. The recordings are MP3s inside the module's archive, one folder for each dialog script: `sound/speech/<script, 5 digits>/v<number>_<m|f>.mp3`. The number is written in the `test` field of the line (see [Dialog](dialog.md#the-voice-over-id-hides-in-the-test-field)).
+
+| Shipped with version 1.0.7.4 | Count |
+|---|---:|
+| Recordings as said to a man (`_m`) | 2,513 |
+| Recorded again for a woman (`_f`) | 117 |
+| Narration of the slides (`sound/speech/slide/`) | 48 |
+| Lines that name a recording | 2,716 in 109 dialogs |
+| Lines that name a file that was never shipped | 204 |
+| Recordings that no line names | 5 |
+
+Four of the five recordings without a line belong to lines that were cut: 65 and 66 of K'an Hua (1092), 30 and 52 of Arronax (1116). The fifth, recording 1 of dialog 2701, fits Torian Kel's "That's my family's ancestral sword!", whose `test` field was left blank, so the original shows that line in silence.
+
+- **One voice at a time.** A new recording cuts off the one before it. It has no position: a voice is equally loud wherever the speaker stands (`gsound_play_voice`, 0x41C370).
+- **A woman hears the `_m` file** when there is no `_f` one, which is nearly always (`dialog_ui_speech_start`, 0x5688D0).
+- **A line without a recording leaves the voice alone.** One that names a missing file silences it.
+- **Choosing a reply interrupts the speaker.** The end of the conversation does not, so a parting line is heard to its end. Nor does a fight, a death or the Esc menu.
+- **Companions are voiced in the field as well.** Twelve of them have their own dialog for orders, warnings, farewells and remarks in a fight, and its lines name recordings like any other.
+- **Generated lines are silent:** ordinary greetings, rumors, remarks about the player's reputation and what merchants say.
+- **Loading another map cuts every sound,** voices included. A slide show and a journey over the world map let everything die away in 2.5 seconds, while their own music rises as long (`gsound_stop_all`, 0x5616E4 and 0x569695). Neither brings the earlier schemes back: after a journey it is silent until the player comes to a sector or a map that names a scheme.
+
+The Options page has separate sliders for effects, voice and music, and all three start in the middle. Effects and music are played at 80 % of what the slider says and a voice at all of it (0x41C8B0, 0x41C980, 0x41C930), so with equal sliders a voice is louder than the music of a fight or of a journey. The sounds of a scheme and the effects are not quieter than a voice: their volume is stored as 0…127 and divided by 100 when it is played (0x41C18B, 0x41BBB7, 0x41B318), so a full volume counts as 127 %.

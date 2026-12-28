@@ -52,7 +52,7 @@ script runs for a use on the ground.
 ## Aiming
 
 `item_ui_activate` (`item_ui.c:72`, `0x571AA0`). An aimed item puts the interface into its item mode:
-the left button picks the target, the right button gives up, and the click always ends the mode.
+the left button picks the target and the right button gives up. A click on something the item does not take changes nothing: the item stays aimed (`intgame.c:3020`). The inventory closes as soon as an item is aimed, or used on its owner without aiming.
 
 What may be clicked:
 
@@ -76,7 +76,9 @@ On the click (`item_ui_apply`, `0x571CB0`):
   the place at once.
 
 A healing spell aimed at somebody unhurt is refused: "The target is already fully healed."
-(`spell.mes` 606).
+(`spell.mes` 606). The item stays aimed, so the next click can pick somebody else.
+
+A click on a follower's portrait counts as a click on the follower, for an item as well as for a spell or a skill (`sub_54EA80`, `0x54EA80`).
 
 ## Charged items
 

@@ -35,7 +35,11 @@ that follows no player passes, and so does anyone going from inside a building t
 refused door costs nothing and says nothing; closing a door is never refused except when it is
 magically held.
 
+**An opened door shuts itself.** A second and a half after it has swung open it looks whether anybody alive stands in the doorway, and looks again at the same interval while somebody does or a turn-based fight goes on. Once the doorway was clear, the door swings shut another second and a half later. The STICKY flag prevents it, but no door of the game has it. A door that a script opens, or that was placed open, stays open. The way through is free from the first picture of the swing.
+
 A single click can run the unlock script several times. The first refusal triggers a second call whose result is ignored. The normal opening sequence checks three times before spending two action points. If the use script permits it, one last check decides whether to open the door or rattle the lock.
+
+Whoever walks through a shut door opens it in the same way: the checks, the two action points, the use script, the last check. This holds for the player, for followers and for everybody else. When any of it refuses, the walk ends there. So a trap on a door that is not locked goes off when somebody walks through, and a door whose script lets nobody pass stops everybody, however they come.
 
 ## Keys
 

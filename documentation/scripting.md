@@ -49,7 +49,7 @@ The full set, grouped by role (enum definitions in `script.h:7`):
 | Attachment point         | Fires when…                                                            |
 | ------------------------ | ---------------------------------------------------------------------- |
 | `SAP_EXAMINE`            | The object is looked at / right-clicked (fires at range; floats sign and scenery text). |
-| `SAP_USE`               | The object is used — clicking a door, lever, container, switch.         |
+| `SAP_USE`               | The object is used — clicking a door, lever, container, switch, or walking through a shut door. |
 | `SAP_DESTROY`           | The object is destroyed.                                                |
 | `SAP_UNLOCK`            | AI admission check before attempting to open a portal/container.                               |
 | `SAP_GET` / `SAP_DROP`  | An item is picked up / dropped.                                         |

@@ -49,6 +49,8 @@ loose. Either way the item gets **two game days** of its own (`item_decay`), whi
 calls off. A junk pile left with one thing dissolves and lays that thing down anew, with a fresh two
 days; an empty one is removed.
 
+The things a new pile takes up from the tile keep the time they had: `item_transfer` (`0x461810`) only calls a decay off, and `item_cancel_decay` (`0x468110`) does so solely where a thing cannot decay. Something the map was made with has no time running, and it gets none by being gathered. What is handed over from a creature or a container into a pile does get two days (`0x461CA0`).
+
 ## The pool of blood
 
 When the body has fallen — at the end of the dying animation — a pool of blood is put on its tile
@@ -69,6 +71,22 @@ stops on the final frame (`0x42CC80`).
 
 The pool decays **two game days** after it appears. Raising the body removes the pool at once.
 The splash from a blow is a separate effect on the creature and needs no clearing.
+
+A dead body is flagged flat and no longer blocks (`0x42FF40`). Everything flat is drawn before everything that stands, so nobody is hidden behind a corpse.
+
+## The splash from a wound
+
+A blow that hurts plays one short effect on the victim (`anim_play_blood_splotch_fx`, `0x433020`), a row of `Rules\AnimEyeCandy.mes`. The kind of damage that hurt most decides, after resistances. Fatigue does not count.
+
+| Damage | Victim | Row |
+|---|---|---|
+| ordinary, up to 5 points | | 0, a little blood |
+| ordinary, 6–9 / 10–14 / 15 and more | | 8 / 9 / 10, growing splashes |
+| ordinary | undead | 6 |
+| ordinary | a machine, somebody turned to stone, anybody under the violence filter | 7, chips of stone |
+| poison / electrical / fire | | 1 / 2 / 3 |
+
+At most three splashes of a kind show on one creature. Creatures flagged `OCF2_NO_BLOOD_SPLOTCHES` never show one, and a weapon with a hit effect of its own shows that instead. **A critical hit draws no blood**: the search for the worst damage is skipped for it (`0x4B6971`), and nothing is found. A damaging spell always draws ordinary blood, and each bite of poison its own row.
 
 ## Across saves and maps
 

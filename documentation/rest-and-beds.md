@@ -76,7 +76,8 @@ nothing else to do there, it walks to a tile picked at random within four tiles 
 
 A bed is one case of a general rule: **every piece of scenery answers a click** (`intgame.c:3364`).
 The character walks up to it and uses it — from as far as **two tiles** away when nothing stands in
-the line, where containers and creatures need the next tile (`anim.c:6504`). Using scenery costs two
+the line, where containers and creatures need the next tile (`anim.c:6504`). A wall between the
+character and the thing prevents the use, and the way round it must be short. Using scenery costs two
 action points in a turn-based fight. Scenery with a use script runs it; a bed opens the sleep menu;
 anything else simply was walked up to. A polymorphed character uses no scenery.
 

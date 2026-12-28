@@ -12,6 +12,7 @@ and `reaction.c`, validated against the shipped `dlg/*.dlg`.
 
 - [Which dialog runs](#which-dialog-runs)
 - [Speaking to someone](#speaking-to-someone)
+- [Speech and follower orders](#speech-and-follower-orders)
 - [The `.dlg` record format](#the-dlg-record-format)
 - [NPC line vs player option — the IQ rule](#npc-line-vs-player-option)
 - [Gender variants & gates](#gender)
@@ -71,6 +72,16 @@ reputation. Three things differ from a greeting inside a conversation:
 - a **follower of the speaker** leaves out the remarks on the company kept, on spells and on dress, and
   goes straight to the greeting by reaction;
 - the line is never voiced, and having heard it does not count as having met the NPC.
+
+## Speech and follower orders
+
+The game keeps eight speech bubbles. A speaker's new words replace the previous line. A conversation holds the current line until the player answers. Ordinary speech uses the Text Duration setting, initially six seconds of real time. Changing the setting also affects temporary lines already on screen.
+
+The text buffer is 200 by 200 pixels. The speaker's position divides the view into nine regions, each with a preferred order for the eight possible placements around the speaker. The game takes the first placement that fits inside the world view and keeps that side as the speaker moves. Player speech appears in green and ordinary NPC speech in white.
+
+Enter opens the text editor in the lower interface. A message without an address is ordinary speech. A leading `#` addresses every direct follower within ten tiles. A name addresses the first nearby follower whose known name matches the start of the message. Matching ignores case and skips spaces before the command. The rest of the text must match a complete entry in `mes/broadcast.mes`. The corresponding row of `rules/broadcastrules.mes` selects the operation.
+
+The portrait menu sends the follower's name and the chosen row. F1 through F6 send entries 500 through 505. The last entry lacks the group prefix, so the player says “Follow” without ordering the group to move. A sleeping or unconscious speaker's words pass through the sleep filter.
 
 ## The `.dlg` record format
 
@@ -240,10 +251,9 @@ race-specific 1000 line and the conversation is over.
 
 ### The voice-over id hides in the `test` field
 
-The leading integer of an option's `test` field is NOT a condition — it's the speech line number, packed
-with the script number into a voice id (`sub_4189C0`) that resolves to
-`sound/speech/<script#>/v<line>_<m|f>.mp3` (falling back `_f` → `_m`). Condition parsing skips leading
-non-letters, so the number is inert for gating.
+The leading integer of an NPC line's `test` field is NOT a condition. It is the number of the recording, packed with the script number into a voice id (`sub_4189C0`) that resolves to `sound/speech/<script#>/v<number>_<m|f>.mp3` (falling back `_f` → `_m`). Condition parsing skips leading non-letters, so the number is inert for gating. A line whose field is blank has no recording.
+
+What is heard and when is described in [Sound & music](sound-and-music.md#voices).
 
 ## NPC line vs player option
 
@@ -272,6 +282,8 @@ addressing *you* — "sir" / "madam"), never on the NPC's:
   match is filtered out. Because `text2` on an option is a gate, it is never displayed.
 
 ## Name codes
+
+An NPC's override line is copied literally, even if it is blank. Shared bark tables substitute the listener for `@pcname@` and the speaker for `@npcname@`.
 
 Speech and option text may contain inline substitution codes delimited by `@` (`dialog.c:2362`):
 
@@ -453,6 +465,8 @@ A conversation opens only if the NPC can speak, and the engine re-checks before 
 picks (`sub_413130`). An NPC cannot speak when it is switched off, mute, paralyzed, stunned, asleep,
 unconscious, turned to stone, a raised corpse (Create Undead), fighting or fleeing — or dead, unless it
 was the target of Conjure Spirit. The refusal is always silent: no caller distinguishes the reasons.
+
+An NPC in the middle of something does not speak either. The check stops whatever the NPC is doing that has a priority below 3 (`sub_424070`, `0x424070`): a walk, a turn, a fidget. A blow, a wince, a spell, a fall, getting up or treating somebody has priority 3 or more, is not stopped and makes the check fail. As it is made again before every reply, a reply picked while a healer still treats the character ends the conversation.
 
 ## Reaction
 
