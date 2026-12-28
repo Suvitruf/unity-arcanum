@@ -65,6 +65,134 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void AnUntouchedThingIsSkippedAndEveryChangeOfItIsNoticed()
+        {
+            // What only a critter has: Flush reads these from its critter, and an NPC never takes the short way.
+            var ofCritters = new HashSet<string>
+            {
+                "Met", "Reaction", "Gold", "FatigueDamage", "MagickPointsBase", "TechPointsBase", "Status", "Tile", "PoisonLevel",
+                "PoisonDamageSeconds", "PoisonRecoverySeconds", "StandpointDay", "StandpointNight", "TeleportMap", "WaypointCurrent",
+            };
+            // The bookkeeping of the baseline itself, and the scripts, which are compared by what they hold.
+            var ofTheStore = new HashSet<string> { "Store", "Oid", "HasRecord", "Map", "ScriptNumbers", "ScriptSlots" };
+            WorldObject wall = CreateBody();
+            wall.Type = ObjectType.Wall;
+            var store = new WorldDeltas();
+            store.OnMaterialized(wall, Map);
+            WorldDeltas.Baseline baseline = wall.SaveBaseline;
+            Assert.IsTrue(WorldDeltas.IsUntouched(wall, baseline));
+
+            foreach (System.Reflection.FieldInfo field in typeof(WorldDeltas.Baseline).GetFields())
+            {
+                if (ofCritters.Contains(field.Name) || ofTheStore.Contains(field.Name)) continue;
+                object before = field.GetValue(baseline);
+                field.SetValue(baseline, Other(field.FieldType, before));
+                Assert.IsFalse(WorldDeltas.IsUntouched(wall, baseline), field.Name);
+                field.SetValue(baseline, before);
+            }
+
+            Assert.IsTrue(WorldDeltas.IsUntouched(wall, baseline));
+            wall.SetScriptNumber(Sap.Use, 12);
+            Assert.IsFalse(WorldDeltas.IsUntouched(wall, baseline), "a script it did not have");
+            baseline.ScriptNumbers = new Dictionary<int, int> { [(int)Sap.Use] = 12 };
+            Assert.IsTrue(WorldDeltas.IsUntouched(wall, baseline), "the script it was made with");
+            wall.SetScriptNumber(Sap.Use, 0);
+            Assert.IsFalse(WorldDeltas.IsUntouched(wall, baseline), "a script taken away");
+            baseline.ScriptNumbers = null;
+            Assert.IsTrue(WorldDeltas.IsUntouched(wall, baseline));
+            wall.ScriptSlot((int)Sap.Use).Flags = 1;
+            Assert.IsFalse(WorldDeltas.IsUntouched(wall, baseline), "script slots");
+            store.Flush(wall);
+            Assert.AreEqual(1, Snapshot(store).Maps[Map][NpcOid].ScriptSlots.Count);
+            wall.ScriptSlot((int)Sap.Use).Flags = 0;
+            wall.OriginalShapeArt = 5;
+            store.Flush(wall);
+            Assert.AreEqual(5u, Snapshot(store).Maps[Map][NpcOid].OriginalShapeArt);
+            wall.OriginalShapeArt = null;
+            wall.AdditionalLockEvents = new List<long> { 9 };
+            store.Flush(wall);
+            Assert.AreEqual(1, Snapshot(store).Maps[Map][NpcOid].AdditionalLockEvents.Length);
+            wall.AdditionalLockEvents = null;
+            store.Flush(wall);
+            Assert.That(Snapshot(store).Maps, Is.Empty);
+        }
+
+        private static object Other(System.Type type, object value)
+        {
+            if (type == typeof(string)) return value + "x";
+            if (type == typeof(bool)) return !(bool)value;
+            if (type == typeof(int)) return (int)value + 1;
+            if (type == typeof(uint)) return (uint)value + 1u;
+            if (type == typeof(long)) return (long)value + 1L;
+            if (type == typeof(float)) return (float)value + 1f;
+            return System.Activator.CreateInstance(type); // was null: a script table, a combat memory, followers
+        }
+
+        [Test]
+        public void ADeltaGoesWhenItsObjectIsBackToTheMapData()
+        {
+            WorldObject body = CreateBody();
+            var store = new WorldDeltas();
+            store.OnMaterialized(body, Map);
+            body.SceneryFlags = 8;
+            store.Flush(body);
+            Assert.AreEqual(8u, Snapshot(store).Maps[Map][NpcOid].SceneryFlags);
+
+            // The same placement with a new body, as a visited sector makes it: changed by the delta, then changed back.
+            WorldObject second = CreateBody();
+            store.OnMaterialized(second, Map);
+            Assert.AreEqual(8u, second.SceneryFlags);
+            second.SceneryFlags = 0;
+            store.Flush(second);
+            Assert.That(Snapshot(store).Maps, Is.Empty);
+
+            // A body that was made anew without the map data is known by its id alone.
+            WorldObject third = CreateBody();
+            third.Oid = new string(NpcOid.ToCharArray());
+            third.SceneryFlags = 5;
+            store.Flush(third);
+            Assert.AreEqual(5u, Snapshot(store).Maps[Map][NpcOid].SceneryFlags);
+            third.SceneryFlags = 0;
+            store.Flush(third);
+            Assert.That(Snapshot(store).Maps, Is.Empty);
+        }
+
+        [Test]
+        public void ALoadedDeltaOfALiveObjectIsKnownToTheNextFlush()
+        {
+            WorldObject body = CreateBody();
+            var store = new WorldDeltas();
+            store.OnMaterialized(body, Map);
+            store.LoadFrom(new WorldSaveData
+            {
+                Maps = new Dictionary<string, Dictionary<string, ObjectDelta>>
+                {
+                    [Map] = new Dictionary<string, ObjectDelta> { [NpcOid] = new ObjectDelta { HpDamage = 4 } },
+                },
+            });
+            store.Flush(body);
+            Assert.That(Snapshot(store).Maps, Is.Empty);
+        }
+
+        [Test]
+        public void AWriterSnapshotOfTheDeltasKeepsItsMoment()
+        {
+            WorldObject body = CreateBody();
+            var store = new WorldDeltas();
+            store.OnMaterialized(body, Map);
+            body.HpDamage = 8;
+            store.Flush(body);
+            var world = new WorldSaveData();
+            store.WriteTo(world);
+            WorldSaveData snapshot = world.Snapshot();
+            body.HpDamage = 12;
+            store.Flush(body);
+            store.WriteTo(world);
+            Assert.AreEqual(8, snapshot.Maps[Map][NpcOid].HpDamage);
+            Assert.AreEqual(12, world.Maps[Map][NpcOid].HpDamage);
+        }
+
+        [Test]
         public void EmptyFlushesNeverReuseAPublishedDelta()
         {
             WorldObject first = CreateBody();
@@ -351,7 +479,7 @@ namespace Arcanum.Formats.Tests
             var demoGo = new GameObject("SaveStateTests_FollowerRestore");
             demoGo.SetActive(false); // no world boot, archive access or gameplay callbacks
             _objects.Add(demoGo);
-            ArcanumSectorDemo demo = demoGo.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo demo = demoGo.AddServed<ArcanumSectorDemo>();
             var saves = new SaveSystem();
             PropertyInfo data = typeof(SaveSystem).GetProperty(nameof(SaveSystem.Data));
             const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -503,6 +631,29 @@ namespace Arcanum.Formats.Tests
             Assert.That(second.RelockAtMs, Is.EqualTo(3_600_000));
             Assert.That(second.ArtId, Is.EqualTo(Closed));
             Assert.That(third.ArtId, Is.EqualTo(Closed));
+        }
+
+        [Test]
+        public void ADoorAboutToShutIsWrittenDownAndKeepsItsOwnPicture()
+        {
+            const uint Shut = 0x31E80C00, Open = 0x31E8CC00;
+            var store = new WorldDeltas();
+            WorldObject door = CreateSectorDoor(7, 1, Open); // as its author left it: open
+            store.OnMaterialized(door, Map);
+            Assert.That(WorldDeltas.IsUntouched(door, door.SaveBaseline), Is.True);
+            door.ClosesItself = true;
+            store.Flush(door);
+            WorldSaveData saved = Snapshot(store);
+            Assert.That(JsonConvert.SerializeObject(saved.Maps[Map][door.Oid]), Is.EqualTo("{\"ClosesItself\":true}"));
+
+            // An older save: the kind of the portal the other way round, and the number of another picture.
+            saved.Maps[Map][door.Oid].ArtId = (Open ^ 0x400u) + (5u << 19);
+            var restored = new WorldDeltas();
+            restored.LoadFrom(saved);
+            WorldObject again = CreateSectorDoor(7, 1, Shut);
+            restored.OnMaterialized(again, Map);
+            Assert.That(again.ClosesItself, Is.True);
+            Assert.That(again.ArtId, Is.EqualTo(Open));
         }
 
         [Test]

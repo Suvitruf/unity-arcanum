@@ -19,6 +19,7 @@ namespace Arcanum.Formats.Tests
         {
             _folder = Path.Combine(Path.GetTempPath(), "arcanum-fixture-" + System.Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_folder);
+            SaveSystem.WritesSuppressed = false; // a play session before the tests leaves it on
         }
 
         [TearDown]
@@ -39,6 +40,13 @@ namespace Arcanum.Formats.Tests
             var data = new CharacterSaveData();
             data.Player.Gold = gold;
             File.WriteAllText(SavePath, JsonConvert.SerializeObject(data));
+        }
+
+        // The writer renames its file on a thread of its own and holds it for that moment.
+        private int? WrittenGold()
+        {
+            try { return File.Exists(SavePath) ? JsonConvert.DeserializeObject<CharacterSaveData>(File.ReadAllText(SavePath)).Player.Gold : (int?)null; }
+            catch (IOException) { return null; }
         }
 
         private SaveSystem StartFrom(string folder)
@@ -90,6 +98,36 @@ namespace Arcanum.Formats.Tests
             saves.Shutdown();
             Assert.AreEqual(0, snapshots);
             Assert.IsEmpty(Directory.GetFiles(_folder));
+        }
+
+        [Test]
+        public void ATimedSaveIsPreparedOverSeveralFramesAndTakenInOne()
+        {
+            WriteFixture(5);
+            SaveSystem saves = StartFrom(_folder);
+            var steps = new System.Collections.Generic.List<int>();
+            int snapshots = 0, frames = 0;
+            bool isHeld = false;
+            saves.HoldAutoSave = () => isHeld;
+            saves.OnPrepareAutoSave = (frame, count) => { steps.Add(frame); frames = count; };
+            saves.OnBeforeSave = () => snapshots++;
+            saves.Tick(59f);
+            Assert.IsEmpty(steps);
+            saves.Tick(1f);
+            isHeld = true;
+            saves.Tick(1f);
+            Assert.AreEqual(1, steps.Count, "a hold stops the preparation as well");
+            isHeld = false;
+            for (int i = 1; i < frames; i++) saves.Tick(0.016f);
+            Assert.AreEqual(0, snapshots);
+            CollectionAssert.AreEqual(System.Linq.Enumerable.Range(0, frames), steps);
+            saves.Tick(0.016f);
+            Assert.AreEqual(1, snapshots);
+            saves.Tick(0.016f);
+            Assert.AreEqual(1, snapshots);
+            Assert.AreEqual(frames, steps.Count, "the next one is a minute away");
+            saves.RequestSave();
+            Assert.AreEqual(2, snapshots, "a save by hand waits for nothing");
         }
 
         [Test]
@@ -207,14 +245,54 @@ namespace Arcanum.Formats.Tests
             _saves.AcceptCharacter();
             _saves.AcceptCharacter();
             Assert.AreEqual(1, snapshots);
-            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => File.Exists(SavePath), 5000));
-            Assert.AreEqual(1, JsonConvert.DeserializeObject<CharacterSaveData>(File.ReadAllText(SavePath)).Player.Gold);
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => WrittenGold() == 1, 5000));
             _saves.Shutdown();
 
             _saves = new SaveSystem();
             _saves.StartWriter(SavePath);
             Assert.IsFalse(_saves.IsNewGame);
             Assert.AreEqual(2, _saves.Data.Player.Gold);
+        }
+
+        // A map being changed holds the folder of the new place with the tile of the old one.
+        [Test]
+        public void WhoLeavesInTheMiddleOfAChangeFindsTheSaveBefore()
+        {
+            WriteFixture(11);
+            string before = File.ReadAllText(SavePath);
+            _saves = new SaveSystem();
+            _saves.StartWriter(SavePath);
+            int captures = 0;
+            _saves.IsUnsettled = () => true;
+            _saves.OnBeforeSave = () => captures++;
+            _saves.Data.Player.Gold = 99;
+            _saves.Shutdown();
+            Assert.AreEqual(0, captures);
+            Assert.AreEqual(before, File.ReadAllText(SavePath));
+
+            _saves = new SaveSystem();
+            _saves.StartWriter(SavePath);
+            _saves.IsUnsettled = () => false;
+            _saves.Data.Player.Gold = 99;
+            _saves.Shutdown();
+            Assert.AreEqual(99, JsonConvert.DeserializeObject<CharacterSaveData>(File.ReadAllText(SavePath)).Player.Gold);
+        }
+
+        [Test]
+        public void WhatCouldNotBeWrittenDownOnLeavingDoesNotReplaceTheSave()
+        {
+            WriteFixture(11);
+            string before = File.ReadAllText(SavePath);
+            _saves = new SaveSystem();
+            _saves.StartWriter(SavePath);
+            _saves.OnBeforeSave = () =>
+            {
+                _saves.Data.Player.Gold = 99; // half of it is done by then
+                throw new System.InvalidOperationException("torn");
+            };
+            UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Error, new System.Text.RegularExpressions.Regex("torn"));
+            _saves.Shutdown();
+            Assert.AreEqual(before, File.ReadAllText(SavePath));
         }
 
         [Test]
@@ -263,6 +341,134 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(42, exported.Player.Gold);
             Assert.AreEqual(5, JsonConvert.DeserializeObject<CharacterSaveData>(File.ReadAllText(SavePath)).Player.Gold,
                 "the profile being played is not the one written");
+        }
+
+        private SaveSystem Open(string path = null)
+        {
+            _saves = new SaveSystem();
+            _saves.StartWriter(path ?? SavePath);
+            return _saves;
+        }
+
+        private static bool? Outcome(SaveSystem saves)
+        {
+            bool? told = null;
+            saves.OnSaved = isWritten => told = isWritten;
+            for (int i = 0; i < 200 && told == null; i++)
+            {
+                saves.Tick(0f);
+                if (told == null) System.Threading.Thread.Sleep(10);
+            }
+            return told;
+        }
+
+        private int GoldOnDisk(string path = null) => JsonConvert.DeserializeObject<CharacterSaveData>(File.ReadAllText(path ?? SavePath)).Player.Gold;
+
+        private static void ExpectError(string text)
+            => UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Error, new System.Text.RegularExpressions.Regex(text));
+
+        [Test]
+        public void ASaveIsToldWhenItIsOnTheDiskAndOnlyOnce()
+        {
+            WriteFixture(1);
+            SaveSystem saves = Open();
+            int told = 0;
+            saves.OnSaved = _ => told++;
+            saves.Tick(0f);
+            Assert.AreEqual(0, told, "nothing was saved yet");
+            saves.Data.Player.Gold = 5;
+            saves.RequestSave();
+            Assert.AreEqual(true, Outcome(saves));
+            Assert.AreEqual(5, GoldOnDisk());
+            saves.OnSaved = _ => told++;
+            saves.Tick(0f);
+            Assert.AreEqual(0, told);
+        }
+
+        [Test]
+        public void ASaveThatCannotBeWrittenIsToldAsFailed()
+        {
+            WriteFixture(1);
+            SaveSystem saves = Open();
+            saves.Data.Player.Gold = 5;
+            using (new FileStream(SavePath + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                ExpectError("could not be written");
+                saves.RequestSave();
+                Assert.AreEqual(false, Outcome(saves));
+            }
+            Assert.AreEqual(1, GoldOnDisk());
+            saves.RequestSave();
+            Assert.AreEqual(true, Outcome(saves), "the next one goes through again");
+            Assert.AreEqual(5, GoldOnDisk());
+        }
+
+        [Test]
+        public void ASystemThatThrowsAtASaveIsToldAsAFailedOne()
+        {
+            WriteFixture(1);
+            SaveSystem saves = Open();
+            saves.OnBeforeSave = () => throw new System.InvalidOperationException("torn");
+            ExpectError("torn");
+            saves.RequestSave();
+            Assert.AreEqual(false, Outcome(saves));
+            ExpectError("torn");
+            Assert.IsFalse(saves.SaveSlot("Town"));
+            Assert.AreEqual(1, GoldOnDisk());
+            saves.OnBeforeSave = null;
+        }
+
+        [Test]
+        public void ADamagedSaveGivesWayToTheOneBeforeIt()
+        {
+            WriteFixture(1);
+            SaveSystem saves = Open();
+            Assert.IsFalse(saves.Data.IsBackup);
+            foreach (int gold in new[] { 2, 3 })
+            {
+                saves.Data.Player.Gold = gold;
+                saves.SaveNow();
+                Assert.AreEqual(gold, GoldOnDisk(), "it is written when the call comes back");
+            }
+
+            saves.HoldAutoSave = () => true;
+            saves.Data.Player.Gold = 4;
+            saves.SaveNow();
+            Assert.AreEqual(3, GoldOnDisk(), "not in the middle of a conversation");
+            AbandonAndDispose();
+            File.WriteAllText(SavePath, File.ReadAllText(SavePath).Substring(0, 40));
+
+            UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex("The save before it is taken"));
+            saves = Open();
+            Assert.IsFalse(saves.IsNewGame);
+            Assert.AreEqual((2, true), (saves.Data.Player.Gold, saves.Data.IsBackup));
+            saves.Data.Player.Gold = 5;
+            saves.SaveNow();
+            Assert.AreEqual(5, GoldOnDisk());
+            AbandonAndDispose();
+            Assert.AreEqual(2, GoldOnDisk(SavePath + ".bak"), "the damaged file has not taken the place of the good one");
+
+            File.Delete(SavePath);
+            saves = Open();
+            Assert.IsTrue(saves.IsNewGame, "a save that was taken away is none, whatever lies beside it");
+        }
+
+        private void AbandonAndDispose()
+        {
+            _saves.AbandonSession();
+            _saves.Dispose();
+        }
+
+        [Test]
+        public void ADeletedSlotLeavesNoSaveBefore()
+        {
+            WriteFixture(1);
+            SaveSystem saves = Open();
+            Assert.IsTrue(saves.SaveSlot("Town"));
+            Assert.IsTrue(saves.SaveSlot("Town", 0));
+            string backup = Directory.GetFiles(_folder, "*.bak", SearchOption.AllDirectories)[0];
+            Assert.IsTrue(saves.DeleteSlot(0));
+            Assert.IsFalse(File.Exists(backup));
         }
     }
 }

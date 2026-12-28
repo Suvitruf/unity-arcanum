@@ -51,6 +51,8 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool FollowersFolded;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int FirstFollower;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int SelectedSpellCollege;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? MusicScheme; // the sound schemes heard last (gsound_save); null = a save from before they were kept
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? AmbientScheme;
         [JsonProperty] private List<ActiveSpellRecord> activeSpells; // null = legacy save; empty = no active invocations
         [JsonProperty] private List<SpellVisualRecord> spellVisuals; // independently living eye-candy left after invocation retirement
         [JsonProperty] private List<SpellObjectRecord> spellObjects; // permanent objects left by retired invocations
@@ -87,13 +89,21 @@ namespace Arcanum.Runtime.Saves
         [JsonIgnore] public List<SpellVisualRecord> SpellVisuals { get => spellVisuals; set => spellVisuals = value; }
         [JsonIgnore] public List<SpellObjectRecord> SpellObjects { get => spellObjects; set => spellObjects = value; }
 
-        public WorldSaveData Clone()
+        public WorldSaveData Clone() => Copy(isolated: true);
+
+        /// <summary>A copy for the writer thread. The object deltas and item records are shared with the
+        /// live stores, which replace them and never write to them; everything else is copied.</summary>
+        internal WorldSaveData Snapshot() => Copy(isolated: false);
+
+        private WorldSaveData Copy(bool isolated)
         {
             var clone = new WorldSaveData
             {
                 FollowersFolded = FollowersFolded,
                 FirstFollower = FirstFollower,
                 SelectedSpellCollege = SelectedSpellCollege,
+                MusicScheme = MusicScheme,
+                AmbientScheme = AmbientScheme,
                 version = version,
                 map = map,
                 globalX = globalX,
@@ -108,11 +118,20 @@ namespace Arcanum.Runtime.Saves
                 wmapNextFireMs = wmapNextFireMs,
                 worldMapNotes = worldMapNotes,
             };
-            foreach (KeyValuePair<string, Dictionary<string, ObjectDelta>> m in maps)
+            if (!isolated)
             {
-                var table = new Dictionary<string, ObjectDelta>(m.Value.Count);
-                foreach (KeyValuePair<string, ObjectDelta> e in m.Value) table[e.Key] = e.Value.Clone();
-                clone.maps[m.Key] = table;
+                // WorldDeltas.WriteTo and WorldItemStore.WriteTo make new containers for every save.
+                clone.maps = maps;
+                clone.worldItems = worldItems;
+            }
+            else
+            {
+                foreach (KeyValuePair<string, Dictionary<string, ObjectDelta>> m in maps)
+                {
+                    var table = new Dictionary<string, ObjectDelta>(m.Value.Count);
+                    foreach (KeyValuePair<string, ObjectDelta> e in m.Value) table[e.Key] = e.Value.Clone();
+                    clone.maps[m.Key] = table;
+                }
             }
             if (townMapFog != null) clone.townMapFog = new Dictionary<int, string>(townMapFog);
             if (townMapNotes != null) clone.townMapNotes = new Dictionary<int, string>(townMapNotes);
@@ -121,7 +140,7 @@ namespace Arcanum.Runtime.Saves
             if (playerScriptNumbers != null) clone.playerScriptNumbers = new Dictionary<int, int>(playerScriptNumbers);
             if (playerScriptSlots != null) clone.playerScriptSlots = new Dictionary<int, long>(playerScriptSlots);
             if (playerFollowerOids != null) clone.playerFollowerOids = new List<string>(playerFollowerOids);
-            if (worldItems != null)
+            if (isolated && worldItems != null)
             {
                 clone.worldItems = new List<WorldItemRecord>(worldItems.Count);
                 foreach (WorldItemRecord item in worldItems)
@@ -225,6 +244,7 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? WaitUntilMs, RespawnAtMs;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long[] AdditionalLockEvents;
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? RelockAtMs, UnjamAtMs; // lock events (documentation_unity/locks.md)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? ClosesItself;          // an open door about to shut (documentation_unity/locks.md)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? RestockAtMs;           // the pending restock (documentation_unity/timed-systems.md)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? DecayAtMs;             // when a dead body is taken away
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? GeneratorData;          // a generator's count of what it has made
@@ -252,7 +272,7 @@ namespace Arcanum.Runtime.Saves
             && InvLocation == null && ParentOid == null && Reaction == null && Met == null && Gold == null
             && StandpointDay == null && StandpointNight == null && TeleportMap == null && WaypointCurrent == null
             && Follower == null && Hostile == null && CombatMemory == null && FleeingFromOid == null && NpcFlags == null && LeaderOid == null && WhosInMeOid == null && FollowerOids == null
-            && WaitUntilMs == null && RespawnAtMs == null && RelockAtMs == null && UnjamAtMs == null && AdditionalLockEvents == null && RestockAtMs == null && InventorySource == null && DecayAtMs == null && GeneratorData == null && FirstHeartbeatDone == null && HeartbeatRemoved == null
+            && WaitUntilMs == null && RespawnAtMs == null && RelockAtMs == null && UnjamAtMs == null && ClosesItself == null && AdditionalLockEvents == null && RestockAtMs == null && InventorySource == null && DecayAtMs == null && GeneratorData == null && FirstHeartbeatDone == null && HeartbeatRemoved == null
             && Status == null && Removed == null && ScriptSlots == null && ScriptNumbers == null && ActiveEffects == null && TileX == null && TileY == null;
 
         public ObjectDelta Clone()
@@ -317,14 +337,16 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty] public int Count;
     }
 
-    /// <summary>The current disposition of an ordinary item, keyed by its stable OID across maps.</summary>
+    /// <summary>The current disposition of an ordinary item, keyed by its stable OID across maps. An item that lies as
+    /// the map data placed it has none.</summary>
+    [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)]
     public sealed class WorldItemRecord
     {
         [JsonProperty] public string Oid;
         [JsonProperty] public string Map;
         [JsonProperty] public string ParentOid;
         [JsonProperty] public int GlobalX, GlobalY;
-        [JsonProperty] public bool Carried, Removed;
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Carried, Removed;
         [JsonProperty] public ItemRecord Item;
 
         public WorldItemRecord Clone()
@@ -335,72 +357,51 @@ namespace Arcanum.Runtime.Saves
         }
     }
 
-    /// <summary>An item's instance state, applied over its prototype on load. Missing optional fields
-    /// retain the prototype defaults in legacy saves; explicit zero and empty arrays are overrides.</summary>
+    /// <summary>An item's instance state, applied over its prototype on load. A value that is null, unless the item may
+    /// be without it, is missing in an older save and stays the prototype's; zero and an empty array are values like
+    /// any other.</summary>
+    [JsonConverter(typeof(SparseRecordConverter<ItemRecord>))]
     public sealed class ItemRecord
     {
-        [JsonProperty] public string Oid;
-        [JsonProperty] public int Proto;
-        [JsonProperty] public int InvLocation;
-        [JsonProperty] public int? SpellMana; // wand/scroll charges at save; null = legacy record (proto default)
-        [JsonProperty] public int? Ammo;      // ammo stack quantity at save; null = legacy record
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ItemFlags; // includes OIF_IDENTIFIED; null = authored default
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ItemComplexity;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ManaStore;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ManaRechargeDebt;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public float? ManaRechargeElapsed;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public uint? ArtId;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? NameIndex;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? DescriptionIndex;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string DisplayName;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? Weight, MagicWeightAdjustment, Worth, GoldQuantity, AmmoItemType;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? Material, SoundEffect, ItemSpell;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public ThrownItemRecord PendingThrow;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public long? DecayAtMs;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] AdditionalItemSpells;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ItemAiAction;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? KeyId;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] KeyRingIds;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public uint? ObjectFlags, SpellFlags;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? Off, Invulnerable, Blocks, ClickThrough;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? IsSummoned;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? HpDamage;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? HpPoints, HpAdjustment;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? GenericFlags, GenericUsageBonus, GenericUsageCountRemaining;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? IsGoldPurse;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? WrittenSubtype, WrittenStartLine;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public bool? FirstHeartbeatDone;
-        // Preserve explicit removals without allocating a dense dictionary for each snapshot copy.
-        // A missing property in an old save still means "inherit from the prototype".
-        private Dictionary<int, int> _scriptNumbers;
-        private bool _clearsAllScripts;
+        public string Oid;
+        public int Proto;
+        public int InvLocation;
+        public int? SpellMana; // wand/scroll charges
+        public int? Ammo;      // the quantity of an ammo stack
+        public int? ItemFlags; // includes OIF_IDENTIFIED
+        public int? ItemComplexity;
+        public int? ManaStore;
+        public int? ManaRechargeDebt;
+        public float? ManaRechargeElapsed;
+        public uint? ArtId;
+        public int? NameIndex;
+        public int? DescriptionIndex, UnidentifiedDescription, EffectsLine;
+        public string DisplayName;
+        public int? Weight, MagicWeightAdjustment, Worth, GoldQuantity, AmmoItemType;
+        public int? Material, SoundEffect, ItemSpell;
+        public ThrownItemRecord PendingThrow;
+        [MayBeNone] public long? DecayAtMs;
+        public int[] AdditionalItemSpells;
+        [MayBeNone] public int? ItemAiAction;
+        [MayBeNone] public int? KeyId;
+        public int[] KeyRingIds;
+        public uint? ObjectFlags, SpellFlags;
+        public bool? Off, Invulnerable, Blocks, ClickThrough;
+        public bool? IsSummoned;
+        public int? HpDamage;
+        public int? HpPoints, HpAdjustment;
+        public int? GenericFlags, GenericUsageBonus, GenericUsageCountRemaining;
+        public bool? IsGoldPurse;
+        public int? WrittenSubtype, WrittenStartLine;
+        public bool? FirstHeartbeatDone;
 
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-        public Dictionary<int, int> ScriptNumbers
-        {
-            get
-            {
-                if (_clearsAllScripts) ScriptNumbers = ItemSaveMapper.CaptureNumbers(null);
-                return _scriptNumbers;
-            }
-            set
-            {
-                _scriptNumbers = value;
-                _clearsAllScripts = false;
-            }
-        }
-
-        internal void ClearAllScripts()
-        {
-            _scriptNumbers = null;
-            _clearsAllScripts = true;
-        }
-
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public Dictionary<int, long> ScriptSlots;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public ItemWeaponRecord WeaponData;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? ArmorAc, ArmorMagicAc, ArmorFlags, UnarmedBonusDamage;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public uint? UseArtId, InventoryArtId, PaperDollArtId;
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int[] ArmorResist, ArmorMagicResist;
+        // Every script attached to the item and the state of its slots. A point that is not named has none.
+        public Dictionary<int, int> ScriptNumbers;
+        public Dictionary<int, long> ScriptSlots;
+        public ItemWeaponRecord WeaponData;
+        [MayBeNone] public int? ArmorAc, ArmorMagicAc, ArmorFlags, UnarmedBonusDamage;
+        [MayBeNone] public uint? UseArtId, InventoryArtId, PaperDollArtId;
+        public int[] ArmorResist, ArmorMagicResist;
 
         internal static void CopyItems(List<ItemRecord> source, List<ItemRecord> destination)
         {
@@ -412,7 +413,7 @@ namespace Arcanum.Runtime.Saves
         public ItemRecord Clone()
         {
             var copy = (ItemRecord)MemberwiseClone();
-            if (_scriptNumbers != null) copy.ScriptNumbers = new Dictionary<int, int>(_scriptNumbers);
+            if (ScriptNumbers != null) copy.ScriptNumbers = new Dictionary<int, int>(ScriptNumbers);
             if (ScriptSlots != null) copy.ScriptSlots = new Dictionary<int, long>(ScriptSlots);
             copy.WeaponData = WeaponData?.Clone();
             copy.PendingThrow = PendingThrow?.Clone();
@@ -425,14 +426,16 @@ namespace Arcanum.Runtime.Saves
     }
 
     /// <summary>Mutable weapon fields kept independently of the shared prototype and its damage arrays.</summary>
+    [JsonConverter(typeof(SparseRecordConverter<ItemWeaponRecord>))]
     public sealed class ItemWeaponRecord
     {
-        [JsonProperty] public int Flags, BonusToHit, SpeedFactor, Range, MinStrength;
-        [JsonProperty] public int? MagicHitAdjustment, MagicCritHitChance, MagicCritMissChance;
-        [JsonProperty] public int? MagicSpeedAdjustment, MagicRangeAdjustment, MagicMinStrengthAdjustment;
-        [JsonProperty] public int[] MagicDamageAdjustment;
-        [JsonProperty] public int AmmoType, AmmoConsumption, MissileAid, MagicTechComplexity;
-        [JsonProperty] public int[] DamageMin, DamageMax;
+        public int Flags, BonusToHit, SpeedFactor, Range, MinStrength;
+        public int? MagicHitAdjustment, MagicCritHitChance, MagicCritMissChance;
+        public int? CritHitChart, CritMissChart, MagicCritHitEffect, MagicCritMissEffect;
+        public int? MagicSpeedAdjustment, MagicRangeAdjustment, MagicMinStrengthAdjustment;
+        public int[] MagicDamageAdjustment;
+        public int AmmoType, AmmoConsumption, MissileAid, MagicTechComplexity;
+        public int[] DamageMin, DamageMax;
 
         public ItemWeaponRecord Clone()
         {

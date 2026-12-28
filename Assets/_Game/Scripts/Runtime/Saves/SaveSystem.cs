@@ -17,6 +17,7 @@ namespace Arcanum.Runtime.Saves
     public sealed class SaveSystem : IDisposable
     {
         private const float AutoSaveSeconds = 60f;
+        private static readonly ProfilerMarker PrepareSaveMarker = new ProfilerMarker("Arcanum.Sector.PrepareSave");
         private static readonly ProfilerMarker AutoSaveMarker = new ProfilerMarker("Arcanum.Sector.AutoSave");
         private static readonly ProfilerMarker SaveCaptureMarker = new ProfilerMarker("Arcanum.Sector.SaveCapture");
         private static readonly ProfilerMarker SaveCloneMarker = new ProfilerMarker("Arcanum.Sector.SaveClone");
@@ -32,10 +33,13 @@ namespace Arcanum.Runtime.Saves
         }
 
         // Scene reload carries the validated snapshot and the same profile isolation to its new owner.
-        private static (string Path, bool Fixture, CharacterSaveData Snapshot, bool SinglePlayer)? _reload;
+        private static (string Path, bool Fixture, CharacterSaveData Snapshot, bool SinglePlayer, bool Unsaved)? _reload;
 
         public bool AtTitle { get; private set; }
         internal bool ResumeSinglePlayer { get; private set; }
+
+        /// <summary>The game left for the title could not be saved.</summary>
+        internal bool LeftUnsaved { get; private set; }
 
         // The title owns only a draft. Loading replaces it, New Game keeps its gameplay choices.
         internal bool StartFromTitle(int? slot = null)
@@ -55,9 +59,9 @@ namespace Arcanum.Runtime.Saves
 
         internal void PrepareTitle(bool save, bool singlePlayer)
         {
-            _reload = (_savePath, IsFixtureProfile, null, singlePlayer);
             if (!save) AbandonSession();
             Shutdown();
+            _reload = (_savePath, IsFixtureProfile, null, singlePlayer, _leftUnsaved);
         }
 
         internal bool PrepareLoad(int id)
@@ -65,7 +69,7 @@ namespace Arcanum.Runtime.Saves
             if (_isShutdown || _isAbandoned) return false;
             var data = ReadSlot(id);
             if (data == null) return false;
-            _reload = (_savePath, IsFixtureProfile, data, false);
+            _reload = (_savePath, IsFixtureProfile, data, false, false);
             AbandonSession();
             return true;
         }
@@ -105,9 +109,26 @@ namespace Arcanum.Runtime.Saves
         /// per-subsystem save functions running before the file is written.</summary>
         public Action OnBeforeSave;
 
+        /// <summary>A save is through: true when it is on the disk, false when it could not be captured or written.
+        /// Called on the main thread by <see cref="Tick"/>, so a little later than the save was asked for.</summary>
+        public Action<bool> OnSaved;
+        private const int SavedOutcome = 1, FailedOutcome = 2;
+        private int _outcome; // of the last save, set by the writer; 0 once it has been told
+
+        /// <summary>Called in each of the frames before a timed save with the number of the frame and how many
+        /// there are: records nobody has made yet can be made a few at a time. The save still compares
+        /// the whole world with them in its own frame, so nothing of these frames is taken on trust.</summary>
+        public Action<int, int> OnPrepareAutoSave;
+        private const int PreparationFrames = 16;
+        private int _preparedFrames;
+
         /// <summary>While this answers true the timed save waits — the world is between two places (a
         /// journey over the world map, a map being changed) and what it would write is neither.</summary>
         public Func<bool> HoldAutoSave;
+
+        /// <summary>Whether the world is in the middle of something that cannot be written down: a map being changed,
+        /// a fade or a film with what its script does after it. Who quits then finds the last save again.</summary>
+        public Func<bool> IsUnsettled;
 
         private float _sinceSave;
         private Thread _worker;
@@ -126,6 +147,7 @@ namespace Arcanum.Runtime.Saves
                 _reload = null;
                 IsFixtureProfile = next.Fixture;
                 ResumeSinglePlayer = next.SinglePlayer;
+                LeftUnsaved = next.Unsaved;
                 StartWriter(next.Path, next.Snapshot, showTitle: next.Snapshot == null);
                 return;
             }
@@ -151,7 +173,7 @@ namespace Arcanum.Runtime.Saves
             IsNewGame = Data == null;
             Data ??= new CharacterSaveData();
 #if !UNITY_WEBGL || UNITY_EDITOR
-            _worker = new Thread(WriteLoop) { IsBackground = true, Name = "ArcanumSaveWriter" };
+            _worker = new Thread(WriteLoop) { IsBackground = true, Name = "ArcanumSaveWriter", Priority = System.Threading.ThreadPriority.BelowNormal };
             _worker.Start();
 #endif
         }
@@ -172,10 +194,19 @@ namespace Arcanum.Runtime.Saves
 
         public void Tick(float deltaTime)
         {
+            int outcome = Interlocked.Exchange(ref _outcome, 0);
+            if (outcome != 0) OnSaved?.Invoke(outcome == SavedOutcome);
             if (IsNewGame || LoadingWorld) return;
             _sinceSave += deltaTime;
             if (_sinceSave < AutoSaveSeconds) return;
             if (HoldAutoSave != null && HoldAutoSave()) return; // written as soon as the hold is over
+            if (OnPrepareAutoSave != null && _preparedFrames < PreparationFrames)
+            {
+                using (PrepareSaveMarker.Auto()) OnPrepareAutoSave(_preparedFrames++, PreparationFrames);
+                return;
+            }
+
+            _preparedFrames = 0;
             _sinceSave = 0f;
             using (AutoSaveMarker.Auto()) RequestSave();
         }
@@ -184,10 +215,9 @@ namespace Arcanum.Runtime.Saves
         /// On WebGL the write happens right here — there is no thread to hand it to.</summary>
         public void RequestSave()
         {
-            if (Data == null || IsNewGame || LoadingWorld || _isAbandoned || _isShutdown) return;
-            using (SaveCaptureMarker.Auto()) OnBeforeSave?.Invoke();
-            CharacterSaveData snapshot;
-            using (SaveCloneMarker.Auto()) snapshot = Data.Clone();
+            if (!CanSave) return;
+            CharacterSaveData snapshot = Capture();
+            if (snapshot == null) return;
 #if UNITY_WEBGL && !UNITY_EDITOR
             Write(snapshot);
 #else
@@ -196,6 +226,59 @@ namespace Arcanum.Runtime.Saves
 #endif
         }
 
+        private bool CanSave => Data != null && !IsNewGame && !LoadingWorld && !_isAbandoned && !_isShutdown;
+
+        // The game as it stands, or null when a system could not write itself down: the save before it stays.
+        private CharacterSaveData Capture()
+        {
+            try
+            {
+                using (SaveCaptureMarker.Auto()) OnBeforeSave?.Invoke();
+                using (SaveCloneMarker.Auto()) return Data.Snapshot();
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[SaveSystem] the game could not be written down, the save before it stays: {e}");
+                Interlocked.Exchange(ref _outcome, FailedOutcome);
+                return null;
+            }
+        }
+
+        /// <summary>Saves and comes back when the file is written. For a system that may end a program in the background
+        /// without another word (Android). It waits for the same things as the timed save, a conversation for one.</summary>
+        public void SaveNow()
+        {
+            if (!CanSave || HoldAutoSave?.Invoke() == true) return;
+            CharacterSaveData now = CaptureLast();
+            _sinceSave = 0f;
+            lock (_writeLock)
+            {
+                if (now != null) Interlocked.Exchange(ref _pending, now);
+                FlushPending();
+            }
+        }
+
+        /// <summary>Goes through a save once behind the loading screen and throws the result away. The first
+        /// one compiles its methods and fills the tables, which would otherwise cost a frame of play a minute
+        /// later. The save model is put back: what a resumed fight still has to read from it stays.</summary>
+        public void Rehearse()
+        {
+            if (!CanSave) return;
+            CharacterSaveData loaded = Data;
+            Data = loaded.Clone();
+            try
+            {
+                OnBeforeSave?.Invoke();
+                Interlocked.Exchange(ref _rehearsal, Data.Snapshot());
+                _signal.Set();
+            }
+            catch (Exception e) { Debug.LogException(e); } // the world is loaded: a failed rehearsal must not stop it
+            finally { Data = loaded; }
+        }
+
+        private CharacterSaveData _rehearsal; // for the writer to serialize once and forget
+
+        private bool _leftUnsaved;
         private volatile bool _isShutdown;
         private volatile bool _isAbandoned;
 
@@ -217,10 +300,9 @@ namespace Arcanum.Runtime.Saves
 
             if (Data != null && !IsNewGame && !LoadingWorld && !_isAbandoned)
             {
-                try { OnBeforeSave?.Invoke(); }
-                catch (Exception e) { Debug.LogError($"[SaveSystem] pre-save sync failed on shutdown: {e.Message}"); }
-                Interlocked.Exchange(ref _pending, null);
-                Write(Data.Clone(), final: true);
+                CharacterSaveData waiting = Interlocked.Exchange(ref _pending, null);
+                CharacterSaveData last = CaptureLast() ?? waiting;
+                _leftUnsaved = last == null ? _outcome == FailedOutcome : !Write(last, final: true);
             }
 #if !UNITY_WEBGL || UNITY_EDITOR
             _cancel.Cancel();
@@ -229,23 +311,45 @@ namespace Arcanum.Runtime.Saves
 #endif
         }
 
+        // The game as it is left, or null when that would be half of a state: then the one before it stays.
+        private CharacterSaveData CaptureLast()
+        {
+            if (IsUnsettled?.Invoke() != true) return Capture();
+            Debug.Log("[SaveSystem] left while the world was changing: the save before it stays.");
+            return null;
+        }
+
         public void Dispose() => Shutdown();
 
+        private const string BackupSuffix = ".bak";
+
+        // A save that is there and cannot be read gives way to the one before it. One that is not there is no save,
+        // whatever lies beside it: who takes the file away wants to begin anew.
         private static CharacterSaveData Load(string path)
         {
+            if (!File.Exists(path)) return null;
+            CharacterSaveData data = Read(path, out string error);
+            if (data != null) return data;
+            data = File.Exists(path + BackupSuffix) ? Read(path + BackupSuffix, out _) : null;
+            Debug.LogWarning($"[SaveSystem] '{path}' cannot be read: {error}. {(data != null ? "The save before it is taken." : "There is none before it.")}");
+            if (data != null) data.IsBackup = true;
+            return data;
+        }
+
+        private static CharacterSaveData Read(string path, out string error)
+        {
+            error = null;
             try
             {
-                if (!File.Exists(path)) return null;
-                string json = File.ReadAllText(path);
-                if (string.IsNullOrEmpty(json)) return null;
-                var data = JsonConvert.DeserializeObject<CharacterSaveData>(json);
-                return data?.HasPlayer == true ? data : null;
+                var data = JsonConvert.DeserializeObject<CharacterSaveData>(File.ReadAllText(path));
+                if (data?.HasPlayer == true) return data;
+                error = "there is no character in it";
             }
             catch (Exception e)
             {
-                Debug.LogWarning($"[SaveSystem] load failed: {e.Message}");
-                return null;
+                error = e.Message;
             }
+            return null;
         }
 
         private void WriteLoop()
@@ -253,9 +357,17 @@ namespace Arcanum.Runtime.Saves
             while (!_cancel.IsCancellationRequested)
             {
                 _signal.WaitOne();
+                CharacterSaveData rehearsal = Interlocked.Exchange(ref _rehearsal, null);
+                if (rehearsal != null) Rehearse(rehearsal);
                 // A request between a separate read and clear would lose the newer snapshot.
                 lock (_writeLock) FlushPending();
             }
+        }
+
+        private static void Rehearse(CharacterSaveData snapshot)
+        {
+            try { JsonConvert.SerializeObject(snapshot, Formatting.Indented); }
+            catch (Exception e) { Debug.LogException(e); }
         }
 
         private readonly object _writeLock = new object();
@@ -272,15 +384,20 @@ namespace Arcanum.Runtime.Saves
         // Atomic write: serialize to a temp file, then replace the real file so a crash mid-write can't
         // corrupt the save (keeps a .bak on Windows). Locked — the shutdown flush (main thread) must not
         // race the background writer on the same temp/target files.
-        private void Write(CharacterSaveData snapshot, bool final = false)
+        private bool Write(CharacterSaveData snapshot, bool final = false)
         {
-            if (WritesSuppressed || IsFixtureProfile) return;
-            lock (_writeLock)
+            bool isWritten = WritesSuppressed || IsFixtureProfile; // as good as written: a session of the tooling
+            if (!isWritten)
             {
-                // A shutdown snapshot always wins over a queued autosave.
-                if (_isAbandoned || (_isShutdown && !final)) return;
-                WriteFile(_savePath, snapshot);
+                lock (_writeLock)
+                {
+                    // A shutdown snapshot always wins over a queued autosave.
+                    if (_isAbandoned || (_isShutdown && !final)) return false;
+                    isWritten = WriteFile(_savePath, snapshot);
+                }
             }
+            Interlocked.Exchange(ref _outcome, isWritten ? SavedOutcome : FailedOutcome);
+            return isWritten;
         }
 
         public const int AutoSlot = -1;
@@ -364,8 +481,9 @@ namespace Arcanum.Runtime.Saves
             }
             string path = SlotPath(id);
             if (path == null || File.Exists(path) != overwrite.HasValue) return false;
-            OnBeforeSave?.Invoke();
-            var snapshot = Data.Clone();
+            CharacterSaveData snapshot = Capture();
+            Interlocked.Exchange(ref _outcome, 0); // the caller tells how it went
+            if (snapshot == null) return false;
             snapshot.SaveName = id == AutoSlot ? null : name.Trim();
             lock (_writeLock)
             {
@@ -386,6 +504,7 @@ namespace Arcanum.Runtime.Saves
                 try
                 {
                     File.Delete(path);
+                    File.Delete(path + BackupSuffix); // the next save under this number is another game
                     WebGlFileSync.Sync();
                     return true;
                 }
@@ -437,16 +556,36 @@ namespace Arcanum.Runtime.Saves
                     File.Delete(path + ".previous");
                 }
 #else
-                else File.Replace(temp, path, path + ".bak", true);
+                else File.Replace(temp, path, IsWhole(path) ? path + BackupSuffix : null, true);
 #endif
                 WebGlFileSync.Sync();
                 return true;
             }
             catch (Exception e)
             {
-                Debug.LogError($"[SaveSystem] write failed: {e.Message}");
+                Debug.LogError($"[SaveSystem] '{path}' could not be written: {e.Message}");
+                PutBack(path);
                 return false;
             }
+        }
+
+        // A save that was cut off or blanked must not take the place of the good one before it. Its two ends tell.
+        private static bool IsWhole(string path)
+        {
+            using FileStream file = File.OpenRead(path);
+            if (file.Length < 2 || file.ReadByte() != '{') return false;
+            file.Seek(-1, SeekOrigin.End);
+            return file.ReadByte() == '}';
+        }
+
+        // File.Replace may stop half way, with the old save already under the name of the backup.
+        private static void PutBack(string path)
+        {
+            try
+            {
+                if (!File.Exists(path) && File.Exists(path + BackupSuffix)) File.Copy(path + BackupSuffix, path);
+            }
+            catch (Exception e) { Debug.LogError($"[SaveSystem] '{path}' could not be put back: {e.Message}"); }
         }
     }
 }

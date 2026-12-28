@@ -20,8 +20,13 @@ namespace Arcanum.Runtime.Saves
         private const string PlayerRoot = "PLAYER"; // items parented here live in the save's player section
         private static readonly Sap[] ScriptAttachmentPoints = (Sap[])System.Enum.GetValues(typeof(Sap));
 
-        private sealed class Baseline
+        // An object keeps a link to its baseline (WorldObject.SaveBaseline): a save asks for the baseline of
+        // every object in the world, and hashing thousands of long ids took most of the time.
+        internal sealed class Baseline
         {
+            public object Store;      // the mark of its store, null once the baseline is replaced or released
+            public string Oid;
+            public bool HasRecord;    // the map's table holds a delta under this id
             public string Map;
             public CritterStatusRecord Status;
             public bool Dead, Off, Locked, Follower, Met, FirstHeartbeatDone;
@@ -71,6 +76,14 @@ namespace Arcanum.Runtime.Saves
             return true;
         }
 
+        internal static long? SectorFromObjectKey(string key)
+        {
+            if (!IsSectorObjectKey(key)) return null;
+            string hex = key.Substring(1, key.IndexOf('.') - 1);
+            return long.TryParse(hex, System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out long id) && id >= 0 && id < (1L << 52) ? id : null;
+        }
+
         /// <summary>For converting a moved critter's transform back to a tile at flush (set by the world).</summary>
         public float PixelsPerUnit = 100f;
 
@@ -81,9 +94,14 @@ namespace Arcanum.Runtime.Saves
 
         private readonly Dictionary<string, Dictionary<string, ObjectDelta>> _maps
             = new Dictionary<string, Dictionary<string, ObjectDelta>>();
+
+        internal IReadOnlyDictionary<string, ObjectDelta> RecordsFor(string map)
+            => _maps.TryGetValue(map, out var records) ? records : null;
         // Reuse only a delta that was completely empty and never handed to the save model.
         private ObjectDelta _emptyDelta;
         private readonly Dictionary<string, Baseline> _baselines = new Dictionary<string, Baseline>();
+        // What an object knows its store by. It does not hold the store: that has the records of the whole game.
+        private readonly object _mark = new object();
 
         /// <summary>Seeds the store from the loaded save (call once at boot, before any sector loads).</summary>
         public void LoadFrom(WorldSaveData world)
@@ -96,15 +114,32 @@ namespace Arcanum.Runtime.Saves
                 table.Remove(NullIdKey); // written before sector keys: it names no object
                 _maps[m.Key] = table;
             }
+            foreach (Baseline baseline in _baselines.Values) baseline.HasRecord = For(baseline.Map, baseline.Oid) != null;
         }
 
-        /// <summary>Writes the store into the save model (call when capturing a save).</summary>
+        /// <summary>Writes the store into the save model (call when capturing a save). The tables are new,
+        /// the deltas are the store's own: a delta is never written to once it is stored, a change makes a new one.</summary>
         public void WriteTo(WorldSaveData world)
         {
             world.Maps = new Dictionary<string, Dictionary<string, ObjectDelta>>();
             foreach (KeyValuePair<string, Dictionary<string, ObjectDelta>> m in _maps)
                 if (m.Value.Count > 0)
                     world.Maps[m.Key] = new Dictionary<string, ObjectDelta>(m.Value);
+        }
+
+        /// <summary>Lays the corrections of a patch over the changes stored for a map, before its objects are
+        /// made (map_load_mobile reads the patch after the differences of the save).</summary>
+        public void Patch(string map, Formats.Objects.ObjectPatch patch, System.Func<int, Formats.Script.ScriptFile> script)
+        {
+            if (map == null || patch == null || !_maps.TryGetValue(map, out Dictionary<string, ObjectDelta> table)) return;
+            foreach (string oid in new List<string>(table.Keys))
+            {
+                if (!patch.Has(oid)) continue;
+                ObjectDelta delta = table[oid].Clone();
+                patch.Apply(oid, new DeltaPatchTarget(delta), script);
+                if (delta.IsEmpty) table.Remove(oid);
+                else table[oid] = delta;
+            }
         }
 
         /// <summary>
@@ -120,16 +155,22 @@ namespace Arcanum.Runtime.Saves
         {
             if (!wo || string.IsNullOrEmpty(wo.Oid)) return true; // no identity → not persistable
 
-            _baselines[wo.Oid] = Capture(wo, map);
-
             ObjectDelta delta = For(map, wo.Oid);
+            Forget(wo.Oid);
+            Baseline baseline = Capture(wo, map);
+            baseline.Store = _mark;
+            baseline.Oid = wo.Oid;
+            baseline.HasRecord = delta != null;
+            _baselines[wo.Oid] = baseline;
+            wo.SaveBaseline = baseline;
+
             if (delta == null) return true;
             if (delta.Removed == true || delta.ParentOid == PlayerRoot) return false;
 
             if (delta.TileX != null && delta.TileY != null) // stored GLOBAL → this session's render space
                 wo.Tile = new Vector2Int(delta.TileX.Value - RenderOrigin.x, delta.TileY.Value - RenderOrigin.y);
             wo.OriginalShapeArt = delta.OriginalShapeArt;
-            if (delta.ArtId != null) wo.ArtId = delta.ArtId.Value;
+            if (delta.ArtId != null) wo.ArtId = wo.Type == ObjectType.Portal ? KeepsKind(wo.ArtId, delta.ArtId.Value) : delta.ArtId.Value;
             if (delta.CritterFlags.HasValue) wo.CritterFlags = delta.CritterFlags.Value;
             if (delta.ObjectFlags.HasValue) wo.ObjectFlags = delta.ObjectFlags.Value;
             if (delta.SpellFlags.HasValue) wo.SpellFlags = delta.SpellFlags.Value;
@@ -164,6 +205,7 @@ namespace Arcanum.Runtime.Saves
             if (delta.RelockAtMs.HasValue) wo.RelockAtMs = delta.RelockAtMs.Value;
             if (delta.AdditionalLockEvents != null) wo.AdditionalLockEvents = new List<long>(delta.AdditionalLockEvents);
             if (delta.UnjamAtMs.HasValue) wo.UnjamAtMs = delta.UnjamAtMs.Value;
+            wo.ClosesItself = delta.ClosesItself == true;
             if (delta.RestockAtMs.HasValue) wo.RestockAtMs = delta.RestockAtMs.Value;
             if (delta.DecayAtMs.HasValue) wo.DecayAtMs = delta.DecayAtMs.Value;
             if (delta.InventorySource.HasValue) wo.InventorySource = delta.InventorySource.Value;
@@ -223,23 +265,34 @@ namespace Arcanum.Runtime.Saves
             return true;
         }
 
+        // A door never becomes a window. Saves made before December 27, 2026 hold the bit of the kind the other way round,
+        // and in three doors the number of another picture.
+        private static uint KeepsKind(uint own, uint saved) => (own & ~Interaction.PortalState) | (saved & Interaction.PortalState);
+
         /// <summary>Diffs an object against its baseline and stores (or clears) its delta — call when its
         /// sector unloads and for every live object when a save is captured.</summary>
         public void Flush(WorldObject wo)
         {
-            if (!wo || string.IsNullOrEmpty(wo.Oid) || !_baselines.TryGetValue(wo.Oid, out Baseline b)) return;
+            if (!wo) return;
+            Baseline b = BaselineOf(wo);
+            if (b == null) return;
+            if (IsUntouched(wo, b))
+            {
+                if (b.HasRecord) Set(b, null);
+                return;
+            }
 
             ObjectDelta d = _emptyDelta ?? new ObjectDelta();
             _emptyDelta = null;
             if (wo.IsDead != b.Dead) d.Dead = wo.IsDead;
-            if (wo.Off != b.Off) d.Off = wo.Off;
+            if (wo.Off != b.Off && !wo.FollowsTheHour) d.Off = wo.Off;
             // A door's or a chest's lock is a bit of its flags, saved with them below; only another kind of
             // object keeps the word a script gave it here.
             if (wo.Locked != b.Locked && !ObjectLocks.IsLockable(wo)) d.Locked = wo.Locked;
             d.OriginalShapeArt = wo.OriginalShapeArt;
             if (wo.ArtId != b.ArtId) d.ArtId = wo.ArtId;
             if (wo.CritterFlags != b.CritterFlags) d.CritterFlags = wo.CritterFlags;
-            if (wo.ObjectFlags != b.ObjectFlags) d.ObjectFlags = wo.ObjectFlags;
+            if (!SameFlags(wo, b)) d.ObjectFlags = wo.ObjectFlags;
             if (wo.SpellFlags != b.SpellFlags) d.SpellFlags = wo.SpellFlags;
             if (wo.CritterFlags2 != b.CritterFlags2) d.CritterFlags2 = wo.CritterFlags2;
             if (wo.PortalFlags != b.PortalFlags) d.PortalFlags = wo.PortalFlags;
@@ -267,6 +320,7 @@ namespace Arcanum.Runtime.Saves
             if (wo.RelockAtMs != b.RelockAtMs) d.RelockAtMs = wo.RelockAtMs;
             if (wo.AdditionalLockEvents?.Count > 0) d.AdditionalLockEvents = wo.AdditionalLockEvents.ToArray();
             if (wo.UnjamAtMs != b.UnjamAtMs) d.UnjamAtMs = wo.UnjamAtMs;
+            if (wo.ClosesItself) d.ClosesItself = true;
             if (wo.RestockAtMs != b.RestockAtMs) d.RestockAtMs = wo.RestockAtMs;
             if (wo.DecayAtMs != b.DecayAtMs) d.DecayAtMs = wo.DecayAtMs;
             if (wo.InventorySource != b.InventorySource) d.InventorySource = wo.InventorySource;
@@ -274,7 +328,7 @@ namespace Arcanum.Runtime.Saves
             if (wo.WaitUntilMs != b.WaitUntilMs) d.WaitUntilMs = wo.WaitUntilMs;
             if (wo.HpAdjustment != b.HpAdjustment) d.HpAdjustment = wo.HpAdjustment;
             if (wo.AutoLevelScheme != b.AutoLevelScheme) d.AutoLevelScheme = wo.AutoLevelScheme;
-            d.Growth = CritterGrowthRecord.Capture(wo);
+            if (wo.HasGrown) d.Growth = CritterGrowthRecord.Capture(wo);
             int alignment = wo.StatBase != null && wo.StatBase.Length > 19 ? wo.StatBase[19] : 0;
             if (alignment != b.Alignment) d.Alignment = alignment;
             if (wo.ExperienceWorth != b.ExperienceWorth) d.ExperienceWorth = wo.ExperienceWorth;
@@ -283,7 +337,7 @@ namespace Arcanum.Runtime.Saves
             if (wo.ManaRechargeDebt != b.ManaRechargeDebt) d.ManaRechargeDebt = wo.ManaRechargeDebt;
             if (wo.ManaRechargeElapsed != b.ManaRechargeElapsed) d.ManaRechargeElapsed = wo.ManaRechargeElapsed;
             // Only a combat focus restores aggression. Surrender retains its own danger source.
-            if (wo.Type == ObjectType.Npc && !wo.IsDead && wo.TryGetComponent(out NpcCombatant brain) && brain.enabled && !brain.Panicked)
+            if (wo.Type == ObjectType.Npc && !wo.IsDead && NpcCombatant.TryGet(wo, out NpcCombatant brain) && brain.enabled && !brain.Panicked)
                 d.Hostile = true;
             if (wo.FirstHeartbeatDone != b.FirstHeartbeatDone) d.FirstHeartbeatDone = wo.FirstHeartbeatDone;
             if (b.ScriptNumbers != null || wo.HasAttachedScripts)
@@ -353,9 +407,74 @@ namespace Arcanum.Runtime.Saves
             if (d.IsEmpty)
             {
                 _emptyDelta = d;
-                Set(b.Map, wo.Oid, null);
+                if (b.HasRecord) Set(b, null);
             }
-            else Set(b.Map, wo.Oid, d);
+            else Set(b, d);
+        }
+
+        /// <summary>A thing without a mind that is as the map data made it: nearly every wall and
+        /// piece of scenery, thousands of them at each save. It says so only when the comparisons of
+        /// <see cref="Flush"/> would find nothing; a field added there belongs here too.</summary>
+        internal static bool IsUntouched(WorldObject wo, Baseline b)
+            => wo.Type != ObjectType.Npc && wo.Type != ObjectType.Pc && wo.Critter == null && !wo.HasGrown
+               && wo.ArtId == b.ArtId && wo.OriginalShapeArt == null && SameFlags(wo, b) && wo.SpellFlags == b.SpellFlags
+               && wo.IsDead == b.Dead && (wo.Off == b.Off || wo.FollowsTheHour) && wo.Locked == b.Locked && wo.IsFollower == b.Follower
+               && wo.HpDamage == b.HpDamage && wo.HpAdjustment == b.HpAdjustment
+               && wo.PortalFlags == b.PortalFlags && wo.ContainerFlags == b.ContainerFlags && wo.SceneryFlags == b.SceneryFlags
+               && wo.TrapFlags == b.TrapFlags && wo.CritterFlags == b.CritterFlags && wo.CritterFlags2 == b.CritterFlags2 && wo.NpcFlags == b.NpcFlags
+               && wo.InvLocation == b.InvLocation && wo.ParentOid == b.ParentOid
+               && wo.RespawnAtMs == b.RespawnAtMs && wo.RelockAtMs == b.RelockAtMs && wo.UnjamAtMs == b.UnjamAtMs && !wo.ClosesItself
+               && wo.RestockAtMs == b.RestockAtMs && wo.DecayAtMs == b.DecayAtMs && wo.WaitUntilMs == b.WaitUntilMs
+               && !(wo.AdditionalLockEvents?.Count > 0) && wo.InventorySource == b.InventorySource && wo.GeneratorData == b.GeneratorData
+               && wo.ExperienceWorth == b.ExperienceWorth && wo.ExperiencePool == b.ExperiencePool && wo.AutoLevelScheme == b.AutoLevelScheme
+               && wo.ManaStore == b.ManaStore && wo.ManaRechargeDebt == b.ManaRechargeDebt && wo.ManaRechargeElapsed == b.ManaRechargeElapsed
+               && wo.FirstHeartbeatDone == b.FirstHeartbeatDone && wo.StatBase == null && b.Alignment == 0
+               && wo.LeaderOid == b.LeaderOid && wo.FleeingFromOid == b.FleeingFromOid && wo.WhosInMeOid == b.WhosInMeOid
+               && wo.CombatMemory == null && b.CombatMemory == null && wo.FollowerOids == null && b.FollowerOids == null
+               && HasAuthoredScripts(wo, b);
+
+        // The clock switches a lamp of the streets on and off, and will do so again after a load: OF_OFF of
+        // one is not a change. Without this every lamp of a town would go into the save at each dusk. Nor is it one that a
+        // creature stands in water: its tile says so.
+        private static bool SameFlags(WorldObject wo, Baseline b)
+            => ((wo.ObjectFlags ^ b.ObjectFlags) & (wo.FollowsTheHour ? ~2u : WorldState.IsCritter(wo) ? ~WorldObject.Wading : ~0u)) == 0;
+
+        private static bool HasAuthoredScripts(WorldObject wo, Baseline b)
+        {
+            if (b.ScriptNumbers != null || wo.HasAttachedScripts)
+                foreach (Sap sap in ScriptAttachmentPoints)
+                    if (wo.ScriptNumber(sap) != (b.ScriptNumbers != null && b.ScriptNumbers.TryGetValue((int)sap, out int number) ? number : 0)) return false;
+            if (wo.ScriptSlotsView != null)
+                foreach (KeyValuePair<int, WorldObject.ScriptSlotState> slot in wo.ScriptSlotsView)
+                    if ((slot.Value.Flags | ((long)slot.Value.Counters << 32))
+                        != (b.ScriptSlots != null && b.ScriptSlots.TryGetValue(slot.Key, out long saved) ? saved : 0)) return false;
+            return true;
+        }
+
+        /// <summary>Whether <see cref="Flush"/> would leave everything as it is. Only reads, so several
+        /// threads may ask at once; false says no more than that Flush has to look.</summary>
+        internal bool IsUnchanged(WorldObject wo)
+        {
+            Baseline b = wo.SaveBaseline;
+            return b != null && b.Store == _mark && ReferenceEquals(b.Oid, wo.Oid) && !b.HasRecord && IsUntouched(wo, b);
+        }
+
+        private Baseline BaselineOf(WorldObject wo)
+        {
+            Baseline baseline = wo.SaveBaseline;
+            if (baseline != null && baseline.Store == _mark && ReferenceEquals(baseline.Oid, wo.Oid)) return baseline;
+            // A body made anew under the id of a placed object has no link yet.
+            if (string.IsNullOrEmpty(wo.Oid) || !_baselines.TryGetValue(wo.Oid, out baseline)) return null;
+            wo.Oid = baseline.Oid; // the same text, for the comparison above
+            wo.SaveBaseline = baseline;
+            return baseline;
+        }
+
+        private void Forget(string oid)
+        {
+            if (!_baselines.TryGetValue(oid, out Baseline baseline)) return;
+            baseline.Store = null;
+            _baselines.Remove(oid);
         }
 
         /// <summary>Drops the baseline of a sector's own object once its sector is gone (its changes were
@@ -364,7 +483,7 @@ namespace Arcanum.Runtime.Saves
         /// item is known to come from map data.</summary>
         public void Release(WorldObject wo)
         {
-            if (wo && IsSectorObjectKey(wo.Oid)) _baselines.Remove(wo.Oid);
+            if (wo && IsSectorObjectKey(wo.Oid)) Forget(wo.Oid);
         }
 
         /// <summary>An item carried by the player (or a follower) that ORIGINATED in map data must not
@@ -372,22 +491,25 @@ namespace Arcanum.Runtime.Saves
         public void MarkCarriedByPlayer(WorldObject item)
         {
             if (item == null || string.IsNullOrEmpty(item.Oid) || !_baselines.TryGetValue(item.Oid, out Baseline b)) return;
-            Set(b.Map, item.Oid, new ObjectDelta { ParentOid = PlayerRoot });
+            Set(b, new ObjectDelta { ParentOid = PlayerRoot });
         }
 
         public void ForgetPlacement(string oid)
         {
             if (!_baselines.TryGetValue(oid, out Baseline baseline)) return;
-            Set(baseline.Map, oid, null);
-            _baselines.Remove(oid);
+            Set(baseline, null);
+            Forget(oid);
         }
 
         /// <summary>An object consumed out of existence (e.g. a gold pile absorbed into a purse).</summary>
         public void MarkRemoved(WorldObject wo)
         {
             if (wo == null || string.IsNullOrEmpty(wo.Oid) || !_baselines.TryGetValue(wo.Oid, out Baseline b)) return;
-            Set(b.Map, wo.Oid, new ObjectDelta { Removed = true });
+            Set(b, new ObjectDelta { Removed = true });
         }
+
+        /// <summary>Whether a change is stored for an object of a map.</summary>
+        internal bool HasRecord(string map, string oid) => For(map, oid) != null;
 
         /// <summary>Whether this OID came from map data (has a baseline) — player-created items don't.</summary>
         public bool HasBaseline(string oid) => oid != null && _baselines.ContainsKey(oid);
@@ -401,19 +523,20 @@ namespace Arcanum.Runtime.Saves
         }
 
         internal Vector2Int? AuthoredTile(WorldObject obj)
-            => obj.Oid != null && _baselines.TryGetValue(obj.Oid, out Baseline baseline) ? baseline.Tile : (Vector2Int?)null;
+            => BaselineOf(obj)?.Tile;
 
         private ObjectDelta For(string map, string oid)
             => map != null && _maps.TryGetValue(map, out Dictionary<string, ObjectDelta> table)
                && table.TryGetValue(oid, out ObjectDelta delta) ? delta : null;
 
-        private void Set(string map, string oid, ObjectDelta delta)
+        private void Set(Baseline baseline, ObjectDelta delta)
         {
-            if (map == null) return;
-            if (!_maps.TryGetValue(map, out Dictionary<string, ObjectDelta> table))
-                _maps[map] = table = new Dictionary<string, ObjectDelta>();
-            if (delta == null) table.Remove(oid);
-            else table[oid] = delta;
+            if (baseline.Map == null) return;
+            if (!_maps.TryGetValue(baseline.Map, out Dictionary<string, ObjectDelta> table))
+                _maps[baseline.Map] = table = new Dictionary<string, ObjectDelta>();
+            if (delta == null) table.Remove(baseline.Oid);
+            else table[baseline.Oid] = delta;
+            baseline.HasRecord = delta != null;
         }
 
         private static Baseline Capture(WorldObject wo, string map) => new Baseline

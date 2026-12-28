@@ -14,6 +14,9 @@ namespace Arcanum.Runtime.Saves
     {
         [JsonProperty("saveName", Order = -1, NullValueHandling = NullValueHandling.Ignore)] internal string SaveName;
         [JsonIgnore] internal bool HasPlayer => player != null;
+
+        /// <summary>The save itself could not be read, and this is the one before it (<c>.bak</c>).</summary>
+        [JsonIgnore] internal bool IsBackup;
         [JsonProperty] private PlayerSaveData player;
         [JsonProperty] private WorldSaveData world;
         [JsonProperty] private GameplaySettings gameplay;
@@ -43,6 +46,10 @@ namespace Arcanum.Runtime.Saves
 
         public CharacterSaveData Clone() => new CharacterSaveData
         { player = player?.Clone(), world = world?.Clone(), gameplay = gameplay?.Clone() };
+
+        /// <summary>The copy the writer thread serializes (<see cref="WorldSaveData.Snapshot"/>).</summary>
+        internal CharacterSaveData Snapshot() => new CharacterSaveData
+        { player = player?.Clone(), world = world?.Snapshot(), gameplay = gameplay?.Clone() };
     }
 
     /// <summary>The controlled player's persisted state.</summary>
@@ -74,6 +81,7 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty] private Dictionary<int, int> questGlobal; // engine quest_gstate, settled quests only; null in an older save
         [JsonProperty] private Logbook logbook;
         [JsonProperty] private bool logbookUnread;               // the logbook button is highlighted (intgame's saved button art)
+        [JsonProperty] private bool mapButtonLit, characterButtonLit, inventoryButtonLit; // the other three, saved the same way
         [JsonProperty] private int alignment;
         [JsonProperty] private int fatePoints;
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] private int nextGamblingRoll;
@@ -105,6 +113,7 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty] private int newspaperCount;                   // queue fill (engine newspaper_queue_size)
         [JsonProperty] private int? newspaperDay;                    // calendar day of the last rotation; null = legacy save
         [JsonProperty] private List<ActiveEffectRecord> activeEffects;   // live spell/script effects on the PC
+        [JsonProperty] private bool marksInEffects;              // activeEffects holds those of blessings and curses too
         [JsonProperty] private List<MaintainRecord> maintainedSpells;    // the PC's active maintained spells
 
         [JsonIgnore] public int[] BaseStats { get => baseStats; set => baseStats = value; }
@@ -144,6 +153,9 @@ namespace Arcanum.Runtime.Saves
         [JsonIgnore] public bool HasQuestGlobal => questGlobal != null;
         [JsonIgnore] public Logbook Logbook { get => logbook; set => logbook = value; }
         [JsonIgnore] public bool LogbookUnread { get => logbookUnread; set => logbookUnread = value; }
+        [JsonIgnore] public bool MapButtonLit { get => mapButtonLit; set => mapButtonLit = value; }
+        [JsonIgnore] public bool CharacterButtonLit { get => characterButtonLit; set => characterButtonLit = value; }
+        [JsonIgnore] public bool InventoryButtonLit { get => inventoryButtonLit; set => inventoryButtonLit = value; }
         [JsonIgnore] public int Alignment { get => alignment; set => alignment = value; }
         [JsonIgnore] public int FatePoints { get => fatePoints; set => fatePoints = value; }
         [JsonIgnore] public int NextGamblingRoll { get => nextGamblingRoll; set => nextGamblingRoll = value; }
@@ -175,6 +187,7 @@ namespace Arcanum.Runtime.Saves
         [JsonIgnore] public int NewspaperCount { get => newspaperCount; set => newspaperCount = value; }
         [JsonIgnore] public int? NewspaperDay { get => newspaperDay; set => newspaperDay = value; }
         [JsonIgnore] public List<ActiveEffectRecord> ActiveEffects { get => activeEffects; set => activeEffects = value; }
+        [JsonIgnore] public bool MarksInEffects { get => marksInEffects; set => marksInEffects = value; }
         [JsonIgnore] public List<MaintainRecord> MaintainedSpells { get => maintainedSpells; set => maintainedSpells = value; }
 
         public PlayerSaveData Clone() => new PlayerSaveData
@@ -212,6 +225,9 @@ namespace Arcanum.Runtime.Saves
             questGlobal = questGlobal != null ? new Dictionary<int, int>(questGlobal) : null,
             logbook = logbook?.Clone(),
             logbookUnread = logbookUnread,
+            mapButtonLit = mapButtonLit,
+            characterButtonLit = characterButtonLit,
+            inventoryButtonLit = inventoryButtonLit,
             alignment = alignment,
             fatePoints = fatePoints,
             armedFates = armedFates,
@@ -243,13 +259,14 @@ namespace Arcanum.Runtime.Saves
             newspaperCount = newspaperCount,
             newspaperDay = newspaperDay,
             activeEffects = ActiveEffectRecord.CloneList(activeEffects),
+            marksInEffects = marksInEffects,
             maintainedSpells = maintainedSpells != null ? new List<MaintainRecord>(maintainedSpells) : null,
         };
     }
 
     /// <summary>A live effect on the PC that must survive a reload — rebuildable from its
-    /// <c>rules/effect.mes</c> id. Causes whose systems re-apply on load (race, background, worn items,
-    /// blessings/curses) are NOT recorded; this carries spell buffs and script-applied effects.</summary>
+    /// <c>rules/effect.mes</c> id. Causes whose systems re-apply on load (race, background, worn items)
+    /// are NOT recorded; this carries spell buffs, blessings, curses and script-applied effects.</summary>
     public sealed class ActiveEffectRecord
     {
         [JsonProperty] public int Id;        // effect.mes number

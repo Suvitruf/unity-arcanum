@@ -43,7 +43,8 @@ namespace Arcanum.Runtime.Saves
                 pc.Body.AutoLevelScheme = save.AutoLevelScheme;
                 pc.Body.OriginalShapeArt = save.OriginalShapeArt;
                 if (save.ArtId.HasValue) pc.Body.ArtId = save.ArtId.Value;
-                if (save.ObjectFlags.HasValue) pc.Body.ObjectFlags = save.ObjectFlags.Value;
+                // Saves written before 2026-12-25 lack the flags every creature has.
+                if (save.ObjectFlags.HasValue) pc.Body.ObjectFlags = save.ObjectFlags.Value | World.WorldObject.CreatureFlags;
                 if (save.SpellFlags.HasValue) pc.Body.SpellFlags = save.SpellFlags.Value;
                 if (save.CritterFlags.HasValue) pc.Body.CritterFlags = save.CritterFlags.Value;
                 if (save.CritterFlags2.HasValue) pc.Body.CritterFlags2 = save.CritterFlags2.Value;
@@ -78,7 +79,10 @@ namespace Arcanum.Runtime.Saves
                     pc.Story.AddCurse(save.Curses[i], TimeAt(save.CurseTimes, i));
             if (save.KnownAreas != null) foreach (int a in save.KnownAreas) pc.Story.MarkAreaKnown(a);
             pc.Story.LastKnownArea = save.LastKnownArea; // after the loop: marking sets it
-            pc.Story.MapButtonLit = false; // the button's light is not in a save (intgame_reset)
+            // intgame_save (0x54A1A0) writes the art of the primary buttons, so their lights come back.
+            pc.Story.MapButtonLit = save.MapButtonLit; // after the loop: marking an area lights it
+            pc.Story.CharacterButtonLit = save.CharacterButtonLit;
+            pc.Story.InventoryButtonLit = save.InventoryButtonLit;
             if (save.Rumors != null)
                 for (int i = 0; i < save.Rumors.Length; i++)
                     pc.Story.SetRumorKnown(save.Rumors[i], TimeAt(save.RumorTimes, i));
@@ -165,6 +169,9 @@ namespace Arcanum.Runtime.Saves
             foreach (KeyValuePair<int, int> kv in pc.Story.GlobalQuests.Settled) save.QuestGlobal[kv.Key] = kv.Value;
             save.Logbook = pc.Story.Logbook.Clone();
             save.LogbookUnread = pc.Story.LogbookUnread;
+            save.MapButtonLit = pc.Story.MapButtonLit;
+            save.CharacterButtonLit = pc.Story.CharacterButtonLit;
+            save.InventoryButtonLit = pc.Story.InventoryButtonLit;
 
             save.Alignment = pc.Story.Alignment;
             save.FatePoints = pc.Story.FatePoints;

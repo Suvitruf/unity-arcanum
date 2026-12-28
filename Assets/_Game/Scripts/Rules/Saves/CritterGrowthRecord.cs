@@ -42,6 +42,18 @@ namespace Arcanum.Runtime.Saves
             };
         }
 
+        public CritterGrowthRecord Clone()
+        {
+            var copy = (CritterGrowthRecord)MemberwiseClone();
+            copy.StatBase = Copy(StatBase);
+            copy.BasicSkills = Copy(BasicSkills);
+            copy.TechSkills = Copy(TechSkills);
+            copy.SpellTech = Copy(SpellTech);
+            copy.Effects = Copy(Effects);
+            copy.EffectCauses = Copy(EffectCauses);
+            return copy;
+        }
+
         public void Restore(WorldObject body)
         {
             if (!body) return;
