@@ -1,3 +1,5 @@
+using ApanasikDI;
+using Arcanum.Formats.World;
 using UnityEngine;
 
 namespace Arcanum.Runtime.World
@@ -7,22 +9,25 @@ namespace Arcanum.Runtime.World
     /// gameplay scale (~1:1, where the pixel art is crisp) and roam it, instead of
     /// squashing the whole sector into the viewport.
     /// <list type="bullet">
-    /// <item>Scroll wheel, trackpad scroll, = and - — zoom in/out one whole level</item>
+    /// <item>Scroll wheel, = and - — zoom in/out by whole scales, as an option (<see cref="ViewZoom"/>)</item>
     /// <item>Middle- or right-mouse drag — pan</item>
     /// <item>WASD / arrow keys — pan</item>
+    /// <item>Pointer against the edge of the screen — the engine's scrolling (<see cref="ViewScroll"/>)</item>
     /// </list>
     /// Uses the legacy Input API (project's active input handler is "Both").
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public sealed class IsoCameraController : MonoBehaviour
     {
+        [Inject] private Controls.GameInput _input;
+        [Inject] private Controls.InputMap _keys;
+
+        private const float SwipePause = 0.2f; // seconds
+
         public float KeyboardPanSpeed = 0.4f; // gentle — a tap nudges a couple of tiles, not a screenful
         public float MinOrthoSize = 3f;
         public float MaxOrthoSize = 40f;
         public float PixelsPerUnit = 100f;    // must match the sprites' PPU for pixel-perfect snapping
-
-        private const float ScrollIdleSeconds = 0.15f;
-        private const float ZoomPauseSeconds = 0.2f;
 
         [Header("Follow (the map loader points this at the player)")]
         [Tooltip("Camera smoothly tracks this transform. Manual pan (drag / WASD) detaches it; press Re-centre Key to re-attach.")]
@@ -40,9 +45,23 @@ namespace Arcanum.Runtime.World
         /// open, so the camera stays put behind it. The follow / bounds logic keeps running.</summary>
         [System.NonSerialized] public bool IsInputLocked;
 
-        private float _scrollSum;
-        private float _lastScrollTime = float.NegativeInfinity;
-        private float _nextZoomTime;
+        /// <summary>The world shown; without one the edges of the screen do nothing.</summary>
+        [System.NonSerialized] public ICameraWorld World;
+
+        /// <summary>The direction the pointer pushes the view in at the edge of the screen, -1 for none.</summary>
+        public int EdgeDirection { get; private set; } = -1;
+
+        /// <summary>The view may go no farther that way.</summary>
+        public bool IsEdgeBlocked { get; private set; }
+
+        /// <summary>The view stands where the edge of the screen has moved it.</summary>
+        public bool IsMovedByEdge => _isMovedByEdge && !Follow;
+
+        private bool HasWorld => World != null && World.IsThere;
+
+        private bool _isMovedByEdge, _isZoomed;
+        private int _screenHeight; // the camera's size was set for
+        private float _nextEdgeStep, _nextSwipeStep;
 
         private Camera _cam;
         private Vector3 _lastMouse;
@@ -53,6 +72,18 @@ namespace Arcanum.Runtime.World
         public void SetBounds(Vector2 min, Vector2 max)
         {
             BoundsMin = min; BoundsMax = max; ConstrainToBounds = true;
+        }
+
+        /// <summary>The player took a step of a town-map route (engine animation flag 0x80000, set by the
+        /// travel button — wmap_ui.c:2201, tested in anim.c:11592-11610): when the walker is more than
+        /// 360 of the screen's 800 pixels to the side of its centre, or 180 of its 600 above or below,
+        /// the view comes back to it. The engine jumps there; this camera follows, so it is told to
+        /// follow again. The same brings back a view that was scrolled at the edge of the screen: the
+        /// engine's view never follows a walk, ours does, and a touch of the edge must not lose the character.</summary>
+        internal void KeepInView(Transform walker)
+        {
+            Vector3 at = _cam.WorldToViewportPoint(walker.position);
+            if (Mathf.Abs(at.x - 0.5f) > 360f / 800f || Mathf.Abs(at.y - 0.5f) > 180f / 600f) Follow = true;
         }
 
         /// <summary>Immediately centre on the follow target (no lerp) — used after a map transition warps the
@@ -71,44 +102,49 @@ namespace Arcanum.Runtime.World
         private void Update()
         {
             if (_cam == null || !_cam.orthographic) return;
+            KeepScale();
 
-            Controls.GameInput input = Controls.GameInput.Instance;
             if (IsInputLocked)
             {
-                _lastMouse = input.PointerPosition; // a drag still held when the lock lifts must not jump
+                _lastMouse = _input.PointerPosition; // a drag still held when the lock lifts must not jump
             }
             else
             {
-                int zoom = ScrollZoom(input.Scroll);
-                if (zoom == 0 && Controls.InputMap.Instance.Down(Controls.GameAction.ZoomIn)) zoom = 1;
-                else if (zoom == 0 && Controls.InputMap.Instance.Down(Controls.GameAction.ZoomOut)) zoom = -1;
-                if (zoom != 0) StepZoom(zoom);
+                int steps = _input.ScrollSteps;
+                if (steps != 0 && Controls.PointerUi.IsOverUi(_input)) steps = 0; // there the wheel is for the interface
+                if (steps != 0 && _input.Scroll != Mathf.Round(_input.Scroll)) steps = StepOfSwipe(steps);
+                if (_keys.Down(Controls.GameAction.ZoomIn)) steps++;
+                if (_keys.Down(Controls.GameAction.ZoomOut)) steps--;
+                if (steps != 0 && IsZoomEnabled) Zoom(steps);
 
-                if (Controls.InputMap.Instance.Down(Controls.GameAction.RecenterCamera)) Follow = true; // re-attach to the player
+                if (_keys.Down(Controls.GameAction.RecenterCamera)) Follow = true; // re-attach to the player
 
-                Vector2 pan = input.Pan;
+                Vector2 pan = _input.Pan;
                 float h = pan.x, v = pan.y;
                 if (h != 0f || v != 0f)
                 {
-                    Follow = false; // manual pan = free-look; detach until re-centred
+                    Follow = _isMovedByEdge = false; // manual pan = free-look; detach until re-centred
                     transform.position += new Vector3(h, v, 0f) * (KeyboardPanSpeed * _cam.orthographicSize * Time.deltaTime);
                 }
 
                 // Drag-pan: keep the world point under the cursor fixed.
-                bool dragDown = input.Down(Controls.PointerButton.Tertiary) || input.Down(Controls.PointerButton.Secondary);
-                bool dragHeld = input.Held(Controls.PointerButton.Tertiary) || input.Held(Controls.PointerButton.Secondary);
+                bool dragDown = _input.Down(Controls.PointerButton.Tertiary) || _input.Down(Controls.PointerButton.Secondary);
+                bool dragHeld = _input.Held(Controls.PointerButton.Tertiary) || _input.Held(Controls.PointerButton.Secondary);
                 if (dragDown)
                 {
-                    _lastMouse = input.PointerPosition;
+                    _lastMouse = _input.PointerPosition;
                 }
                 else if (dragHeld)
                 {
-                    Follow = false;
-                    Vector3 delta = _cam.ScreenToWorldPoint(_lastMouse) - _cam.ScreenToWorldPoint(input.PointerPosition);
+                    Follow = _isMovedByEdge = false;
+                    Vector3 delta = _cam.ScreenToWorldPoint(_lastMouse) - _cam.ScreenToWorldPoint(_input.PointerPosition);
                     transform.position += new Vector3(delta.x, delta.y, 0f);
-                    _lastMouse = input.PointerPosition;
+                    _lastMouse = _input.PointerPosition;
                 }
+                ScrollAtEdge(dragHeld ? Vector2Int.zero : Controls.ScreenEdge.UnderPointer(_input));
             }
+            if (IsInputLocked) EdgeDirection = -1;
+            if (_isZoomed && !IsZoomEnabled) ShowActualSize(); // the option was switched off
 
             // Smoothly track the player (frame-rate independent), unless free-looking.
             if (Follow && FollowTarget != null)
@@ -124,6 +160,86 @@ namespace Arcanum.Runtime.World
             EnforcePixelPerfect();
         }
 
+        // A trackpad turns by fractions and goes on when the fingers have left it: a level, and a pause before the next.
+        private int StepOfSwipe(int steps)
+        {
+            if (Time.unscaledTime < _nextSwipeStep) return 0;
+            _nextSwipeStep = Time.unscaledTime + SwipePause;
+            return steps > 0 ? 1 : -1;
+        }
+
+        private bool IsZoomEnabled => HasWorld && World.Gameplay.WorldViewZoom;
+
+        // Centre-anchored: only the size changes, never the position, so the view cannot drift sideways to a
+        // different area. (Zooming about the cursor was unreliable in the editor — the Game view's fixed
+        // render resolution vs the smaller window makes the cursor's world position drift.)
+        private void Zoom(int steps)
+        {
+            int level = ViewZoom.LevelOf(ScaleOf(_cam.orthographicSize)), step = steps > 0 ? 1 : -1;
+            for (int i = Mathf.Abs(steps); i > 0; i--)
+            {
+                float size = SizeAt(ViewZoom.Scale(level + step));
+                if (step > 0 ? size < MinOrthoSize : IsTooWide(size)) break;
+                level += step;
+                _cam.orthographicSize = size;
+                _isZoomed = true;
+            }
+        }
+
+        // How many tiles away the farthest corner of the view would be, along an axis of the map: farther than
+        // what is loaded around the character is the void.
+        private bool IsTooWide(float size)
+        {
+            float halfHeight = size * PixelsPerUnit;
+            float reach = (halfHeight * _cam.aspect / IsoProjection.HalfWidth + halfHeight / IsoProjection.HalfHeight) / 2f;
+            return size > MaxOrthoSize || (HasWorld && reach > World.SectorRadius * SectorTerrain.Size);
+        }
+
+        // Another resolution shows more or less of the world, not a larger or smaller one: a pixel of the art
+        // keeps its number of screen pixels, unless half the size would now show too much.
+        private void KeepScale()
+        {
+            int height = Screen.height;
+            if (height == _screenHeight || height <= 0) return;
+            if (_screenHeight > 0) _cam.orthographicSize *= height / (float)_screenHeight;
+            _screenHeight = height;
+            if (_isZoomed && ScaleOf(_cam.orthographicSize) < 0.99f && IsTooWide(_cam.orthographicSize)) ShowActualSize();
+        }
+
+        private void ShowActualSize()
+        {
+            _isZoomed = false;
+            _cam.orthographicSize = SizeAt(1f);
+        }
+
+        // Screen pixels for one pixel of the art at a camera size, and the size for a scale.
+        private float ScaleOf(float size) => Screen.height / (2f * size * PixelsPerUnit);
+
+        private float SizeAt(float scale) => Screen.height / (2f * scale * PixelsPerUnit);
+
+        // scroll_start (scroll.c, 0x40E0A0): steps on a clock of their own, no farther from the player's
+        // character than its Perception allows; the pointer shows the way (documentation_unity/controls.md).
+        private void ScrollAtEdge(Vector2Int edge)
+        {
+            if (edge == Vector2Int.zero || !HasWorld || !World.Player || !World.CanScrollAtEdge)
+            {
+                EdgeDirection = -1;
+                return;
+            }
+            if (Time.unscaledTime < _nextEdgeStep) return;
+            _nextEdgeStep = Time.unscaledTime + ViewScroll.Interval;
+
+            Vector3 offset = (transform.position - World.Player.transform.position) * PixelsPerUnit;
+            ViewScroll.Step step = ViewScroll.Take(ViewScroll.DirectionOf(edge.x, edge.y),
+                Mathf.RoundToInt(offset.x), Mathf.RoundToInt(-offset.y), World.GetScrollDistance());
+            EdgeDirection = step.Direction;
+            IsEdgeBlocked = step.IsBlocked;
+            if (step.IsBlocked) return;
+            Follow = false;
+            _isMovedByEdge = true;
+            transform.position += IsoProjection.ScreenOffset(step.X, step.Y, PixelsPerUnit);
+        }
+
         // Keep the camera centre over the map so panning can't fly off into the void. Deliberately
         // simple — just clamps the centre to the map's bounds, never repositions on zoom — so zoom
         // stays purely centre-anchored and never snaps.
@@ -134,32 +250,6 @@ namespace Arcanum.Runtime.World
             p.x = Mathf.Clamp(p.x, BoundsMin.x, BoundsMax.x);
             p.y = Mathf.Clamp(p.y, BoundsMin.y, BoundsMax.y);
             transform.position = p;
-        }
-
-        // Wheel notches and trackpad swipes pile up until they add to a full notch, then move one zoom
-        // level; the pause after a step keeps a swipe's long tail from running through every level.
-        private int ScrollZoom(float scroll)
-        {
-            if (Time.unscaledTime > _lastScrollTime + ScrollIdleSeconds) _scrollSum = 0f;
-            if (Mathf.Abs(scroll) > 0.001f)
-            {
-                _lastScrollTime = Time.unscaledTime;
-                _scrollSum += scroll;
-            }
-            if (Mathf.Abs(_scrollSum) < 1f || Time.unscaledTime < _nextZoomTime) return 0;
-            int direction = _scrollSum > 0f ? 1 : -1;
-            _scrollSum = 0f;
-            _nextZoomTime = Time.unscaledTime + ZoomPauseSeconds;
-            return direction;
-        }
-
-        // One whole zoom level in or out, centred on the screen. Pixel-perfect rounding keeps the result whole.
-        private void StepZoom(int direction)
-        {
-            float h = Screen.height;
-            if (h <= 0f || PixelsPerUnit <= 0f) return;
-            float scale = PixelPerfectZoom.Step(h / (2f * _cam.orthographicSize * PixelsPerUnit), direction);
-            _cam.orthographicSize = Mathf.Clamp(h / (2f * scale * PixelsPerUnit), MinOrthoSize, MaxOrthoSize);
         }
 
         // Pixel-perfect rendering needs BOTH:
@@ -174,7 +264,10 @@ namespace Arcanum.Runtime.World
             if (h <= 0f || PixelsPerUnit <= 0f) return;
 
             // scale = screen pixels per sprite texel at the current zoom.
-            float scale = PixelPerfectZoom.Snap(h / (2f * _cam.orthographicSize * PixelsPerUnit));
+            float scale = h / (2f * _cam.orthographicSize * PixelsPerUnit);
+            scale = scale >= 1f
+                ? Mathf.Round(scale)                          // integer up-scale
+                : 1f / Mathf.Max(1f, Mathf.Round(1f / scale)); // integer down-scale
             _cam.orthographicSize = h / (2f * scale * PixelsPerUnit);
 
             float worldPerPixel = 1f / (scale * PixelsPerUnit);

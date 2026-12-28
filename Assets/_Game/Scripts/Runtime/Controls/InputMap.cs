@@ -34,13 +34,13 @@ namespace Arcanum.Runtime.Controls
         OrderBackOff,       // F5    and the fallback goal is refused for a PC)
         OrderFollow,        // F6
         OpenInventory,      // I — the inventory, and shut again (intgame.c:2531, retail 0x54C68C)
-        ZoomIn,             // = (keypad + too) — one whole zoom level closer
+        ZoomIn,             // = (keypad + too) — one whole zoom level closer, with the option of the wheel's zoom on
         ZoomOut,            // - (keypad - too) — one whole zoom level farther
     }
 
     /// <summary>Modal input layers, most-recently-pushed on top. Only the top context's polls succeed —
     /// the clean answer to "who owns ESC right now" (documentation_unity/controls.md).</summary>
-    public enum InputContext { Gameplay, WindowModal, Dialog, Cutscene, TextEntry }
+    public enum InputContext { Gameplay, WindowModal, Dialog, Cutscene, TextEntry, Broadcast }
 
     /// <summary>Physical key reads — the seam EditMode tests fake. The default asks <see cref="GameInput"/>.</summary>
     public interface IKeySource
@@ -62,18 +62,11 @@ namespace Arcanum.Runtime.Controls
     /// game always used, rebinds persisted via the store) plus a modal context stack. Consumers POLL —
     /// <see cref="Down"/> succeeds only when the caller's declared context is topmost, so windows, dialog
     /// and cutscenes automatically mute gameplay hotkeys; <see cref="DownGlobal"/> bypasses the stack for
-    /// debug/system keys (F1–F9, quicksave). Plain C#: construct with fakes in tests, use
-    /// <see cref="Instance"/> at runtime (also registered in the DI container by GameInitializer).
+    /// debug/system keys (F1–F9, quicksave). Plain C#: construct with fakes in tests; the
+    /// game gets its own from <see cref="GameApplication"/>, by injection.
     /// </summary>
     public sealed class InputMap
     {
-        private static InputMap _instance;
-
-        /// <summary>The runtime singleton (the keys of <see cref="GameInput"/> + PlayerPrefs store). Self-bootstrapped
-        /// components (FrameRateSettings, ScreenFader …) reach it here; DI injection hands out the same
-        /// instance.</summary>
-        public static InputMap Instance => _instance ??= new InputMap(new GameInputKeySource(GameInput.Instance), new PlayerPrefsBindingStore());
-
         private readonly IKeySource _keys;
         private readonly IKeyBindingStore _store;
         private readonly Dictionary<GameAction, KeyCode> _bindings = new Dictionary<GameAction, KeyCode>();
@@ -155,6 +148,15 @@ namespace Arcanum.Runtime.Controls
         /// abort) declares its own layer.</summary>
         public bool Down(GameAction action, InputContext context = InputContext.Gameplay)
             => TopContext == context && DownGlobal(action);
+
+        // Enter opens the speech line. During turns Shift distinguishes it from EndTurn.
+        public bool BroadcastPressed(bool turnBased)
+        {
+            if (IsCapturing || TopContext != InputContext.Gameplay) return false;
+            if (turnBased && !_keys.Held(KeyCode.LeftShift) && !_keys.Held(KeyCode.RightShift)) return false;
+            if (_keys.Down(KeyCode.KeypadEnter)) return true;
+            return _keys.Down(KeyCode.Return) && (!TryFindAction(KeyCode.Return, out GameAction action) || action == GameAction.EndTurn);
+        }
 
         /// <summary>The action's key is held AND the caller's context is topmost (camera pan etc.).</summary>
         public bool Held(GameAction action, InputContext context = InputContext.Gameplay)

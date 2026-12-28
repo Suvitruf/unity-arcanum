@@ -32,6 +32,28 @@ namespace Arcanum.Formats.Tests
             return (new InputMap(keys, store), keys, store);
         }
 
+        [TestCase(KeyCode.Return)]
+        [TestCase(KeyCode.KeypadEnter)]
+        public void SpeechUsesEnterOutsideTurnsAndShiftEnterDuringTurns(KeyCode key)
+        {
+            var (map, keys, _) = Make();
+            keys.DownKeys.Add(key);
+            Assert.IsTrue(map.BroadcastPressed(false));
+            Assert.IsFalse(map.BroadcastPressed(true));
+            Assert.IsTrue(map.Down(GameAction.EndTurn));
+            keys.HeldKeys.Add(KeyCode.LeftShift);
+            Assert.IsTrue(map.BroadcastPressed(true));
+            map.PushContext(InputContext.Broadcast);
+            Assert.IsFalse(map.Down(GameAction.EndTurn));
+            Assert.IsFalse(map.BroadcastPressed(false));
+            map.PopContext(InputContext.Broadcast);
+            map.PushContext(InputContext.Dialog);
+            Assert.IsFalse(map.BroadcastPressed(false));
+            map.PopContext(InputContext.Dialog);
+            map.IsCapturing = true;
+            Assert.IsFalse(map.BroadcastPressed(false));
+        }
+
         [Test]
         public void ShiftHotkeysYieldOnlyToCurrentDeveloperChords()
         {
