@@ -28,5 +28,5 @@ MonoBehaviour:
     - {fileID: 8205007175266667627, guid: d7cb33981e77103478e14b9a5412e819, type: 3}
   Modern:
     ReferenceResolution: {x: 1920, y: 1080}
-    Hud: {fileID: 0}
+    Hud: {fileID: 2319293878378250146, guid: 8c9d0792dc841184daf0af1896c1e85e, type: 3}
     Windows: []
