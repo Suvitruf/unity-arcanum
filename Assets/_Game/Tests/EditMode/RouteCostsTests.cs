@@ -21,8 +21,8 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("route costs");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            Field("_worldState").SetValue(_world, new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
         }
 
         [TearDown]
@@ -30,6 +30,9 @@ namespace Arcanum.Formats.Tests
 
         private static FieldInfo Field(string name) =>
             typeof(ArcanumSectorDemo).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private object LightField(string name)
+            => typeof(WorldLight).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(Field("_light").GetValue(_world));
 
         private WorldObject Body(ObjectType type)
         {
@@ -65,7 +68,8 @@ namespace Arcanum.Formats.Tests
             WorldObject fire = Body(ObjectType.Scenery);
             fire.SceneryFlags = 0x10;
             fire.ArtId = 0x30000000;
-            var frames = (Dictionary<uint, int>)Field("_fireArtFrames").GetValue(_world);
+            var frames = (Dictionary<uint, int>)typeof(Hazards).GetField("_framesOf", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(TestServices.PartOf<Hazards>(_world));
             frames[fire.ArtId] = 2;
             npc.Resistances = new[] { 0, 44 };
             Assert.That(_world.RouteCostsFor(npc).HazardCost(Origin), Is.EqualTo(160));
@@ -94,14 +98,14 @@ namespace Arcanum.Formats.Tests
             pixels[20 * 41 + 40] = 2;
             var frame = new ArtFrame(41, 21, 0, 0, 0, 0, pixels);
             var art = new ArtFile(1, 0, 0, 1, new[] { new ArtPalette(colors) }, new[] { new ArtRotation(new[] { frame }) });
-            ((Dictionary<uint, ArtFile>)Field("_routeLightArt").GetValue(_world)).Add(Aid, art);
+            ((Dictionary<uint, ArtFile>)LightField("_lightArt")).Add(Aid, art);
             var handle = new SectorHandle { Sector = Origin };
             typeof(SectorHandle).GetField("Lights", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(handle, new List<SectorReader.SectorLight> { new SectorReader.SectorLight(0, 0, 0, 0, Aid, 255, 255, 255, 0, 0) });
-            ((Dictionary<Vector2Int, SectorHandle>)Field("_sectors").GetValue(_world)).Add(Origin, handle);
-            ((Dictionary<int, Color32[,]>)Field("_hourlyLightSchemes").GetValue(_world)).Add(1, new Color32[24, 2]);
+            _world.Map.Sectors.Add(Origin, handle);
+            ((Dictionary<int, Color32[,]>)LightField("_schemes")).Add(1, new Color32[24, 2]);
 
-            var light = _world.CaptureRouteLighting();
+            var light = ((WorldLight)Field("_light").GetValue(_world)).Capture();
             Assert.That(light.Luminance(Origin), Is.EqualTo(39));
             Assert.That(light.Luminance(Neighbor), Is.EqualTo(secondMask - 1));
             Assert.That(light.Luminance(new Vector2Int(1, 0)), Is.Zero);

@@ -1,4 +1,5 @@
 using System;
+using ApanasikDI;
 using Arcanum.Formats.Art;
 using Arcanum.Formats.Text;
 using Arcanum.Formats.World;
@@ -18,6 +19,9 @@ namespace Arcanum.Runtime.UI
     /// </summary>
     public sealed class MapNoteEditor : MonoBehaviour
     {
+        [Inject] private GameInput _input;
+        [Inject] private InputMap _keys;
+
         /// <summary>The marker kinds the radio buttons choose, top to bottom (wmap_ui.c sub_564000).</summary>
         public static readonly MapNoteType[] Kinds = { MapNoteType.Note, MapNoteType.Skull, MapNoteType.Chest };
 
@@ -42,6 +46,7 @@ namespace Arcanum.Runtime.UI
         private UiSpriteProvider _sprites;
         private TigTextCanvas _canvas;
         private bool _wired;
+        private bool _hasContext;
         private int _kind;
 
         /// <summary>The text changed (typing, Clear, Cancel).</summary>
@@ -81,7 +86,8 @@ namespace Arcanum.Runtime.UI
             if (!IsOpen)
             {
                 gameObject.SetActive(true);
-                InputMap.Instance.PushContext(InputContext.TextEntry);
+                _keys.PushContext(InputContext.TextEntry);
+                _hasContext = true;
             }
             if (_sprites != null) UiSpriteBinder.BindAll(gameObject, _sprites);
             _buffer.Focus(text);
@@ -93,7 +99,15 @@ namespace Arcanum.Runtime.UI
         {
             if (!IsOpen) return;
             gameObject.SetActive(false);
-            InputMap.Instance.PopContext(InputContext.TextEntry);
+            ReleaseKeys();
+        }
+
+        private void OnDisable() => ReleaseKeys(); // also when the window or the scene goes away around it
+
+        private void ReleaseKeys()
+        {
+            if (_hasContext) _keys.PopContext(InputContext.TextEntry);
+            _hasContext = false;
         }
 
         /// <summary>Types a string as the keyboard would (tests and probes).</summary>
@@ -132,17 +146,16 @@ namespace Arcanum.Runtime.UI
 
         private void Update()
         {
-            GameInput input = GameInput.Instance;
             bool changed = false;
-            foreach (char ch in input.Text)
+            foreach (char ch in _input.Text)
                 if (_buffer.Type(ch)) changed = true;
             // Backspace repeats while held, as a typed character does.
-            if (input.KeyDownOrRepeat(KeyCode.Backspace))
+            if (_input.KeyDownOrRepeat(KeyCode.Backspace))
             {
                 _buffer.Press(TextEditKey.Backspace);
                 changed = true;
             }
-            if (input.KeyDown(KeyCode.Return) || input.KeyDown(KeyCode.KeypadEnter))
+            if (_input.KeyDown(KeyCode.Return) || _input.KeyDown(KeyCode.KeypadEnter))
             {
                 if (changed) Refresh(true);
                 Submit();
@@ -153,12 +166,12 @@ namespace Arcanum.Runtime.UI
                 | Key(KeyCode.DownArrow, TextEditKey.PageRight) | Key(KeyCode.Insert, TextEditKey.Insert)
                 | Key(KeyCode.Delete, TextEditKey.Delete);
             if (changed) Refresh(true);
-            if (input.KeyDown(KeyCode.Escape)) Abandoned?.Invoke();
+            if (_input.KeyDown(KeyCode.Escape)) Abandoned?.Invoke();
         }
 
         private bool Key(KeyCode code, TextEditKey key)
         {
-            if (!GameInput.Instance.KeyDown(code)) return false;
+            if (!_input.KeyDown(code)) return false;
             _buffer.Press(key);
             return true;
         }

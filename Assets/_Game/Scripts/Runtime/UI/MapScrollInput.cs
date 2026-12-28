@@ -20,7 +20,6 @@ namespace Arcanum.Runtime.UI
     internal sealed class MapScrollInput
     {
         private const float KeyInterval = 0.01f;
-        private const float ScrollTick = 0.028f;      // scroll_fps_set(35) at startup: one step per 1000/35 ms
         private const float NavigateInterval = 0.25f; // tig mouse.c: a held button repeats after 250 ms
         // The navigate button's dead zone, relative to the button's top-left corner: engine screen rect
         // {391,403,10,12} against the button at (375,388).
@@ -43,9 +42,8 @@ namespace Arcanum.Runtime.UI
         /// <paramref name="center"/> is set when the view should return to the party: <c>Home</c>, or the
         /// navigate button released without having scrolled (a click in its dead zone).
         /// <paramref name="keys"/> false leaves the keyboard alone (a text is being typed).</summary>
-        public Vector2Int Poll(UiPress navigate, bool keys, out bool center)
+        public Vector2Int Poll(GameInput input, UiPress navigate, bool keys, out bool center)
         {
-            GameInput input = GameInput.Instance;
             float now = Time.unscaledTime;
             var scroll = Vector2Int.zero;
             // Home re-centres on the key's press AND its release (retail 0x562596 has no pressed test).
@@ -74,7 +72,7 @@ namespace Arcanum.Runtime.UI
                 if (now >= _nextEdge && (sx != 0 || sy != 0))
                 {
                     keyTick = true;
-                    _nextEdge = now + ScrollTick;
+                    _nextEdge = now + ViewScroll.Interval;
                     scroll += new Vector2Int(sx, sy) * WmapView.EdgeStep;
                 }
             }
@@ -104,15 +102,13 @@ namespace Arcanum.Runtime.UI
                     }
                 }
             }
-            else if (!keyTick && now >= _nextEdge && input.PointerPresent && mouse.x >= 0 && mouse.y >= 0 && mouse.x < Screen.width && mouse.y < Screen.height)
+            else if (!keyTick && now >= _nextEdge)
             {
-                // The engine tests the outermost pixel of its 800×600 screen (0x401F50).
-                int dx = mouse.x <= 1 ? -1 : mouse.x >= Screen.width - 2 ? 1 : 0;
-                int dy = mouse.y <= 1 ? 1 : mouse.y >= Screen.height - 2 ? -1 : 0;
-                if (dx != 0 || dy != 0)
+                Vector2Int edge = ScreenEdge.UnderPointer(input);
+                if (edge != Vector2Int.zero)
                 {
-                    _nextEdge = now + ScrollTick;
-                    scroll += new Vector2Int(dx, dy) * WmapView.EdgeStep;
+                    _nextEdge = now + ViewScroll.Interval;
+                    scroll += edge * WmapView.EdgeStep;
                 }
             }
 

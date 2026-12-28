@@ -43,12 +43,12 @@ namespace Arcanum.Runtime.UI
 
         public bool IsQuillOn => _quill;
 
-        private bool NotesEnabled => _demo && _demo.PlayerMapNotesEnabled;
+        private bool NotesEnabled => _demo && _demo.Gameplay.PlayerMapNotes;
 
         private void InitNotes()
         {
             if (QuillButton) QuillButton.onClick.AddListener(() => SetQuill(!_quill));
-            MapWindowHints.Bind(QuillButton, QuillHintLine, () => _demo);
+            MapWindowHints.Bind(QuillButton, QuillHintLine, () => _messages, () => _townMaps);
             if (!NoteEditor) return;
             NoteEditor.Changed += OnNoteTextChanged;
             NoteEditor.Submitted += OnNoteSubmitted;
@@ -112,8 +112,8 @@ namespace Arcanum.Runtime.UI
         // away (:1979-1983), is handled with the waypoint removal.
         private void HandleQuillClicks()
         {
-            Vector2 mouse = Devices.PointerPosition;
-            if (Devices.Down(PointerButton.Primary) && !OverNavigate(mouse) && TryMapPixel(mouse, out Vector2Int pixel))
+            Vector2 mouse = _input.PointerPosition;
+            if (_input.Down(PointerButton.Primary) && !OverNavigate(mouse) && TryMapPixel(mouse, out Vector2Int pixel))
                 QuillClick(pixel);
         }
 
@@ -127,7 +127,7 @@ namespace Arcanum.Runtime.UI
         private void QuillClick(Vector2Int pixel)
         {
             if (pixel.x < 0 || pixel.y < 0 || pixel.x >= _model.PixelWidth || pixel.y >= _model.PixelHeight) return;
-            TownMapNotes notes = _demo.WorldMapNotes;
+            TownMapNotes notes = _townMaps.WorldMapNotes;
 
             // sub_564360: a note under the cursor is reopened — unless the game made it. The area markers
             // are such notes in the engine's array, so a click on one does nothing.
@@ -197,7 +197,7 @@ namespace Arcanum.Runtime.UI
         private void OnNoteSubmitted(string text)
         {
             if (_editing == null) return;
-            TownMapNotes notes = _demo.WorldMapNotes;
+            TownMapNotes notes = _townMaps.WorldMapNotes;
             if (TownMapNotes.HasText(text))
             {
                 if (_editingIsNew) notes.Add(_editing.X, _editing.Y, _editing.Type, text, 0);
@@ -218,7 +218,7 @@ namespace Arcanum.Runtime.UI
         {
             ClearNoteMarkers();
             if (!_notesLayer || _model == null || !NotesEnabled) return;
-            foreach (MapNote note in _demo.WorldMapNotes.Notes)
+            foreach (MapNote note in _townMaps.WorldMapNotes.Notes)
             {
                 if (!TryNoteLook(note.Type, out int art, out Color color)) continue;
                 var root = NewChild($"Note{note.Id}", _notesLayer, typeof(RectTransform));

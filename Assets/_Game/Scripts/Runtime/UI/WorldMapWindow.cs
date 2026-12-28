@@ -40,11 +40,18 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text CoordX;
         [SerializeField] private TMP_Text CoordY;
 
-        [Inject(true)] private DatVirtualFileSystem _vfs;
-        [Inject(true)] private ArcanumSectorDemo _demo; // for fast-travel (reuses the map-transition path)
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
-        [Inject(true)] private WindowsManager _windows;
+        [Inject] private DatVirtualFileSystem _vfs;
+        [Inject] private ArcanumSectorDemo _demo; // for fast-travel (reuses the map-transition path)
+        [Inject] private GameTables _tables;
+        [Inject] private HudMessages _messages;
+        [Inject] private TownMapBook _townMaps;
+        [Inject] private WorldAreas _areas;
+        [Inject] private WorldTravel _travel;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private WindowsManager _windows;
+        [Inject] private GameInput _input;
+        [Inject] private World.RandomEncounters _encounters;
 
         private WorldMapModel _model;
         private bool _built;
@@ -77,17 +84,18 @@ namespace Arcanum.Runtime.UI
                 world.Close();
                 return;
             }
-            if (demo && !demo.MayOpenMap()) return;
+            if (demo && !demo.Travel.MayOpenMap()) return;
             // wmap_ui.c:1213 — intgame_mode_set(MAIN): whichever big window is up gives way. A map with no
             // place on the world map says so first, as the engine's module test (step 5) does.
-            bool inTown = demo && demo.TownMapInfoOf(demo.CurrentTownMap) != null;
-            if (!inTown && demo && !demo.TryWorldMapLocation(out _, out _))
+            bool inTown = demo && demo.IsInTownMap;
+            if (!inTown && demo && !demo.Travel.TryGetLocation(out _, out _))
             {
-                demo.ShowHudMessage(UiMessageKind.Feedback, demo.WorldMapLine(UnavailableLine));
+                demo.Travel.TellUnavailable();
                 return;
             }
             if (demo) demo.ReturnToMainMode();
             else BigWindows.CloseAll(windows);
+            if (demo) demo.Travel.StopForMap();
             if (inTown)
             {
                 windows.OpenWindow<LocalMapWindow>();
@@ -108,27 +116,23 @@ namespace Arcanum.Runtime.UI
             if (TravelButton) TravelButton.onClick.AddListener(ToggleTravel);
             if (MapViewButton) MapViewButton.onClick.AddListener(OnMapViewPressed);
             if (ContinentButton) ContinentButton.onClick.AddListener(() => SetMode(MapMode.Continent));
-            MapWindowHints.Bind(MapViewButton, 501, () => _demo);
-            MapWindowHints.Bind(ContinentButton, 502, () => _demo);
-            MapWindowHints.Bind(TravelButton, 512, () => _demo);
-            MapWindowHints.Bind(NavigateButton, 510, () => _demo);
+            MapWindowHints.Bind(MapViewButton, 501, () => _messages, () => _townMaps);
+            MapWindowHints.Bind(ContinentButton, 502, () => _messages, () => _townMaps);
+            MapWindowHints.Bind(TravelButton, 512, () => _messages, () => _townMaps);
+            MapWindowHints.Bind(NavigateButton, 510, () => _messages, () => _townMaps);
             InitNotes();
         }
-
-        // The devices the window is driven by: its pointer, the wheel and the map's own keys.
-        private static GameInput Devices => GameInput.Instance;
 
         protected override void OnShow()
         {
             if (_lens) _lens.SetMapLens(_demo && _demo.Player ? _demo.Player.transform : null, _demo && _demo.Gameplay.WideMapLens);
             if (_sprites != null) UiSpriteBinder.BindAll(gameObject, _sprites);
             if (!_built) BuildContent();
-            if (_model != null && _model.Overland)
-                _model.Overland.filterMode = _demo && _demo.Gameplay.WideMapLens ? FilterMode.Bilinear : FilterMode.Point;
+            ShowOverland();
             if (_demo) _demo.LockCameraInput(true);
             _hoverArea = -1;
             _holding = false;
-            _trackedMouse = Devices.PointerPosition;
+            _trackedMouse = _input.PointerPosition;
             _scroll.Reset();
             RefreshMarkers();
             bool located = PlacePlayer();
@@ -167,7 +171,7 @@ namespace Arcanum.Runtime.UI
             bool typing = NoteEditor && NoteEditor.IsOpen;
             UpdateJourney();
             if (!IsShown) return; // the journey ended and closed the window
-            if (!typing && Devices.KeyUp(KeyCode.Z)) ToggleContinent();
+            if (!typing && _input.KeyUp(KeyCode.Z)) ToggleContinent();
             HandleWaypointRemoval(typing);
             if (_mode == MapMode.Continent)
             {
@@ -184,7 +188,7 @@ namespace Arcanum.Runtime.UI
         protected override void OnDestroyed()
         {
             ClearNoteMarkers();
-            if (_continent) Destroy(_continent);
+            ForgetPictures();
         }
 
         protected override void OnHide()
@@ -195,9 +199,30 @@ namespace Arcanum.Runtime.UI
             _holding = false;
             if (_demo) _demo.LockCameraInput(false);
             HideNotes();
-            if (_demo) _demo.ClearHudMessage();
+            _messages?.Clear();
             _teleportPick = null; // closing unpicked cancels the Teleportation cast (nothing was charged)
             _teleportAllowed = null;
+            ForgetPictures();
+        }
+
+        // The pictures are made for every opening and go with it: 15 MB for the overland one alone.
+        private Texture2D _overland;
+        private RawImage _overlandImage;
+
+        private void ShowOverland()
+        {
+            if (_model == null || !_overlandImage) return;
+            if (!_overland) _overland = _model.ComposeOverland();
+            _overland.filterMode = _demo && _demo.Gameplay.WideMapLens ? FilterMode.Bilinear : FilterMode.Point;
+            _overlandImage.texture = _overland;
+        }
+
+        private void ForgetPictures()
+        {
+            if (_overlandImage) _overlandImage.texture = null;
+            if (_overland) Destroy(_overland);
+            _overland = null;
+            ForgetContinent();
         }
 
         // ── content (map + markers), built once ────────────────────────────────────────────────────────
@@ -210,11 +235,10 @@ namespace Arcanum.Runtime.UI
                 Debug.LogError("WorldMapWindow: prefab is missing its viewport/content refs.", this);
                 return;
             }
-            _model = WorldMapModel.Load(_vfs);
-            if (_model == null || _model.Overland == null)
+            _model = WorldMapModel.Load(_vfs, _tables.Areas);
+            if (_model == null)
             {
                 Debug.LogWarning("WorldMapWindow: world-map data not found in the VFS.", this);
-                _model = null;
                 return;
             }
 
@@ -224,13 +248,12 @@ namespace Arcanum.Runtime.UI
             Content.sizeDelta = new Vector2(_model.PixelWidth, _model.PixelHeight);
             Content.localScale = Vector3.one;
             Content.anchoredPosition = Vector2.zero;
-            _canvas = Viewport.GetComponentInParent<Canvas>();
+            _mapCanvas = Viewport.GetComponentInParent<Canvas>();
 
             var mapGo = NewChild("Map", Content, typeof(RawImage));
             Stretch((RectTransform)mapGo.transform);
-            var mapImg = mapGo.GetComponent<RawImage>();
-            mapImg.texture = _model.Overland;
-            mapImg.raycastTarget = false; // input is polled; nothing on the map is a UI target
+            _overlandImage = mapGo.GetComponent<RawImage>();
+            _overlandImage.raycastTarget = false; // input is polled; nothing on the map is a UI target
 
             _labelColor = ReadLabelColor();
             // wmap_ui_create fills its notes from the highest area number down (wmap_ui.c:1597) and they
@@ -271,7 +294,7 @@ namespace Arcanum.Runtime.UI
         private void RefreshNewLocation()
         {
             if (!_newLocation || _model == null) return;
-            int area = _demo ? _demo.LastKnownArea : 0;
+            int area = _areas?.LastKnown ?? 0;
             Area place = default;
             bool shown = area != 0 && _model.Areas.TryGet(area, out place);
             _newLocation.gameObject.SetActive(shown);
@@ -335,7 +358,7 @@ namespace Arcanum.Runtime.UI
         // wmap_ui_init: the area labels' colour is line 655 of mes/WorldMap.mes ("r,g,b"), else 250,250,250.
         private Color ReadLabelColor()
         {
-            string text = _demo ? _demo.WorldMapText?.Get(LabelColorLine) : null;
+            string text = _townMaps?.Text?.Get(LabelColorLine);
             string[] parts = string.IsNullOrEmpty(text) ? null : text.Split(',');
             if (parts != null && parts.Length >= 3 && byte.TryParse(parts[0].Trim(), out byte r)
                 && byte.TryParse(parts[1].Trim(), out byte g) && byte.TryParse(parts[2].Trim(), out byte b))
@@ -362,13 +385,13 @@ namespace Arcanum.Runtime.UI
         /// <summary>Whether a route can be plotted (engine <c>dword_66D880</c>): the party is on the
         /// overland the picture shows and not inside a town map.</summary>
         public bool CanPlot
-            => _model != null && _demo && _teleportPick == null && _demo.CanPlotWorldRoute(_model.Info.MapKeyedTo);
+            => _model != null && _demo && _teleportPick == null && _travel.CanPlotRoute(_model.Info.MapKeyedTo);
 
         /// <summary>The party stands in a town with a map: the engine then offers the town and continent
         /// views only (a Teleportation pick always uses the world view; so does the zoom option's wheel
         /// over the continent, for looking only).</summary>
         public bool InTown
-            => _demo && _teleportPick == null && _demo.TownMapInfoOf(_demo.CurrentTownMap) != null;
+            => _demo && _teleportPick == null && _townMaps.InfoOf(_demo.CurrentTownMap) != null;
 
         private bool OverNavigate(Vector2 screen)
             => NavigateButton && RectTransformUtility.RectangleContainsScreenPoint((RectTransform)NavigateButton.transform, screen);
@@ -381,10 +404,10 @@ namespace Arcanum.Runtime.UI
             if (!NearestKnownArea(TileOf(pixel), out Area area)) return;
             if (_teleportAllowed != null && !_teleportAllowed(area.Id))
             {
-                if (_demo) _demo.ShowHudWarning(Text(TeleportBlockedLine)); // wmap_ui.c:1939-1941, ui_display_warning
+                _messages.Warn(Text(TeleportBlockedLine)); // wmap_ui.c:1939-1941, ui_display_warning
                 return;
             }
-            if (_demo) _demo.ResetLastKnownArea(area.Id);
+            _areas?.ResetLastKnown(area.Id);
 
             System.Action<int> pick = _teleportPick;
             _teleportPick = null;
@@ -420,7 +443,7 @@ namespace Arcanum.Runtime.UI
         // sub_564A70: the area whose radius holds the party becomes known and is no longer "new".
         private void DiscoverAreasNear(Vector2Int tile)
         {
-            int found = _demo.ReachArea(tile.x, tile.y);
+            int found = _areas.Reach(tile.x, tile.y);
             if (found > 0 && _areaMarkers.TryGetValue(found, out GameObject marker) && marker) marker.SetActive(true);
             RefreshNewLocation();
         }
@@ -430,7 +453,7 @@ namespace Arcanum.Runtime.UI
         private bool PlacePlayer()
         {
             if (_model == null || _demo == null) return false;
-            bool located = _demo.TryWorldMapLocation(out long tileX, out long tileY);
+            bool located = _travel.TryGetLocation(out long tileX, out long tileY);
             _playerTile = new Vector2Int((int)tileX, (int)tileY);
             WmapView.TokenPosition(_model.PixelWidth, tileX, tileY, out int x, out int y);
             SetToken(new Vector2(x, y));
@@ -452,7 +475,7 @@ namespace Arcanum.Runtime.UI
         {
             // The engine does all of this on a mouse-move message (wmap_ui.c:2008): under a still cursor
             // nothing changes while the map scrolls by.
-            Vector2 mouse = Devices.PointerPosition;
+            Vector2 mouse = _input.PointerPosition;
             if (mouse == _trackedMouse) return;
             _trackedMouse = mouse;
             if (!TryMapPixel(mouse, out Vector2Int pixel))
@@ -467,8 +490,8 @@ namespace Arcanum.Runtime.UI
                 return;
             }
             HoverArea(pixel, WmapZoom.HitHalfSize(MarkerHitHalfSize, _zoom));
-            if (pixel == MapWindowHints.CursorCoords) return;
-            MapWindowHints.CursorCoords = pixel;
+            if (pixel == _townMaps.CursorCoords) return;
+            _townMaps.CursorCoords = pixel;
             RefreshCoords();
         }
 
@@ -500,25 +523,24 @@ namespace Arcanum.Runtime.UI
             if (found == _hoverArea) return;
             _hoverArea = found;
             // The name of a place is a plain centred string (wmap_ui.c:2036, :2071).
-            if (found >= 0 && !string.IsNullOrEmpty(description)) _demo.ShowHudText(description);
+            if (found >= 0 && !string.IsNullOrEmpty(description)) _messages.ShowText(description);
             else SetFeedback("");
         }
 
         private void RefreshCoords()
         {
             if (_model == null) return;
-            if (CoordX) CoordX.text = $"{_model.PixelWidth - MapWindowHints.CursorCoords.x} W";
-            if (CoordY) CoordY.text = $"{MapWindowHints.CursorCoords.y} S";
+            if (CoordX) CoordX.text = $"{_model.PixelWidth - _townMaps.CursorCoords.x} W";
+            if (CoordY) CoordY.text = $"{_townMaps.CursorCoords.y} S";
         }
 
-        private string Text(int line) => _demo ? _demo.WorldMapText?.Get(line) : null;
+        private string Text(int line) => _townMaps?.Text?.Get(line);
 
         // Messages go to the HUD message window, as in the engine.
         private void SetFeedback(string text)
         {
-            if (!_demo) return;
-            if (string.IsNullOrEmpty(text)) _demo.ClearHudMessage();
-            else _demo.ShowHudMessage(UiMessageKind.Feedback, text);
+            if (string.IsNullOrEmpty(text)) _messages?.Clear();
+            else _messages?.Hint(text);
         }
 
         // ── coordinates ────────────────────────────────────────────────────────────────────────────────

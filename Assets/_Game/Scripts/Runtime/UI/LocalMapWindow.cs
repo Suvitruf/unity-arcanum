@@ -38,10 +38,13 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button LensButton;
         [SerializeField] private UiPress NavigateButton;
 
-        [Inject(true)] private WindowsManager _windows;
-        [Inject(true)] private World.ArcanumSectorDemo _demo;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private WindowsManager _windows;
+        [Inject] private World.ArcanumSectorDemo _demo;
+        [Inject] private HudMessages _messages;
+        [Inject] private World.TownMapBook _townMaps;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
+        [Inject] private Controls.GameInput _input;
 
         private int _map;
         private string _name;
@@ -89,10 +92,10 @@ namespace Arcanum.Runtime.UI
                 var input = MapImage.gameObject.AddComponent<MapRouteInput>();
                 input.Window = this;
             }
-            MapWindowHints.Bind(MapViewButton, 501, () => _demo);
-            MapWindowHints.Bind(ContinentButton, 502, () => _demo);
-            MapWindowHints.Bind(TravelButton, 512, () => _demo);
-            MapWindowHints.Bind(NavigateButton, 510, () => _demo);
+            MapWindowHints.Bind(MapViewButton, 501, () => _messages, () => _townMaps);
+            MapWindowHints.Bind(ContinentButton, 502, () => _messages, () => _townMaps);
+            MapWindowHints.Bind(TravelButton, 512, () => _messages, () => _townMaps);
+            MapWindowHints.Bind(NavigateButton, 510, () => _messages, () => _townMaps);
         }
 
         protected override void OnShow()
@@ -104,8 +107,8 @@ namespace Arcanum.Runtime.UI
             _scroll.Reset();
             if (_demo)
             {
-                _demo.TownMapFogChanged += OnFogChanged;
-                _lastMouse = Controls.GameInput.Instance.PointerPosition;
+                _townMaps.FogChanged += OnFogChanged;
+                _lastMouse = _input.PointerPosition;
                 _demo.LockCameraInput(true);
             }
             if (!LoadMap(_demo ? _demo.CurrentTownMap : TownMapTable.None))
@@ -121,11 +124,12 @@ namespace Arcanum.Runtime.UI
         {
             if (_demo)
             {
-                _demo.TownMapFogChanged -= OnFogChanged;
-                _demo.ClearHudMessage();
+                _townMaps.FogChanged -= OnFogChanged;
+                _messages.Clear();
                 _demo.LockCameraInput(false);
             }
             ClearRoute();
+            _tiles.Clear(); // up to 48 MB for a town that was scrolled through
         }
 
         protected override void OnUpdate()
@@ -149,11 +153,11 @@ namespace Arcanum.Runtime.UI
         private bool LoadMap(int map)
         {
             _map = TownMapTable.None;
-            _info = _demo ? _demo.TownMapInfoOf(map) : null;
+            _info = _townMaps?.InfoOf(map);
             if (_info == null || !MapImage) return false;
             _map = map;
-            _name = _demo.TownMaps.Name(map);
-            _waitable = _demo.TownMaps.IsWaitable(map);
+            _name = _townMaps.Index.Name(map);
+            _waitable = _townMaps.Index.IsWaitable(map);
             _tiles.Clear();
 
             Rect rect = MapImage.rectTransform.rect;
@@ -190,14 +194,14 @@ namespace Arcanum.Runtime.UI
             int tw = _info.TileWidth, th = _info.TileHeight;
             int firstCol = Mathf.Max(0, _offset.x / tw), lastCol = Mathf.Min(_info.NumHorTiles - 1, (_offset.x + _viewWidth - 1) / tw);
             int firstRow = Mathf.Max(0, _offset.y / th), lastRow = Mathf.Min(_info.NumVertTiles - 1, (_offset.y + _viewHeight - 1) / th);
-            TownMapFog fog = _waitable ? null : _demo.TownMapFogOf(_map);
+            TownMapFog fog = _waitable ? null : _townMaps.FogOf(_map);
             for (int row = firstRow; row <= lastRow; row++)
             {
                 for (int col = firstCol; col <= lastCol; col++)
                 {
                     int index = col + row * _info.NumHorTiles;
                     int corners = -1; // -1 = plain copy
-                    if (fog != null && !_demo.TownMapTileKnown(_map, index))
+                    if (fog != null && !_townMaps.IsTileKnown(_map, index))
                     {
                         corners = fog.LitCorners(index, IsTileKnown);
                         if (corners == 0) continue; // nothing seen around it — stays black
@@ -210,13 +214,13 @@ namespace Arcanum.Runtime.UI
             _texture.Apply(updateMipmaps: false);
         }
 
-        private bool IsTileKnown(int index) => _demo.TownMapTileKnown(_map, index);
+        private bool IsTileKnown(int index) => _townMaps.IsTileKnown(_map, index);
 
         // A tile's bitmap; a missing file falls back to tile 0 (wmap_ui.c:2703-2709).
         private BmpImage? Tile(int index)
         {
             if (_tiles.TryGetValue(index, out BmpImage? tile)) return tile;
-            byte[] data = _demo.ReadGameFile(TownMapTable.TilePath(_name, index));
+            byte[] data = _townMaps.ReadTile(_map, index);
             if (data == null)
             {
                 tile = index != 0 ? Tile(0) : null;
@@ -271,11 +275,11 @@ namespace Arcanum.Runtime.UI
 
         private void HandleScrolling()
         {
-            Vector2Int scroll = _scroll.Poll(NavigateButton, true, out bool center);
+            Vector2Int scroll = _scroll.Poll(_input, NavigateButton, true, out bool center);
             if (center) CenterOnPlayer();
             if (scroll != Vector2Int.zero) Scroll(scroll.x, scroll.y);
             // wmap_ui.c:2278-2293: Z (on release) switches to the continent view.
-            if (Controls.GameInput.Instance.KeyUp(KeyCode.Z))
+            if (_input.KeyUp(KeyCode.Z))
             {
                 OpenContinent();
                 return;
@@ -283,11 +287,10 @@ namespace Arcanum.Runtime.UI
             // wmap_ui.c:1978-2005 and retail 0x562682 (a stub in arcanum-ce): the right button, wherever
             // it comes up, and Delete take the selected waypoint away — the last one when none is. The
             // right button drags the map as well, so only a press released in place counts.
-            Controls.GameInput devices = Controls.GameInput.Instance;
-            if (devices.Down(Controls.PointerButton.Secondary)) _rightPress = devices.PointerPosition;
-            bool rightClick = devices.Up(Controls.PointerButton.Secondary)
-                && (devices.PointerPosition - _rightPress).sqrMagnitude < 25f;
-            if (rightClick || devices.KeyUp(KeyCode.Delete)) RemoveWaypoint();
+            if (_input.Down(Controls.PointerButton.Secondary)) _rightPress = _input.PointerPosition;
+            bool rightClick = _input.Up(Controls.PointerButton.Secondary)
+                && (_input.PointerPosition - _rightPress).sqrMagnitude < 25f;
+            if (rightClick || _input.KeyUp(KeyCode.Delete)) RemoveWaypoint();
 
         }
 
@@ -482,7 +485,7 @@ namespace Arcanum.Runtime.UI
         private void PlaceNotes()
         {
             if (!Overlay || !_demo) return;
-            TownMapNotes notes = _demo.TownMapNotesOf(_map);
+            TownMapNotes notes = _townMaps.NotesOf(_map);
             int count = notes != null ? notes.Notes.Count : 0;
             if (count > 0 && !_notesLayer)
             {
@@ -514,7 +517,7 @@ namespace Arcanum.Runtime.UI
         // engine never wipes it afterwards — it stays until something else is written there.
         private void HoverNotes()
         {
-            Vector2 mouse = Controls.GameInput.Instance.PointerPosition;
+            Vector2 mouse = _input.PointerPosition;
             if (mouse == _lastMouse) return;
             _lastMouse = mouse;
             if (!MapImage || !_demo) return;
@@ -523,8 +526,8 @@ namespace Arcanum.Runtime.UI
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, mouse, null, out Vector2 local)) return;
             int x = Mathf.FloorToInt(local.x - rt.rect.xMin) + _offset.x;
             int y = Mathf.FloorToInt(rt.rect.yMax - local.y) + _offset.y;
-            MapNote note = _demo.TownMapNotesOf(_map)?.Find(x, y);
-            if (note != null) _demo.ShowHudText(note.Text); // wmap_ui.c:2094, a plain centred string
+            MapNote note = _townMaps.NotesOf(_map)?.Find(x, y);
+            if (note != null) _messages.ShowText(note.Text); // wmap_ui.c:2094, a plain centred string
         }
 
         private RectTransform MakeMarker(string name, int artNum)
@@ -553,33 +556,15 @@ namespace Arcanum.Runtime.UI
 
         private void OpenWorldMap()
         {
-            SilentSwitch = true; // one window changing its view in the engine: no sound of its own
-            try
-            {
-                Close();
-                if (_windows) _windows.OpenWindow<WorldMapWindow>();
-            }
-            finally
-            {
-                SilentSwitch = false;
-            }
+            if (_windows) _windows.SwitchWindow<WorldMapWindow>(this);
         }
 
         // The Continent View button: the map window's third mode lives in the world-map window. From a
         // town it only shows the continent — the Map View button there comes back to this map.
         private void OpenContinent()
         {
-            SilentSwitch = true;
-            try
-            {
-                Close();
-                WorldMapWindow world = _windows ? _windows.OpenWindow<WorldMapWindow>() : null;
-                if (world) world.SetMode(WorldMapWindow.MapMode.Continent);
-            }
-            finally
-            {
-                SilentSwitch = false;
-            }
+            WorldMapWindow world = _windows ? _windows.SwitchWindow<WorldMapWindow>(this) : null;
+            if (world) world.SetMode(WorldMapWindow.MapMode.Continent);
         }
 
         // In town mode the engine never updates the boxes: they keep the last world-map cursor position
@@ -587,14 +572,13 @@ namespace Arcanum.Runtime.UI
         private void RefreshCoords()
         {
             if (!_demo) return;
-            if (CoordX) CoordX.text = $"{_demo.MapSectorsWide - MapWindowHints.CursorCoords.x} W";
-            if (CoordY) CoordY.text = $"{MapWindowHints.CursorCoords.y} S";
+            if (CoordX) CoordX.text = $"{_demo.MapSectorsWide - _townMaps.CursorCoords.x} W";
+            if (CoordY) CoordY.text = $"{_townMaps.CursorCoords.y} S";
         }
 
         private void Say(int line)
         {
-            string text = _demo ? _demo.WorldMapText?.Get(line) : null;
-            if (!string.IsNullOrEmpty(text)) _demo.ShowHudMessage(UiMessageKind.Feedback, text);
+            _messages.Hint(_townMaps?.Text?.Get(line));
         }
 
         /// <summary>Forwards a left press on the map to the window (plot or pick a waypoint) and a

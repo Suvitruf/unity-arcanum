@@ -119,7 +119,7 @@ namespace Arcanum.Runtime.UI
 
         // Generated sector fills are valid landing sites. Keep the map bounds check.
         private bool CanLandAt(Vector2Int tile)
-            => _demo && _demo.MapTileExists(_demo.StartMapId, _demo.WorldArrivalTile(tile));
+            => _demo && _demo.MapTileExists(_demo.StartMapId, _areas.ArrivalTile(tile));
 
         // sub_564780 (retail: the upper bounds are exclusive): a press on a waypoint's mark selects that
         // waypoint instead of plotting another; the newest one under the cursor wins.
@@ -235,10 +235,10 @@ namespace Arcanum.Runtime.UI
                 LayoutRoute();
                 return;
             }
-            _demo.BeginTravelLeg();
+            _travel.BeginLeg();
             _moving = true;
             BlackOutLens(true);
-            _demo.WorldMapTravelActive = true; // the walking pump defers to the journey
+            _travel.IsActive = true; // the walking pump defers to the journey
             _selected = -1;                    // retail 0x56227F
             _lastLandable = _playerTile;
             _nextStepAt = Time.unscaledTime + FirstStepSeconds;
@@ -286,7 +286,7 @@ namespace Arcanum.Runtime.UI
             {
                 _route.RemoveAt(0);
                 _legStep = 0;
-                if (_route.Count > 0) _demo.BeginTravelLeg(); // sub_565140 at every waypoint
+                if (_route.Count > 0) _travel.BeginLeg(); // sub_565140 at every waypoint
                 else arrived = true;
             }
             CenterOn(pixel); // wmap_ui.c:3935 — the view follows the party
@@ -299,10 +299,10 @@ namespace Arcanum.Runtime.UI
             }
             if (legDone) return;
 
-            _demo.PassTravelHour();
+            _travel.PassHour();
             // The engine's encounter event comes due with the hour and asks where the cross is
             // (wmap_ui_get_current_location); a hit closes the map, which lands the party.
-            if (_demo.CheckTravelEncounter(at)) Close();
+            if (_encounters.CheckJourney(at)) Close();
         }
 
         // The route is walked to its end: the party lands and the window closes (wmap_ui.c:3945-3958).
@@ -310,7 +310,7 @@ namespace Arcanum.Runtime.UI
         {
             _moving = false;
             BlackOutLens(false);
-            if (_demo) _demo.WorldMapTravelActive = false;
+            if (_travel != null) _travel.IsActive = false;
             Land(atJourneysEnd: true);
             ClearRoute();
             Close();
@@ -326,7 +326,7 @@ namespace Arcanum.Runtime.UI
             if (!_moving) return;
             _moving = false;
             BlackOutLens(false);
-            if (_demo) _demo.WorldMapTravelActive = false;
+            if (_travel != null) _travel.IsActive = false;
             Land(atJourneysEnd: false);
             if (_route.Count > 0) RemakeFrom(0);
             LayoutRoute();
@@ -354,7 +354,7 @@ namespace Arcanum.Runtime.UI
         {
             if (!_demo || _model == null) return;
             Vector2Int tile = TileOf(PlayerMapPixel);
-            if (atJourneysEnd) tile = _demo.WorldArrivalTile(tile);
+            if (atJourneysEnd) tile = _areas.ArrivalTile(tile);
             if (!_demo.MapTileExists(_demo.StartMapId, tile)) tile = _lastLandable;
             if (tile != _demo.PlayerGlobalTile) _demo.Teleport(_demo.StartMapId, tile.x, tile.y);
             _playerTile = tile;
@@ -401,10 +401,10 @@ namespace Arcanum.Runtime.UI
         // away instead. The right button also drags the map, so only a press released in place counts.
         private void HandleWaypointRemoval(bool typing)
         {
-            Vector2 mouse = Devices.PointerPosition;
-            if (Devices.Down(PointerButton.Secondary)) _rightPressPos = mouse;
-            bool click = Devices.Up(PointerButton.Secondary) && (mouse - _rightPressPos).sqrMagnitude < 25f;
-            bool delete = !typing && Devices.KeyUp(KeyCode.Delete);
+            Vector2 mouse = _input.PointerPosition;
+            if (_input.Down(PointerButton.Secondary)) _rightPressPos = mouse;
+            bool click = _input.Up(PointerButton.Secondary) && (mouse - _rightPressPos).sqrMagnitude < 25f;
+            bool delete = !typing && _input.KeyUp(KeyCode.Delete);
             if (!click && !delete) return;
             // With the quill up the right button puts it away; Delete still takes a waypoint (the key's
             // branch tests only whether a note is being typed, retail 0x562536).
@@ -426,8 +426,8 @@ namespace Arcanum.Runtime.UI
                 HandleQuillClicks();
                 return;
             }
-            Vector2 mouse = Devices.PointerPosition;
-            if (Devices.Down(PointerButton.Primary))
+            Vector2 mouse = _input.PointerPosition;
+            if (_input.Down(PointerButton.Primary))
             {
                 _pressPos = mouse;
                 if (_teleportPick == null && CanPlot && !OverNavigate(mouse) && TryMapPixel(mouse, out Vector2Int pixel)
@@ -435,7 +435,7 @@ namespace Arcanum.Runtime.UI
                     BeginHold(mouse);
             }
             if (_holding) Hold(mouse);
-            if (Devices.Up(PointerButton.Primary) && _teleportPick != null && (mouse - _pressPos).sqrMagnitude < 25f
+            if (_input.Up(PointerButton.Primary) && _teleportPick != null && (mouse - _pressPos).sqrMagnitude < 25f
                 && TryMapPixel(mouse, out Vector2Int picked))
                 TryPickTeleport(picked);
         }

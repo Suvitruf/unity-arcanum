@@ -15,10 +15,13 @@ namespace Arcanum.Formats.World
         /// <summary>On-disk record size — engine <c>static_assert(sizeof(JumpPoint) == 0x20)</c>.</summary>
         public const int RecordSize = 0x20;
 
+        /// <summary><see cref="DstMap"/> of a way that stays on its map (teleport.c:192).</summary>
+        public const int SameMap = -1;
+
         public readonly uint Flags;
         /// <summary>Trigger tile (packed engine location: x = low 32 bits, y = high 32 bits).</summary>
         public readonly long SrcLoc;
-        /// <summary>Destination map — 1-based index into the MapList; 0 means "same map".</summary>
+        /// <summary>Destination map — 1-based index into the MapList, or <see cref="SameMap"/>.</summary>
         public readonly int DstMap;
         /// <summary>Destination tile (packed engine location).</summary>
         public readonly long DstLoc;

@@ -48,7 +48,7 @@ namespace Arcanum.Runtime.UI
         private bool _holding;                 // WMAP_UI_STATE_1: the left button is still down on a waypoint
         private Vector2 _holdMouse;
         private float _nextHoldRepeat;
-        private Canvas _canvas;                // the window's canvas, for the drag's screen-to-canvas scale
+        private Canvas _mapCanvas;             // the window's canvas, for the drag's screen-to-canvas scale
         private bool _rightDragging;
         private Vector2 _rightDragLast, _dragRemainder;
         private Texture2D _continent;          // the overview with the dots painted in
@@ -87,7 +87,7 @@ namespace Arcanum.Runtime.UI
 
         private int SpanHeight => WmapZoom.ViewSpan(ViewHeight, _zoom);
 
-        private bool ZoomEnabled => _demo && _demo.WorldMapZoomEnabled;
+        private bool ZoomEnabled => _demo && _demo.Gameplay.WorldMapZoom;
 
         // The level the zoom stops at on the way out: the map just covers the canvas.
         private int WidestLevel
@@ -108,7 +108,7 @@ namespace Arcanum.Runtime.UI
             if (_mode == mode) return;
             if (mode == MapMode.Continent && !LoadContinent())
             {
-                SetFeedback(_demo ? _demo.WorldMapText?.Get(UnavailableLine) : null);
+                SetFeedback(_townMaps?.Text?.Get(UnavailableLine));
                 return;
             }
             _mode = mode;
@@ -123,16 +123,7 @@ namespace Arcanum.Runtime.UI
                 SetMode(MapMode.World);
                 return;
             }
-            SilentSwitch = true; // one window changing its view in the engine: no sound of its own
-            try
-            {
-                Close();
-                if (_windows) _windows.OpenWindow<LocalMapWindow>();
-            }
-            finally
-            {
-                SilentSwitch = false;
-            }
+            if (_windows) _windows.SwitchWindow<LocalMapWindow>(this);
         }
 
         // The Z key (retail 0x562540-0x562591): to the continent view, and from it back to the map view —
@@ -162,7 +153,7 @@ namespace Arcanum.Runtime.UI
 
         private void HandleScrolling(bool keys)
         {
-            Vector2Int scroll = _scroll.Poll(NavigateButton, keys, out bool center);
+            Vector2Int scroll = _scroll.Poll(_input, NavigateButton, keys, out bool center);
             if (center) CenterOnPlayer();
             if (scroll != Vector2Int.zero) ScrollBy(WmapZoom.ScrollStep(scroll.x, _zoom), WmapZoom.ScrollStep(scroll.y, _zoom));
             HandleRightDrag();
@@ -234,12 +225,13 @@ namespace Arcanum.Runtime.UI
         private void HandleZoom()
         {
             if (!ZoomEnabled) return;
-            float wheel = Devices.Scroll;
-            if (Mathf.Abs(wheel) < 0.0001f) return;
-            Vector2 mouse = Devices.PointerPosition;
+            int steps = _input.ScrollSteps;
+            if (steps == 0) return;
+            Vector2 mouse = _input.PointerPosition;
             if (!RectTransformUtility.RectangleContainsScreenPoint(Viewport, mouse)) return;
             if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(Viewport, mouse, null, out Vector2 local)) return;
-            WheelZoom(wheel > 0f, new Vector2(local.x - Viewport.rect.xMin, Viewport.rect.yMax - local.y));
+            var point = new Vector2(local.x - Viewport.rect.xMin, Viewport.rect.yMax - local.y);
+            for (int i = Mathf.Abs(steps); i > 0; i--) WheelZoom(steps > 0, point);
         }
 
         /// <summary>One notch of the wheel over the middle of the world view (probes).</summary>
@@ -270,7 +262,7 @@ namespace Arcanum.Runtime.UI
 
         private void Hold(Vector2 mouse)
         {
-            if (!Devices.Held(PointerButton.Primary))
+            if (!_input.Held(PointerButton.Primary))
             {
                 _holding = false;
                 ReleaseWaypoint(); // leaving WMAP_UI_STATE_1 runs sub_564940
@@ -293,16 +285,16 @@ namespace Arcanum.Runtime.UI
         // the map drags it with the cursor.
         private void HandleRightDrag()
         {
-            Vector2 mouse = Devices.PointerPosition;
-            if (Devices.Down(PointerButton.Secondary))
+            Vector2 mouse = _input.PointerPosition;
+            if (_input.Down(PointerButton.Secondary))
             {
                 _rightDragging = RectTransformUtility.RectangleContainsScreenPoint(Viewport, mouse);
                 _rightDragLast = mouse;
                 _dragRemainder = Vector2.zero;
             }
-            if (!Devices.Held(PointerButton.Secondary)) _rightDragging = false;
+            if (!_input.Held(PointerButton.Secondary)) _rightDragging = false;
             if (!_rightDragging) return;
-            float scale = (_canvas && _canvas.scaleFactor > 0f ? _canvas.scaleFactor : 1f) * _zoom;
+            float scale = (_mapCanvas && _mapCanvas.scaleFactor > 0f ? _mapCanvas.scaleFactor : 1f) * _zoom;
             Vector2 delta = mouse - _rightDragLast;
             _rightDragLast = mouse;
             _dragRemainder += new Vector2(-delta.x, delta.y) / scale; // screen y is up, map y is down
@@ -330,17 +322,17 @@ namespace Arcanum.Runtime.UI
         // view centred there — not from a town.
         private void HandleContinent()
         {
-            if (!TryContinentPixel(Devices.PointerPosition, out Vector2Int picture)) return;
+            if (!TryContinentPixel(_input.PointerPosition, out Vector2Int picture)) return;
             var pixel = new Vector2Int(WmapView.ContinentToMap(picture.x, _model.PixelWidth),
                 WmapView.ContinentToMap(picture.y, _model.PixelHeight));
-            if (pixel != MapWindowHints.CursorCoords)
+            if (pixel != _townMaps.CursorCoords)
             {
-                MapWindowHints.CursorCoords = pixel;
+                _townMaps.CursorCoords = pixel;
                 RefreshCoords();
             }
             HoverArea(pixel, WmapView.ContinentHitHalfSize);
-            if (Devices.Up(PointerButton.Primary)) ContinentClick(picture.x, picture.y);
-            else if (ZoomEnabled && Devices.Scroll > 0.0001f) ContinentZoomIn(picture.x, picture.y);
+            if (_input.Up(PointerButton.Primary)) ContinentClick(picture.x, picture.y);
+            else if (ZoomEnabled && _input.ScrollSteps > 0) ContinentZoomIn(picture.x, picture.y);
         }
 
         /// <summary>A left click on the continent picture at one of its pixels (from the top-left).</summary>
@@ -415,6 +407,14 @@ namespace Arcanum.Runtime.UI
             return true;
         }
 
+        private void ForgetContinent()
+        {
+            if (ContinentImage) ContinentImage.texture = null;
+            if (_continent) Destroy(_continent);
+            _continent = null;
+            _continentPicture = _continentPixels = null;
+        }
+
         // sub_565230 (0x565230): the picture, a 2×2 red square per note of the world map (the known
         // areas, and the player's own notes when that option is on), a 5×5 yellow one on the area
         // learned last, a 3×3 green one on the party.
@@ -429,9 +429,9 @@ namespace Arcanum.Runtime.UI
                 Dot(MapPixelOf(a.TileX, a.TileY), 0, 2, NoteDot);
             }
             if (NotesEnabled)
-                foreach (MapNote note in _demo.WorldMapNotes.Notes)
+                foreach (MapNote note in _townMaps.WorldMapNotes.Notes)
                     Dot(new Vector2Int(note.X, note.Y), 0, 2, NoteDot);
-            int last = _demo ? _demo.LastKnownArea : 0;
+            int last = _areas?.LastKnown ?? 0;
             if (last != 0 && _model.Areas.TryGet(last, out Area place))
                 Dot(MapPixelOf(place.TileX, place.TileY), -1, 5, NewPlaceDot);
             Dot(PlayerMapPixel, 0, 3, PartyDot);
