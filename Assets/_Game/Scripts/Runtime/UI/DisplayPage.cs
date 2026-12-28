@@ -1,45 +1,67 @@
 using System.Collections.Generic;
+using ApanasikDI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace Arcanum.Runtime.UI
 {
-    /// <summary>
-    /// The Display page of the Options (not in the original game): a drop-down of the window sizes the
-    /// screen offers and a fullscreen box, both kept by <see cref="DisplaySettings"/>. See <c>MainMenuBuilder</c>.
-    /// </summary>
+    /// <summary>The Display page of the Options: the resolution and whether the game fills the screen
+    /// (<see cref="ScreenModes"/>), and below them the choices about the light, which are the window's. A
+    /// choice is applied at once. Where the screen has one mode only (a phone, a browser), the page has just
+    /// the light. Built by <c>MainMenuBuilder</c>.</summary>
     public sealed class DisplayPage : MonoBehaviour
     {
         [SerializeField] private TMP_Dropdown ResolutionChoice;
-        [SerializeField] private Toggle FullscreenToggle;
+        [SerializeField] private Toggle FullScreenToggle;
+        [Tooltip("What is hidden where the screen has only one mode.")]
+        [SerializeField] private GameObject[] ScreenModeParts;
 
-        private List<Vector2Int> _sizes = new List<Vector2Int>();
+        [Inject] private ScreenModes _modes;
+
+        private List<Vector2Int> _choices = new List<Vector2Int>();
+        private Vector2Int _shown;
+        private bool _isShownFull;
+
+        /// <summary>The page as shown, for probes: the resolutions, the chosen one in brackets, and the switch.</summary>
+        public string Describe()
+        {
+            var names = new List<string>();
+            for (int i = 0; i < ResolutionChoice.options.Count; i++)
+                names.Add(i == ResolutionChoice.value ? $"[{ResolutionChoice.options[i].text}]" : ResolutionChoice.options[i].text);
+            return $"full={FullScreenToggle.isOn} switching={_modes.IsSwitching} {string.Join(", ", names)}";
+        }
 
         private void Awake()
         {
-            if (ResolutionChoice) ResolutionChoice.onValueChanged.AddListener(_ => Apply());
-            if (FullscreenToggle) FullscreenToggle.onValueChanged.AddListener(_ => Apply());
+            foreach (GameObject part in ScreenModeParts) part.SetActive(ScreenModes.IsSupported);
+            ResolutionChoice.onValueChanged.AddListener(row => _modes.Apply(_choices[row], FullScreenToggle.isOn));
+            FullScreenToggle.onValueChanged.AddListener(isOn => _modes.Apply(_choices[ResolutionChoice.value], isOn));
         }
 
         private void OnEnable()
         {
-            if (!ResolutionChoice) return;
-            var current = new Vector2Int(Screen.width, Screen.height);
-            _sizes = DisplaySettings.Choices(Screen.resolutions, current);
-            var names = new List<string>();
-            foreach (Vector2Int size in _sizes) names.Add(DisplaySettings.Label(size));
-            ResolutionChoice.ClearOptions();
-            ResolutionChoice.AddOptions(names);
-            ResolutionChoice.SetValueWithoutNotify(_sizes.IndexOf(current));
-            if (FullscreenToggle) FullscreenToggle.SetIsOnWithoutNotify(Screen.fullScreen);
+            if (ScreenModes.IsSupported) Refresh();
         }
 
-        private void Apply()
+        // The screen can change from outside as well: the green button of a Mac's window, Alt+Enter on Windows.
+        private void Update()
         {
-            if (!ResolutionChoice || ResolutionChoice.value < 0 || ResolutionChoice.value >= _sizes.Count) return;
-            Vector2Int size = _sizes[ResolutionChoice.value];
-            DisplaySettings.Apply(size.x, size.y, FullscreenToggle && FullscreenToggle.isOn);
+            if (!ScreenModes.IsSupported || _modes.IsSwitching) return;
+            if (Screen.width != _shown.x || Screen.height != _shown.y || Screen.fullScreen != _isShownFull) Refresh();
+        }
+
+        private void Refresh()
+        {
+            _shown = new Vector2Int(Screen.width, Screen.height);
+            _isShownFull = Screen.fullScreen;
+            _choices = ScreenModes.Available();
+            Vector2Int native = ScreenModes.Native(_choices);
+            ResolutionChoice.ClearOptions();
+            ResolutionChoice.AddOptions(_choices.ConvertAll(size => $"{size.x} x {size.y}{(size == native ? " (full)" : "")}"));
+            ResolutionChoice.SetValueWithoutNotify(_choices.IndexOf(_shown));
+            ResolutionChoice.RefreshShownValue();
+            FullScreenToggle.SetIsOnWithoutNotify(_isShownFull);
         }
     }
 }

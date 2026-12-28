@@ -1,4 +1,5 @@
 using System.Text;
+using ApanasikDI;
 using TMPro;
 using Unity.Profiling;
 using UnityEngine;
@@ -11,11 +12,13 @@ namespace Arcanum.Runtime.UI
     /// Reads Unity's built-in render counters via <see cref="ProfilerRecorder"/> (works in the editor and
     /// development builds; release builds return 0) plus our own proxy: the count of active and on-screen
     /// <see cref="SpriteRenderer"/>s — today each unique-texture sprite is its own draw call, so this tracks
-    /// closely with batches. Auto-bootstraps; no scene wiring. Recounts sprites ~2×/sec (FindObjects isn't free).
+    /// closely with batches. Made by <see cref="GameApplication"/>. Recounts sprites ~2×/sec (FindObjects isn't free).
     /// The readout is a UGUI text built in code (<see cref="PlainUi"/>) — it adds its own batch to the count.
     /// </summary>
     public sealed class RenderStatsOverlay : MonoBehaviour
     {
+        [Inject] private Controls.InputMap _keys;
+
         private const int CanvasOrder = 1000; // over the game's interface and the other panels
         private const float RefreshInterval = 0.25f;
 
@@ -30,14 +33,6 @@ namespace Arcanum.Runtime.UI
         private GameObject _box;
         private TMP_Text _label;
         private float _refreshAt;
-
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        private static void Bootstrap()
-        {
-            var go = new GameObject(nameof(RenderStatsOverlay));
-            DontDestroyOnLoad(go);
-            go.AddComponent<RenderStatsOverlay>();
-        }
 
         private void OnEnable()
         {
@@ -58,7 +53,7 @@ namespace Arcanum.Runtime.UI
 
         private void Update()
         {
-            if (Controls.InputMap.Instance.DownGlobal(Controls.GameAction.ToggleRenderStats)) _visible = !_visible;
+            if (_keys.DownGlobal(Controls.GameAction.ToggleRenderStats)) _visible = !_visible;
             if (!_visible) return;
 
             _fpsAccum += Time.unscaledDeltaTime;

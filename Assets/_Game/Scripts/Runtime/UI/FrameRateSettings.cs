@@ -1,3 +1,4 @@
+using ApanasikDI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -13,14 +14,17 @@ namespace Arcanum.Runtime.UI
     ///
     /// The game's animation is fps-independent (sprite clips cycle at the art's baked fps, heartbeat/combat
     /// run on ms timers), so this knob only affects *render* smoothness — camera pan/zoom and input latency.
-    /// Self-bootstraps before the first scene loads (no scene wiring needed), persists the choice in
-    /// <see cref="PlayerPrefs"/>, and survives scene loads. Toggle the widget with the frame-rate action (F4).
+    /// Made by <see cref="GameApplication"/>, so it is there in every scene; keeps the choice in
+    /// <see cref="PlayerPrefs"/>. Toggle the widget with the frame-rate action (F4).
     /// </summary>
     public sealed class FrameRateSettings : MonoBehaviour
     {
+        [Inject] private Controls.InputMap _keys;
+
         private const string PrefKey = "arcanum.framerate.mode";
         private const int CanvasOrder = 1000; // over the game's interface and the other panels
         private const float Width = 116f, RowHeight = 22f, Pad = 6f;
+        private const double RateTolerance = 0.01; // a 59.94 Hz display is one of 60
 
         // mode, label, target fps (-1 = uncapped)
         private static readonly (FrameRateMode mode, string label, int cap)[] Modes =
@@ -33,6 +37,7 @@ namespace Arcanum.Runtime.UI
         private FrameRateMode _mode;
         private bool _expanded;
         private bool _visible = true;
+        private double _refreshRate; // of the display the cap was set for
 
         // rolling fps readout (unscaled so it's honest while paused)
         private float _accum;
@@ -44,17 +49,9 @@ namespace Arcanum.Runtime.UI
         private GameObject[] _choices;
         private TMP_Text[] _choiceCaptions;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        private static void Bootstrap()
-        {
-            var go = new GameObject(nameof(FrameRateSettings));
-            DontDestroyOnLoad(go);
-            go.AddComponent<FrameRateSettings>();
-        }
-
         private void Awake()
         {
-            _mode = (FrameRateMode)PlayerPrefs.GetInt(PrefKey, (int)FrameRateMode.Fps60);
+            _mode = (FrameRateMode)PlayerPrefs.GetInt(PrefKey, (int)DefaultMode);
             Apply(_mode);
         }
 
@@ -67,13 +64,28 @@ namespace Arcanum.Runtime.UI
             PlayerPrefs.Save();
         }
 
-        private static void Apply(FrameRateMode mode)
+        private void Apply(FrameRateMode mode)
         {
             // VSync is disabled so the explicit cap is honoured exactly: VSync forces the display's refresh,
             // which can only hit its own divisors (a 30 cap is unreachable on a 144Hz panel, 60 on 75Hz, …).
-            QualitySettings.vSyncCount = 0;
-            Application.targetFrameRate = CapFor(mode);
+            // On a Mac a frame for every refresh is shown evenly with VSync alone, and nothing shows 60
+            // evenly on 120 Hz: not every second refresh, not rendering every second frame
+            // (measured). The cap is set in both cases, it is ignored while VSync is on.
+            int cap = CapFor(mode);
+            _refreshRate = Screen.currentResolution.refreshRateRatio.value;
+            QualitySettings.vSyncCount = PacedByDisplay && IsEveryRefresh(cap, _refreshRate) ? 1 : 0;
+            Application.targetFrameRate = cap;
         }
+
+        private static bool PacedByDisplay => Application.platform == RuntimePlatform.OSXPlayer;
+
+        // Until the player chooses.
+        private static FrameRateMode DefaultMode => PacedByDisplay ? FrameRateMode.Unlimited : FrameRateMode.Fps60;
+
+        /// <summary>Whether a cap asks for a frame at every refresh of the display: there is none, or it is
+        /// the refresh rate itself.</summary>
+        public static bool IsEveryRefresh(int cap, double refreshRate)
+            => cap < 0 || (refreshRate > 0d && System.Math.Abs(cap / refreshRate - 1d) < RateTolerance);
 
         private static int CapFor(FrameRateMode mode)
         {
@@ -91,7 +103,7 @@ namespace Arcanum.Runtime.UI
 
         private void Update()
         {
-            if (Controls.InputMap.Instance.DownGlobal(Controls.GameAction.ToggleFrameRate)) _visible = !_visible;
+            if (_keys.DownGlobal(Controls.GameAction.ToggleFrameRate)) _visible = !_visible;
 
             _accum += Time.unscaledDeltaTime;
             _accumFrames++;
@@ -101,6 +113,8 @@ namespace Arcanum.Runtime.UI
                 _fps = _accumFrames / _accum;
                 _accum = 0f;
                 _accumFrames = 0;
+                // The window went to another display, or the display's own rate was changed.
+                if (PacedByDisplay && Screen.currentResolution.refreshRateRatio.value != _refreshRate) Apply(_mode);
             }
 
             if (_widget && _widget.activeSelf != _visible) _widget.SetActive(_visible);
