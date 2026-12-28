@@ -238,7 +238,7 @@ namespace Arcanum.Runtime.World
                     body.View.sprite = ArtId.Type(body.ArtId) is ArtId.TypeScenery or ArtId.TypeContainer
                         ? GetStateFrameSprite(path, ArtFrameOf(body))
                         : GetSprite(path);
-                    body.View.sortingOrder = (tile.x + tile.y) * 2 + 2;
+                    body.SortAt((tile.x + tile.y) * 2 + 2);
                     if (_material) body.View.sharedMaterial = _material;
                     if (body.Type != ObjectType.Container) TryAnimateSprite(body.View, path, tile.x, tile.y, body.SceneryFlags);
                 }
@@ -340,7 +340,7 @@ namespace Arcanum.Runtime.World
             if (scripted) scripted.WarpTo(tile);
             target.Tile = tile;
             target.transform.position = IsoProjection.TileToWorld(tile.x, tile.y, PixelsPerUnit);
-            if (target.View) target.View.sortingOrder = (tile.x + tile.y) * 2 + 2;
+            target.SortAt((tile.x + tile.y) * 2 + 2);
             _worldState?.Register(target);
             _worldState?.RegisterByOid(target);
         }
@@ -408,7 +408,7 @@ namespace Arcanum.Runtime.World
                         tile = candidate;
                     }
                     target.transform.position = position;
-                    if (target.View) target.View.sortingOrder = (tile.x + tile.y) * 2 + 2;
+                    target.SortAt((tile.x + tile.y) * 2 + 2);
                     yield return null;
                 }
             }
@@ -841,6 +841,7 @@ namespace Arcanum.Runtime.World
                 target.IsDead = false;
                 CancelBodyDecay(target);
                 target.ObjectFlags &= ~0x404u; // OF_FLAT | OF_NO_BLOCK
+                target.RefreshSortBand();
                 target.CritterFlags &= ~0x20;
                 critter.Stats.FatigueDamage = 10;
                 OnCritterLifeChange(target, run);

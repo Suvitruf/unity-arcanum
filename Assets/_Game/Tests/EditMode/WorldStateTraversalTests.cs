@@ -56,6 +56,65 @@ namespace Arcanum.Formats.Tests
             }
         }
 
+        [TestCase(true, 0u)]
+        [TestCase(false, 0x4u)]
+        public void DeadAndFlatObjectsSortUnderStandingOnesUntilTheyRise(bool dead, uint flags)
+        {
+            var obj = new GameObject("body").AddComponent<WorldObject>();
+            obj.View = obj.gameObject.AddComponent<SpriteRenderer>();
+            try
+            {
+                obj.IsDead = dead;
+                obj.ObjectFlags = flags;
+                obj.SortAt(42);
+                obj.RefreshSortBand();
+                Assert.That(obj.View.sortingOrder, Is.EqualTo(41 - 10000));
+                Assert.That(obj.PickDepth, Is.EqualTo(42));
+
+                obj.SortAt(44);
+                Assert.That(obj.View.sortingOrder, Is.EqualTo(43 - 10000));
+
+                obj.IsDead = false;
+                obj.ObjectFlags = 0;
+                obj.RefreshSortBand();
+                Assert.That(obj.View.sortingOrder, Is.EqualTo(44));
+            }
+            finally
+            {
+                Object.DestroyImmediate(obj.gameObject);
+            }
+        }
+
+        [Test]
+        public void BloodSortsUnderABodyOnlyFromItsOwnTileBackwards()
+        {
+            var body = new GameObject("body").AddComponent<WorldObject>();
+            var blood = new GameObject("blood").AddComponent<WorldObject>();
+            body.View = body.gameObject.AddComponent<SpriteRenderer>();
+            blood.View = blood.gameObject.AddComponent<SpriteRenderer>();
+            try
+            {
+                body.IsDead = true;
+                body.Tile = new Vector2Int(10, 10);
+                body.SortAt(42);
+                blood.PrototypeNumber = ArcanumSectorDemo.PoolOfBloodPrototype;
+                blood.Tile = body.Tile;
+                blood.SortAt(41);
+                blood.RefreshSortBand();
+                Assert.That(blood.View.sortingOrder, Is.LessThan(body.View.sortingOrder));
+                Assert.That(blood.PickDepth, Is.EqualTo(41));
+
+                blood.Tile = new Vector2Int(11, 10);
+                blood.SortAt(44);
+                Assert.That(blood.View.sortingOrder, Is.GreaterThan(body.View.sortingOrder));
+            }
+            finally
+            {
+                Object.DestroyImmediate(body.gameObject);
+                Object.DestroyImmediate(blood.gameObject);
+            }
+        }
+
         [Test]
         public void BatchedDeparturePreservesOrderAcrossTransfersAndReentry()
         {

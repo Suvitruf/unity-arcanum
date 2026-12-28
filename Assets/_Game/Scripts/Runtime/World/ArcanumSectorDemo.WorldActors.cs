@@ -283,6 +283,7 @@ namespace Arcanum.Runtime.World
                 body.Portrait = saved.Portrait;
                 body.Off = record.Off;
                 body.IsDead = record.Dead;
+                body.RefreshSortBand();
                 body.WaitUntilMs = record.WaitUntilMs;
                 body.DecayAtMs = record.DecayAtMs;
                 body.RestockAtMs = record.RestockAtMs;

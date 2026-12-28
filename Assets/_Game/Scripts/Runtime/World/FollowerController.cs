@@ -343,7 +343,7 @@ namespace Arcanum.Runtime.World
         private void Reposition()
         {
             transform.localPosition = IsoProjection.TileToWorld(_pos.x, _pos.y, _ppu);
-            if (_self.View) _self.View.sortingOrder = (CurrentTile().x + CurrentTile().y) * 2 + 1;
+            _self.SortAt((CurrentTile().x + CurrentTile().y) * 2 + 1);
         }
     }
 }

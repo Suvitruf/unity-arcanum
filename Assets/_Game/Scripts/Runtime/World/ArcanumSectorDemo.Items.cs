@@ -114,7 +114,7 @@ namespace Arcanum.Runtime.World
             if (!item.View) item.View = item.gameObject.AddComponent<SpriteRenderer>();
             if (_vfs != null) item.View.sprite = ReRenderObject(item);
             if (_material) item.View.sharedMaterial = _material;
-            item.View.sortingOrder = (tile.x + tile.y) * 2 + 1;
+            item.SortAt((tile.x + tile.y) * 2 + 1);
             item.View.enabled = !item.Off && (item.ObjectFlags & 0x100) == 0;
             item.gameObject.SetActive(!item.Off);
             _worldState?.Register(item);

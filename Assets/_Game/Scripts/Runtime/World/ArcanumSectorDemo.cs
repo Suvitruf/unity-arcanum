@@ -112,7 +112,7 @@ namespace Arcanum.Runtime.World
 
         private const float PixelsPerUnit = 100f;
         private const int SectorTiles = SectorTerrain.Size; // 64
-        private const int TerrainSortingOrder = -10000;     // batched terrain draws behind all objects/roofs
+        private const int TerrainSortingOrder = -20000;     // batched terrain draws behind all objects/roofs
         private const int OF_NoBlock = 0x400;               // OBJ_F_FLAGS bit: object doesn't block movement
         private const int OF_Off = 0x2;                     // OBJ_F_FLAGS bit: object is switched off (hidden)
         private const int OF_Invulnerable = 0x400000;       // OBJ_F_FLAGS bit: damage-immune (obj_flags.h:33)
@@ -4869,7 +4869,7 @@ namespace Arcanum.Runtime.World
             {
                 // The delta moved it — a corpse rests where it fell, a follower holds its spot.
                 sr.transform.position = IsoProjection.TileToWorld(wo.Tile.x, wo.Tile.y, PixelsPerUnit);
-                sr.sortingOrder = (wo.Tile.x + wo.Tile.y) * 2 + 1; // the moving-critter sort convention
+                wo.SortAt((wo.Tile.x + wo.Tile.y) * 2 + 1); // the moving-critter sort convention
             }
 
             _worldState.Register(wo);
@@ -4910,6 +4910,7 @@ namespace Arcanum.Runtime.World
             // reload match (documentation_unity/saves.md). (Off objects still TICK heartbeats — that's how authored-off
             // NPCs reveal themselves; see TickObjectHeartbeats.)
             if (wo.Off && wo.gameObject.activeSelf) wo.gameObject.SetActive(false);
+            wo.RefreshSortBand();
         }
 
         // Does this body duplicate a follower already in the party (same OID, or same unique OBJ_F_NAME)? A
@@ -5866,6 +5867,7 @@ namespace Arcanum.Runtime.World
         {
             if (_playerObject == null || _playerObject.IsDead) return;
             _playerObject.IsDead = true;
+            _playerObject.RefreshSortBand();
             NotifyWornItems(_playerObject, killer, CombatScriptCallbacks.ParentDying);
             DropCombatMode();
             Combat.Leave(LocalCritter);
@@ -5988,6 +5990,7 @@ namespace Arcanum.Runtime.World
             if (!critter) return;
             DetachDeadFollower(critter);
             critter.IsDead = true;
+            critter.RefreshSortBand();
             Combat.Leave(critter.Critter);
             ReturnToSector(critter); // combat reparented it to the demo root — put the corpse back under its
                                      // sector so unload/teardown destroys it (else it leaks across maps)
@@ -6387,6 +6390,7 @@ namespace Arcanum.Runtime.World
             wo.InventorySource = proto.InventorySource ?? 0;
             wo.View = sr;
             wo.ReRender = ReRenderObject;
+            wo.RefreshSortBand();
             _worldState.Register(wo);
             TrackSceneryFire(wo);
             // sub_442260 (object.c:4291): whatever is made at run time and names an inventory set gets
