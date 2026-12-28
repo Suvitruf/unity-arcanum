@@ -74,6 +74,26 @@ namespace Arcanum.Formats.Database
             return archive;
         }
 
+        private const int MaxPatches = 10; // GAMELIB_MAX_PATCH_COUNT
+
+        /// <summary>Mounts a module's archive with its patches over it, <c>&lt;module&gt;.patch0</c> to
+        /// <c>.patch9</c>, the last one on top (gamelib_mod_load, gamelib.c:1854-1875). They lie beside the
+        /// archive, in whatever case; <paramref name="locate"/> finds one that does not (an upload).</summary>
+        public void MountModule(string path, Func<string, string> locate = null)
+        {
+            string folder = Path.GetDirectoryName(path), module = Path.GetFileNameWithoutExtension(path);
+            var beside = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+                foreach (string file in Directory.EnumerateFiles(folder)) beside[Path.GetFileName(file)] = file;
+            for (int i = MaxPatches - 1; i >= 0; i--)
+            {
+                string name = $"{module}.PATCH{i}";
+                string patch = beside.TryGetValue(name, out string found) ? found : locate?.Invoke("modules/" + name);
+                if (!string.IsNullOrEmpty(patch)) MountFile(patch);
+            }
+            MountFile(path);
+        }
+
         /// <summary>
         /// Adds a loose-file directory whose contents override the archives: a file at
         /// <c>&lt;root&gt;/&lt;virtualPath&gt;</c> shadows that same path in any mounted archive. This is the
@@ -166,6 +186,11 @@ namespace Arcanum.Formats.Database
             }
             return archive.ReadAllBytes(entry);
         }
+
+        /// <summary>A file to be read bit by bit: a loose one from the disk, so that a film of forty megabytes does not
+        /// have to be held, and one of an archive from the memory. The caller closes it.</summary>
+        public Stream OpenRead(string virtualPath)
+            => TryLooseFile(virtualPath, out string loosePath) ? File.OpenRead(loosePath) : new MemoryStream(ReadAllBytes(virtualPath), false);
 
         /// <summary>Warm selected archive payloads in file order after mounting. Readers see
         /// one complete snapshot. A loose override is always checked first, even after warming.</summary>

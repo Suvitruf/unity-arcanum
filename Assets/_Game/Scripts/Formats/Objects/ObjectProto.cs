@@ -76,6 +76,15 @@ namespace Arcanum.Formats.Objects
         public uint? LightAid { get; }
         public uint? LightFlags { get; internal set; }
 
+        /// <summary>How the picture is laid over what is behind it, how much is left of it and its size, see
+        /// <see cref="ObjectInstance.BlitFlags"/>.</summary>
+        public uint? BlitFlags { get; internal set; }
+        public int? BlitAlpha { get; internal set; }
+        public int? BlitScale { get; internal set; }
+
+        /// <summary>The picture of the shadow under a creature (<c>OBJ_F_SHADOW</c>).</summary>
+        public uint? ShadowAid { get; internal set; }
+
         public int? LightColor { get; }
 
         /// <summary><c>OBJ_F_SCENERY_FLAGS</c> (<c>OSCF_*</c>); null unless a scenery prototype that sets it.</summary>
@@ -164,6 +173,12 @@ namespace Arcanum.Formats.Objects
 
         public int? ItemDiscipline { get; internal set; }
 
+        /// <summary>The name of the item while it is not identified, and the line of item_effect.mes that says what
+        /// it does (see the instance reader).</summary>
+        public int? ItemDescriptionUnknown { get; internal set; }
+
+        public int? ItemDescriptionEffects { get; internal set; }
+
         /// <summary>Spell a usable magic item casts + its charge store (<c>OBJ_F_ITEM_SPELL_1</c> /
         /// <c>OBJ_F_ITEM_SPELL_MANA_STORE</c>); null if unset.</summary>
         public int? ItemSpell { get; internal set; }
@@ -233,6 +248,7 @@ namespace Arcanum.Formats.Objects
         public int? CritterFlags { get; internal set; }
 
         public int? CritterFlags2 { get; internal set; }
+        public int? CritHitChart { get; internal set; }
         public int? Portrait { get; internal set; }
         public string PlayerName { get; internal set; }
         public int? Background { get; internal set; }
@@ -244,6 +260,9 @@ namespace Arcanum.Formats.Objects
         /// <summary><c>OBJ_F_NPC_FACTION</c> — the prototype's faction; null for non-NPCs.</summary>
         public int? Faction { get; internal set; }
 
+        /// <summary><c>OBJ_F_WALL_FLAGS</c> (<c>OWAF_*</c>) of a wall prototype; null if unset.</summary>
+        public int? WallFlags { get; internal set; }
+
         /// <summary>Lock/key for a portal or container prototype, and a key prototype's id; null if unset.</summary>
         public int? PortalFlags { get; internal set; }
 
@@ -251,6 +270,7 @@ namespace Arcanum.Formats.Objects
 
         /// <summary><c>OBJ_F_TRAP_FLAGS</c>; null when inherited/unavailable.</summary>
         public int? TrapFlags { get; internal set; }
+        public int? TrapDifficulty { get; internal set; }
         public uint? DestroyedArtId { get; internal set; }
         public int? SceneryRespawnDelay { get; internal set; }
         public int? LockDifficulty { get; internal set; }
@@ -305,11 +325,24 @@ namespace Arcanum.Formats.Objects
         private const int ObjectFileVersion = 119;
         private const int ObjectOidNumberOffset = 0x24; // object_oid.d.a (OID_TYPE_A)
 
-        public static bool TryReadInfo(byte[] proto, out ObjectProtoInfo info)
+        public static bool TryReadInfo(byte[] proto, out ObjectProtoInfo info) => TryReadInfo(proto, out info, out _);
+
+        /// <param name="error">Why it cannot be read, or null.</param>
+        public static bool TryReadInfo(byte[] proto, out ObjectProtoInfo info, out System.Exception error)
         {
             info = null;
-            if (proto == null || proto.Length < 0x40) return false;
-            if (ReadInt(proto, 0) != ObjectFileVersion) return false;
+            error = null;
+            if (proto == null || proto.Length < 0x40)
+            {
+                error = new InvalidDataException($"a prototype has at least 64 bytes, not {proto?.Length ?? 0}");
+                return false;
+            }
+
+            if (ReadInt(proto, 0) != ObjectFileVersion)
+            {
+                error = new InvalidDataException($"version {ReadInt(proto, 0)} instead of {ObjectFileVersion}");
+                return false;
+            }
 
             // A .pro is an object record without the instance-only num_fields; the field engine
             // walks it for every type (gives art id + description id), where the old fixed-offset
@@ -325,6 +358,10 @@ namespace Arcanum.Formats.Objects
                     {
                         ScriptAttachments = p.ScriptAttachments,
                         LightFlags = p.LightFlags,
+                        ShadowAid = p.ShadowAid,
+                        BlitFlags = p.BlitFlags,
+                        BlitAlpha = p.BlitAlpha,
+                        BlitScale = p.BlitScale,
                         ReactionBase = p.ReactionBase,
                         RetailPriceMultiplier = p.RetailPriceMultiplier,
                         BuyObjectScriptNum = p.BuyObjectScriptNum,
@@ -352,6 +389,8 @@ namespace Arcanum.Formats.Objects
                         MagicWeightAdjustment = p.MagicWeightAdjustment,
                         ItemComplexity = p.ItemComplexity,
                         ItemDiscipline = p.ItemDiscipline,
+                        ItemDescriptionUnknown = p.ItemDescriptionUnknown,
+                        ItemDescriptionEffects = p.ItemDescriptionEffects,
                         ItemSpell = p.ItemSpell,
                         AdditionalItemSpells = p.AdditionalItemSpells,
                         ItemAiAction = p.ItemAiAction,
@@ -392,15 +431,18 @@ namespace Arcanum.Formats.Objects
                         GoldQuantity = p.GoldQuantity,
                         CritterFlags = p.CritterFlags,
                         CritterFlags2 = p.CritterFlags2,
+                        CritHitChart = p.CritHitChart,
                         Portrait = p.Portrait,
                         PlayerName = p.PlayerName,
                         Background = p.Background,
                         BackgroundText = p.BackgroundText,
                         DescriptionUnknown = p.DescriptionUnknown,
                         Faction = p.Faction,
+                        WallFlags = p.WallFlags,
                         PortalFlags = p.PortalFlags,
                         ContainerFlags = p.ContainerFlags,
                         TrapFlags = p.TrapFlags,
+                        TrapDifficulty = p.TrapDifficulty,
                         DestroyedArtId = p.DestroyedArtId,
                         SceneryRespawnDelay = p.SceneryRespawnDelay,
                         LockDifficulty = p.LockDifficulty,
@@ -416,7 +458,11 @@ namespace Arcanum.Formats.Objects
                     };
                 return true;
             }
-            catch { return false; }
+            catch (System.Exception e)
+            {
+                error = e;
+                return false;
+            }
         }
 
         private static int ReadInt(byte[] b, int o) =>
@@ -434,9 +480,13 @@ namespace Arcanum.Formats.Objects
         private readonly Dictionary<int, string> _pathByNumber = new Dictionary<int, string>();
         private readonly Dictionary<int, ObjectProtoInfo> _cache = new Dictionary<int, ObjectProtoInfo>();
 
-        public ProtoLibrary(string protoDir)
+        private readonly System.Action<string, System.Exception> _onUnreadable;
+
+        /// <param name="onUnreadable">Told once of each prototype that cannot be read: its file and what is wrong.</param>
+        public ProtoLibrary(string protoDir, System.Action<string, System.Exception> onUnreadable = null)
         {
             _protoDir = protoDir;
+            _onUnreadable = onUnreadable;
             if (Directory.Exists(protoDir))
             {
                 foreach (string path in Directory.EnumerateFiles(protoDir, "*.pro"))
@@ -460,7 +510,10 @@ namespace Arcanum.Formats.Objects
             if (_cache.TryGetValue(protoNumber, out var cached)) return cached;
             ObjectProtoInfo info = null;
             if (_pathByNumber.TryGetValue(protoNumber, out string path))
-                ObjectProtoReader.TryReadInfo(File.ReadAllBytes(path), out info);
+            {
+                if (!ObjectProtoReader.TryReadInfo(File.ReadAllBytes(path), out info, out System.Exception error)) _onUnreadable?.Invoke(path, error);
+            }
+
             _cache[protoNumber] = info;
             return info;
         }

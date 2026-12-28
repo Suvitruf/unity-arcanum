@@ -76,7 +76,9 @@ namespace Arcanum.Formats.Tests
                 Assert.That(GameDataManifest.CountIn(Path.Combine(install, "modules")), Is.EqualTo(1), "a flat Arcanum.dat is the module archive");
                 Assert.That(GameDataManifest.CountIn(Path.Combine(root, "nowhere")), Is.EqualTo(0));
                 Assert.That(GameDataManifest.CountIn(""), Is.EqualTo(0));
-                Assert.That(GameDataManifest.Count, Is.EqualTo(5));
+                File.WriteAllBytes(Path.Combine(install, "modules", "Arcanum.PATCH0"), new byte[1]);
+                Assert.That(GameDataManifest.CountIn(root), Is.EqualTo(4), "the patch of the module counts");
+                Assert.That(GameDataManifest.Count, Is.EqualTo(6));
             }
             finally
             {

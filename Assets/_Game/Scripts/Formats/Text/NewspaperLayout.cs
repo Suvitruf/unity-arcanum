@@ -77,16 +77,16 @@ namespace Arcanum.Formats.Text
         {
             if (mes == null || fonts == null) return;
             foreach (Element element in vendigroth ? Vendigroth : Tarantian)
-                DrawElement(Text(mes, element.Key), element, fonts, sink);
+                DrawElement(mes.Get(element.Key), element, fonts, sink);
 
-            string headline = Text(mes, start);
+            string headline = mes.Get(start);
             if (headline != null)
             {
                 string body = WrittenText.ParsePrefix(headline, out int font, out bool centered);
                 DrawParagraph(body, 0, font, centered, Rects[0], fonts, sink, out _);
             }
 
-            string raw = Text(mes, start + 1);
+            string raw = mes.Get(start + 1);
             if (raw == null) return; // no article: no fillers either
 
             int column = 1;
@@ -97,14 +97,14 @@ namespace Arcanum.Formats.Text
                 if (!Pour(raw, ref column, ref rect, fonts, sink)) return;
                 key++;
                 if (key >= start + WrittenText.MaxEntries) break;
-                raw = Text(mes, key);
+                raw = mes.Get(key);
                 if (raw == null) break;
             }
 
             // The stock articles: always the same ones for a given paper, cycling until the page is full.
             int fillers = mes.CountInRange(FirstFiller, LastFiller);
             key = WrittenText.FirstFillerKey(start, fillers);
-            raw = Text(mes, key);
+            raw = mes.Get(key);
             // The engine loops until the last column overflows; the cap only guards against text that
             // takes no room at all (an unbreakable word measures 0).
             for (int guard = 0; raw != null && guard < MaxFillerParagraphs; guard++)
@@ -112,7 +112,7 @@ namespace Arcanum.Formats.Text
                 if (!Pour(raw, ref column, ref rect, fonts, sink)) return;
                 key++;
                 if (key >= fillers + FirstFiller) key = FirstFiller;
-                raw = Text(mes, key);
+                raw = mes.Get(key);
             }
         }
 
@@ -154,13 +154,6 @@ namespace Arcanum.Formats.Text
                 : element.Align == Align.Right ? element.X - width : element.X;
             TigFontLayout.Write(font, text, 0, text.Length, x, element.Y, width, height, false,
                 (ch, gx, gy) => sink?.Invoke(element.Font, ch, gx, gy));
-        }
-
-        // The engine reads message files in text mode: it never sees a carriage return.
-        private static string Text(MesFile mes, int key)
-        {
-            string text = mes.Get(key);
-            return text != null && text.IndexOf('\r') >= 0 ? text.Replace("\r", string.Empty) : text;
         }
     }
 }

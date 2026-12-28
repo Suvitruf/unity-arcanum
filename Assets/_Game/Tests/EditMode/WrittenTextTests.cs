@@ -16,11 +16,18 @@ namespace Arcanum.Formats.Tests
             Assert.That(centered, Is.False);
             Assert.That(body, Is.EqualTo("\tMay 11, 1823"));
 
-            // gameplaque style: "28c\r\n…" — the single skipped char here is the '\r'.
-            body = WrittenText.ParsePrefix("28c\r\nOffer to him", out font, out centered);
+            // gameplaque style: "28c\r\n…" — the single skipped char here is the end of the line.
+            body = WrittenText.ParsePrefix(MesReader.Read("{1000}{28c\r\nOffer to him}").Get(1000), out font, out centered);
             Assert.That(font, Is.EqualTo(28));
             Assert.That(centered, Is.True);
-            Assert.That(body, Is.EqualTo("\nOffer to him"));
+            Assert.That(body, Is.EqualTo("Offer to him"));
+
+            // gamebook 1380: nothing between the prefix and the title.
+            body = WrittenText.ParsePrefix("37cThe Journal", out font, out centered);
+            Assert.That(font, Is.EqualTo(37));
+            Assert.That(centered, Is.True);
+            Assert.That(body, Is.EqualTo("The Journal"));
+            Assert.That(WrittenText.ParsePrefix("37c", out font, out centered), Is.Empty);
 
             // No leading digits = raw text (notes/telegrams) — untouched.
             body = WrittenText.ParsePrefix("My dearest Raven,", out font, out centered);

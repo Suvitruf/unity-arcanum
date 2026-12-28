@@ -77,5 +77,15 @@ namespace Arcanum.Formats.Text
 
             return new MesFile(merged);
         }
+
+        /// <summary>The entries whose key falls within <c>[lo, hi]</c> inclusive, in the order of the file.</summary>
+        public MesFile Within(int lo, int hi)
+        {
+            var kept = new List<KeyValuePair<int, string>>();
+            foreach (var e in _entries)
+                if (e.Key >= lo && e.Key <= hi)
+                    kept.Add(e);
+            return new MesFile(kept);
+        }
     }
 }

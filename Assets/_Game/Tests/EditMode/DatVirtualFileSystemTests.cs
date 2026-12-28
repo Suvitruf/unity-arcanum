@@ -64,6 +64,26 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void AModuleIsMountedUnderItsPatches()
+        {
+            string At(string name, params (string, string)[] files)
+            {
+                string path = Path.Combine(_tmp, name);
+                File.WriteAllBytes(path, PlainArchive(files));
+                return path;
+            }
+            string module = At("Arcanum.dat", ("a", "module"), ("b", "module"), ("c", "module"));
+            At("arcanum.Patch0", ("a", "patch0"), ("b", "patch0"));
+            At("Arcanum.PATCH10", ("c", "patch10")); // the engine looks for ten, 0 to 9
+            At("Vormantown.PATCH1", ("c", "another module"));
+            string elsewhere = At("upload", ("b", "patch3"));
+
+            using var vfs = new DatVirtualFileSystem();
+            vfs.MountModule(module, name => name == "modules/Arcanum.PATCH3" ? elsewhere : null);
+            CollectionAssert.AreEqual(new[] { "patch0", "patch3", "module" }, new[] { "a", "b", "c" }.Select(file => Text(vfs.ReadAllBytes(file))));
+        }
+
+        [Test]
         public void LooseFileOverridesArchive()
         {
             using var vfs = new DatVirtualFileSystem();

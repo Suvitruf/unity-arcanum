@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.RegularExpressions;
 using Arcanum.Runtime; // GameDataLocator's legacy namespace (it lives in this assembly)
 using UnityEngine;
 
@@ -19,9 +20,9 @@ namespace Arcanum.World
         /// boot stops on it).</summary>
         public static readonly string[] Required = { "arcanum1.dat", "arcanum2.dat", "modules/Arcanum.dat" };
 
-        /// <summary>Wanted for a complete game (the patch archives: portraits, descriptions, fixes) but
-        /// bootable without.</summary>
-        public static readonly string[] Optional = { "arcanum3.dat", "arcanum4.dat" };
+        /// <summary>Wanted for a complete game (the patch archives: portraits, descriptions, fixes, and the
+        /// patch of the module: its objects and encounters) but bootable without.</summary>
+        public static readonly string[] Optional = { "arcanum3.dat", "arcanum4.dat", "modules/Arcanum.PATCH0" };
 
         /// <summary>Every required archive is found and can be opened.</summary>
         public static bool AllRequiredReadable
@@ -195,7 +196,8 @@ namespace Arcanum.World
         /// or holds no archive.</summary>
         public static bool UseFolder(string input, out string problem)
         {
-            string dir = (input ?? "").Trim().Trim('"');
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string dir = CleanPath(input, home, Path.DirectorySeparatorChar == '/');
             problem = null;
             if (!Directory.Exists(dir))
             {
@@ -212,6 +214,21 @@ namespace Arcanum.World
             PlayerPrefs.SetString(ChosenRootPref, dir);
             PlayerPrefs.Save();
             return true;
+        }
+
+        /// <summary>The folder a player meant by what they typed or pasted: without the quotes around it,
+        /// with <c>~</c> for the home folder, and, where a backslash is no separator
+        /// (<paramref name="isUnix"/>), without the ones a terminal puts before spaces and brackets.</summary>
+        public static string CleanPath(string input, string home, bool isUnix)
+        {
+            string path = (input ?? "").Trim();
+            bool isQuoted = path.Length > 1 && path[0] == path[path.Length - 1] && (path[0] == '"' || path[0] == '\'');
+            if (isQuoted) path = path.Substring(1, path.Length - 2);
+            else path = path.Trim('"');
+            if (!isUnix) return path;
+            if (!isQuoted) path = Regex.Replace(path, @"\\(.)", "$1");
+            bool isHome = path == "~" || path.StartsWith("~/", StringComparison.Ordinal);
+            return isHome && !string.IsNullOrEmpty(home) ? home + path.Substring(1) : path;
         }
 
         /// <summary>Re-apply the persisted folder choice (call once at boot, before the first Find).</summary>
@@ -234,9 +251,14 @@ namespace Arcanum.World
     /// common install paths; the user can type/paste their install folder, persisted for next runs.</summary>
     public sealed class DesktopGameDataProvider : IGameDataProvider
     {
+        private static bool IsMac
+            => Application.platform == RuntimePlatform.OSXPlayer || Application.platform == RuntimePlatform.OSXEditor;
+
         public string Instructions =>
             "The game reads your own Arcanum install. If nothing was auto-detected, paste the path to the " +
-            "folder that contains the .dat files (e.g. C:\\Games\\Arcanum or the Steam/GOG install dir) and Apply.";
+            "folder that contains the .dat files (e.g. " +
+            (IsMac ? "~/Games/Arcanum, copied from a Windows install" : "C:\\Games\\Arcanum or the Steam/GOG install dir") +
+            ") and Apply.";
 
         public string PickLabel => "Apply folder";
         public bool UsesPathInput => true;
@@ -250,7 +272,9 @@ namespace Arcanum.World
                 if (!string.IsNullOrEmpty(home)) roots.Add(home);
                 try
                 {
-                    roots.AddRange(Directory.GetLogicalDrives());
+                    // On a Mac the "logical drives" are every mount of the system, /dev and the hidden
+                    // parts of its disk among them; the disks a player knows are the ones in /Volumes.
+                    roots.AddRange(IsMac ? Directory.GetDirectories("/Volumes") : Directory.GetLogicalDrives());
                 }
                 catch (Exception)
                 {

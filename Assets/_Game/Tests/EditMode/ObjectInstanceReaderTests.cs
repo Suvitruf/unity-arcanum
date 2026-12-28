@@ -35,6 +35,28 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(record.Length, offset);
         }
 
+        [Test]
+        public void ReadsHowThePictureIsLaidDown()
+        {
+            int offset = 0;
+            byte[] record = BuildInstance(ObjectType.Npc, (9, 0x100), (11, 95), (12, 50));
+            var obj = ObjectInstanceReader.Read(record, ref offset);
+            Assert.AreEqual(0x100u, obj.BlitFlags);
+            Assert.AreEqual(95, obj.BlitAlpha);
+            Assert.AreEqual(50, obj.BlitScale);
+            Assert.AreEqual(record.Length, offset);
+            offset = 0;
+            Assert.IsNull(ObjectInstanceReader.Read(BuildInstance(ObjectType.Npc), ref offset).BlitScale);
+        }
+
+        [Test]
+        public void ReadsHowHardATrapIs()
+        {
+            int offset = 0;
+            var trap = ObjectInstanceReader.Read(BuildInstance(ObjectType.Trap, (307, 1), (308, 40)), ref offset);
+            Assert.AreEqual(new int?[] { 1, 40 }, new[] { trap.TrapFlags, trap.TrapDifficulty });
+        }
+
         [TestCase(ObjectType.Portal, 49, 42)]
         [TestCase(ObjectType.Portal, 49, 0)]
         [TestCase(ObjectType.Container, 62, -1)]

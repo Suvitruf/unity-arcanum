@@ -70,6 +70,15 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void WithinKeepsTheRangeInOrder()
+        {
+            MesFile kept = MesReader.Read("{60}{d}{49}{c}{0}{a}{50}{x}").Within(0, 49);
+
+            Assert.AreEqual(new[] { 49, 0 }, new[] { kept.Entries[0].Key, kept.Entries[1].Key });
+            Assert.AreEqual(2, kept.Count);
+        }
+
+        [Test]
         public void MergedWithNullOverlayIsCopy()
         {
             var baseMes = Mes((1, "a"));

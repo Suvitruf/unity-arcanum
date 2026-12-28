@@ -19,8 +19,8 @@ namespace Arcanum.Formats.Text
     /// of mes entries <c>[start, start + 10)</c> — <c>OBJ_F_WRITTEN_TEXT_END_LINE</c> exists in the field
     /// table but is never read; the cap is a hard <c>TEN</c> (written_ui.c:22) and a missing entry ends
     /// the run early. BOOK / NEWSPAPER / PLAQUE lines carry a prefix "<c>&lt;font&gt;&lt;c|l&gt; </c>"
-    /// (interface-art font number, then <c>c</c>/<c>C</c> = centered, then ONE skipped character —
-    /// <c>written_ui_parse</c>, written_ui.c:1115); NOTE and TELEGRAM lines are raw text.
+    /// (interface-art font number, then <c>c</c>/<c>C</c> = centered, then one blank or end of line, if there
+    /// is one — <c>written_ui_parse</c>, 0x56C9F0); NOTE and TELEGRAM lines are raw text.
     /// </summary>
     public static class WrittenText
     {
@@ -39,8 +39,8 @@ namespace Arcanum.Formats.Text
             if (i == 0) return raw; // no prefix — NOTE/TELEGRAM raw text
             if (i < raw.Length && (raw[i] == 'c' || raw[i] == 'C')) centered = true;
             if (i < raw.Length) i++; // the justification character
-            if (i < raw.Length) i++; // exactly ONE separator character is skipped (usually a space)
-            return raw.Substring(System.Math.Min(i, raw.Length));
+            if (i < raw.Length && (raw[i] == ' ' || (raw[i] >= '\t' && raw[i] <= '\r'))) i++; // isspace: "37cThe Journal" has none
+            return raw.Substring(i);
         }
 
         /// <summary>The consecutive entries <c>[start, start + 10)</c>, stopping at the first miss.</summary>
@@ -78,7 +78,7 @@ namespace Arcanum.Formats.Text
         {
             string raw = mes?.Get(num);
             if (raw == null) return string.Empty;
-            return ParsePrefix(raw, out _, out _).Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
+            return ParsePrefix(raw, out _, out _).Replace('\n', ' ');
         }
     }
 }

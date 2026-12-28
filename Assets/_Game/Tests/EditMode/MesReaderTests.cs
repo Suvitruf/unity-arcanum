@@ -35,6 +35,14 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void AnEndOfLineIsOneCharacterWhateverTheFileHolds()
+        {
+            var mes = MesReader.Read(System.Text.Encoding.ASCII.GetBytes("{1}{one\r\ntwo\nthree\rfour}\r\n{2}{next}"));
+            Assert.That(mes.Get(1), Is.EqualTo("one\ntwo\nthree\rfour"));
+            Assert.That(mes.Get(2), Is.EqualTo("next"));
+        }
+
+        [Test]
         public void HandlesEmptyValue()
         {
             var mes = MesReader.Read("{5}{}");

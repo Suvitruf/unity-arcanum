@@ -13,6 +13,10 @@ namespace Arcanum.Formats.Objects
         public int MagicHitAdjustment;
         public int MagicCritHitChance;
         public int MagicCritMissChance;
+        public int CritHitChart;        // OBJ_F_WEAPON_CRIT_HIT_CHART (CRIT_HIT_TYPE_*)
+        public int CritMissChart;       // OBJ_F_WEAPON_CRIT_MISS_CHART (CRIT_MISS_TYPE_*)
+        public int MagicCritHitEffect;  // severity of a critical hit
+        public int MagicCritMissEffect; // severity of a critical miss
         public int MagicSpeedAdjustment;
         public int MagicRangeAdjustment;
         public readonly int[] MagicDamageAdjustment = new int[DamageTypeCount];
@@ -59,13 +63,13 @@ namespace Arcanum.Formats.Objects
         public int OffsetY { get; }
 
         /// <summary>Display-name id (<c>OBJ_F_DESCRIPTION</c>) into description.mes, or null if inherited from the prototype.</summary>
-        public int? Description { get; }
+        public int? Description { get; internal set; }
 
         /// <summary>Object flags (<c>OBJ_F_FLAGS</c>, the <c>OF_*</c> bitset), or null if inherited from the prototype.</summary>
-        public int? Flags { get; }
+        public int? Flags { get; internal set; }
 
         /// <summary>Dialog number from the NPC's scripts (<c>SAP_DIALOG</c>, else <c>SAP_DIALOG_OVERRIDE</c>); 0 = none.</summary>
-        public int DialogNum { get; }
+        public int DialogNum { get; internal set; }
 
         /// <summary>The <c>SAP_USE</c> script number from <c>OBJ_F_SCRIPTS</c> — the script that runs when this
         /// object is used/clicked (door teleporters, levers); 0 = none.</summary>
@@ -229,6 +233,12 @@ namespace Arcanum.Formats.Objects
 
         public int? ItemDiscipline { get; internal set; }
 
+        /// <summary><c>OBJ_F_ITEM_DESCRIPTION_UNKNOWN</c>: the name of the item while it is not identified.</summary>
+        public int? ItemDescriptionUnknown { get; internal set; }
+
+        /// <summary><c>OBJ_F_ITEM_DESCRIPTION_EFFECTS</c>: the line of item_effect.mes that says what the item does.</summary>
+        public int? ItemDescriptionEffects { get; internal set; }
+
         /// <summary>Spell a usable magic item casts (<c>OBJ_F_ITEM_SPELL_1</c>; 10000 = none) and its charge
         /// store (<c>OBJ_F_ITEM_SPELL_MANA_STORE</c>: one per use, negative = infinite); null if unset.</summary>
         public int? ItemSpell { get; internal set; }
@@ -307,6 +317,9 @@ namespace Arcanum.Formats.Objects
 
         public int? CritterFlags2 { get; internal set; }
 
+        /// <summary>For critters, <c>OBJ_F_CRITTER_CRIT_HIT_CHART</c> — the body the critical tables see.</summary>
+        public int? CritHitChart { get; internal set; }
+
         /// <summary>For critters, <c>OBJ_F_CRITTER_PORTRAIT</c> — the portrait id; null if unset.</summary>
         public int? Portrait { get; internal set; }
         public string PlayerName { get; internal set; }
@@ -321,6 +334,9 @@ namespace Arcanum.Formats.Objects
         /// <summary>For NPCs, <c>OBJ_F_NPC_FACTION</c> — the faction number (drives who's hostile to whom); null if unset.</summary>
         public int? Faction { get; internal set; }
 
+        /// <summary><c>OBJ_F_WALL_FLAGS</c> (<c>OWAF_*</c>); null if unset.</summary>
+        public int? WallFlags { get; internal set; }
+
         /// <summary>Lock state for a portal (<c>OPF_*</c>) or container (<c>OCOF_*</c>); null if unset.</summary>
         public int? PortalFlags { get; internal set; }
 
@@ -328,6 +344,9 @@ namespace Arcanum.Formats.Objects
 
         /// <summary><c>OBJ_F_TRAP_FLAGS</c>; bit 0 is the native busted-state query.</summary>
         public int? TrapFlags { get; internal set; }
+
+        /// <summary><c>OBJ_F_TRAP_DIFFICULTY</c>: what a trap on the ground adds to the skill of who disarms it.</summary>
+        public int? TrapDifficulty { get; internal set; }
         public uint? DestroyedArtId { get; internal set; }
         public int? SceneryRespawnDelay { get; internal set; }
 
@@ -345,6 +364,15 @@ namespace Arcanum.Formats.Objects
 
         public int? TextStartLine { get; internal set; }
         public int? TextEndLine { get; internal set; }
+
+        /// <summary>How the picture is laid over what is behind it (<c>OBJ_F_BLIT_FLAGS</c>, <c>TIG_ART_BLT_*</c>), how much is
+        /// left of one that is seen through (<c>OBJ_F_BLIT_ALPHA</c>, of 255) and its size in percent (<c>OBJ_F_BLIT_SCALE</c>).</summary>
+        public uint? BlitFlags { get; internal set; }
+        public int? BlitAlpha { get; internal set; }
+        public int? BlitScale { get; internal set; }
+
+        /// <summary>The picture of the shadow under a creature (<c>OBJ_F_SHADOW</c>); all ones for none.</summary>
+        public uint? ShadowAid { get; internal set; }
 
         /// <summary>Light this object emits (<c>OBJ_F_LIGHT_AID</c>); null/0 if it isn't a light source.</summary>
         public uint? LightAid { get; internal set; }
@@ -410,6 +438,10 @@ namespace Arcanum.Formats.Objects
         public const int ObjectFileVersion = 119;
         private const int OidSize = 24;                      // sizeof(ObjectID)
         private const int OidNumberOffset = 8;               // ObjectID.d.a
+        private const int F_SHADOW = 5;                      // OBJ_F_SHADOW (INT32 art id)
+        private const int F_BLIT_FLAGS = 9;                  // OBJ_F_BLIT_FLAGS (INT32) → TIG_ART_BLT_*
+        private const int F_BLIT_ALPHA = 11;                 // OBJ_F_BLIT_ALPHA (INT32, 0–255)
+        private const int F_BLIT_SCALE = 12;                 // OBJ_F_BLIT_SCALE (INT32, percent)
         private const int F_LIGHT_FLAGS = 13;
         private const int F_LIGHT_AID = 14;                  // OBJ_F_LIGHT_AID (INT32 art id) → object emits a light
         private const int F_LIGHT_COLOR = 15;                // OBJ_F_LIGHT_COLOR (INT32 tig_color 0x00RRGGBB)
@@ -417,6 +449,7 @@ namespace Arcanum.Formats.Objects
         private const int F_SCENERY_RESPAWN_DELAY = 71;
         private const int F_SCENERY_FLAGS = 69;              // OBJ_F_SCENERY_FLAGS (INT32) → OSCF_* (nocturnal, is_fire, …)
         private const int F_TRAP_FLAGS = 307;               // OBJ_F_TRAP_FLAGS (INT32) → OTF_*
+        private const int F_TRAP_DIFFICULTY = 308;          // OBJ_F_TRAP_DIFFICULTY (INT32)
         private const int F_OFFSET_X = 3;                    // OBJ_F_OFFSET_X (common field)
         private const int F_OFFSET_Y = 4;                    // OBJ_F_OFFSET_Y
         private const int F_FLAGS = 19;                      // OBJ_F_FLAGS (common INT32) → OF_* bitset
@@ -430,6 +463,8 @@ namespace Arcanum.Formats.Objects
         private const int F_ITEM_WORTH = 91;                 // OBJ_F_ITEM_WORTH (INT32) → base coin value
         private const int F_ITEM_MANA_STORE = 92;            // worn equipment's rechargeable casting reserve
         private const int F_ITEM_DISCIPLINE = 97;           // OBJ_F_ITEM_DISCIPLINE → TECH_* the item belongs to
+        private const int F_ITEM_DESCRIPTION_UNKNOWN = 98;  // OBJ_F_ITEM_DESCRIPTION_UNKNOWN → description.mes id
+        private const int F_ITEM_DESCRIPTION_EFFECTS = 99;  // OBJ_F_ITEM_DESCRIPTION_EFFECTS → item_effect.mes id
         private const int F_ITEM_SPELL_1 = 100;              // OBJ_F_ITEM_SPELL_1 → spell a usable item casts (10000 = none)
         private const int F_ITEM_SPELL_MANA_STORE = 105;     // OBJ_F_ITEM_SPELL_MANA_STORE → charges (neg = infinite)
         private const int F_ITEM_AI_ACTION = 106;
@@ -492,6 +527,8 @@ namespace Arcanum.Formats.Objects
         private const int F_WEAPON_MAGIC_HIT_ADJ = 115;
         private const int F_WEAPON_MAGIC_CRIT_HIT_CHANCE = 130;
         private const int F_WEAPON_MAGIC_CRIT_MISS_CHANCE = 133;
+        private const int F_WEAPON_CRIT_HIT_CHART = 129, F_WEAPON_MAGIC_CRIT_HIT_EFFECT = 131;
+        private const int F_WEAPON_CRIT_MISS_CHART = 132, F_WEAPON_MAGIC_CRIT_MISS_EFFECT = 134;
         private const int F_WEAPON_MAGIC_SPEED_ADJ = 120;
         private const int F_WEAPON_MAGIC_DAMAGE_ADJ = 118;
         private const int F_WEAPON_MAGIC_RANGE_ADJ = 122;
@@ -518,6 +555,7 @@ namespace Arcanum.Formats.Objects
         private const int F_NPC_LEADER = 281;
         private const int F_NPC_COMBAT_FOCUS = 283, F_NPC_WHO_HIT_ME_LAST = 284, F_NPC_SHIT_LIST_IDX = 304;
         private const int F_NPC_WAIT = 300;
+        private const int F_WALL_FLAGS = 39; // OWAF_* (never see-through)
         private const int F_PORTAL_FLAGS = 46; // OPF_* (locked / jammed / magically-held)
         private const int F_PORTAL_LOCK_DIFFICULTY = 47;
         private const int F_PORTAL_KEY_ID = 48;
@@ -539,6 +577,7 @@ namespace Arcanum.Formats.Objects
         private const int F_PC_BACKGROUND = 257;
         private const int F_PC_BACKGROUND_TEXT = 258;
         private const int F_PC_PLAYER_NAME = 270;
+        private const int F_CRITTER_CRIT_HIT_CHART = 227; // CRIT_BODY_TYPE_*
         private const int F_CRITTER_PORTRAIT = 231; // portrait id
         private const int F_CRITTER_DESCRIPTION_UNKNOWN = 240; // unmet display name (critter_description_get)
         private const int F_NPC_FACTION = 292;      // NPC faction number
@@ -558,6 +597,55 @@ namespace Arcanum.Formats.Objects
         private const int SAP_HEARTBEAT = 19;       // periodic tick (AI, self-gating NPCs that toggle off/kill)
         private const int SAP_DIALOG_OVERRIDE = 31;
         private const int ScriptNumOffset = 8; // num is the 3rd dword of a 12-byte Script entry
+
+        // The corrections of a patch (RecordPatchTarget). A weapon's fields come from the record only where its
+        // bitmap says so.
+        internal static void SetMagicHitAdjustment(ObjectInstance record, int value)
+        {
+            if (record.Type != ObjectType.Weapon) return;
+            OwnWeaponField(record, F_WEAPON_MAGIC_HIT_ADJ).MagicHitAdjustment = value;
+        }
+
+        internal static void SetComplexity(ObjectInstance record, int value)
+        {
+            record.ItemComplexity = value;
+            if (record.Type == ObjectType.Weapon) OwnWeaponField(record, F_ITEM_MAGIC_TECH_COMPLEXITY).MagicTechComplexity = value;
+        }
+
+        private static WeaponFields OwnWeaponField(ObjectInstance record, int field)
+        {
+            if (record.Weapon == null)
+            {
+                record.Weapon = new WeaponFields();
+                record.WeaponFieldBitmap ??= new uint[ObjectFieldEngine.DwordCount[(int)record.Type]];
+            }
+            int index = ObjectFieldEngine.ChangeIdx[field];
+            if (record.WeaponFieldBitmap != null) record.WeaponFieldBitmap[index] |= (uint)ObjectFieldEngine.Mask[field];
+            return record.Weapon;
+        }
+
+        // The numbers kept beside the full list, as Read fills them.
+        internal static void SetScriptNumber(ObjectInstance record, int point, int number)
+        {
+            switch (point)
+            {
+                case SAP_EXAMINE: record.ExamineScriptNum = number; break;
+                case SAP_USE: record.UseScriptNum = number; break;
+                case SAP_DIALOG: record.DialogNum = number; break;
+                case SAP_FIRST_HEARTBEAT: record.FirstHeartbeatScriptNum = number; break;
+                case SAP_DYING: record.DyingScriptNum = number; break;
+                case SAP_ENTER_COMBAT: record.EnterCombatScriptNum = number; break;
+                case SAP_BUY_OBJECT: record.BuyObjectScriptNum = number; break;
+                case SAP_RESURRECT: record.ResurrectScriptNum = number; break;
+                case SAP_HEARTBEAT: record.HeartbeatScriptNum = number; break;
+                case SAP_WILL_KOS: record.WillKosScriptNum = number; break;
+                case SAP_NEW_SECTOR: record.NewSectorScriptNum = number; break;
+                case SAP_DIALOG_OVERRIDE:
+                    if (record.DialogNum == record.DialogOverrideNum) record.DialogNum = number;
+                    record.DialogOverrideNum = number;
+                    break;
+            }
+        }
 
         /// <summary>Copies the effective weapon fields from a sparse mobile and its prototype.
         /// Changed fields may explicitly contain zero, including zero speed and empty damage arrays.</summary>
@@ -581,6 +669,10 @@ namespace Arcanum.Formats.Objects
                 MagicHitAdjustment = Source(F_WEAPON_MAGIC_HIT_ADJ).MagicHitAdjustment,
                 MagicCritHitChance = Source(F_WEAPON_MAGIC_CRIT_HIT_CHANCE).MagicCritHitChance,
                 MagicCritMissChance = Source(F_WEAPON_MAGIC_CRIT_MISS_CHANCE).MagicCritMissChance,
+                CritHitChart = Source(F_WEAPON_CRIT_HIT_CHART).CritHitChart,
+                CritMissChart = Source(F_WEAPON_CRIT_MISS_CHART).CritMissChart,
+                MagicCritHitEffect = Source(F_WEAPON_MAGIC_CRIT_HIT_EFFECT).MagicCritHitEffect,
+                MagicCritMissEffect = Source(F_WEAPON_MAGIC_CRIT_MISS_EFFECT).MagicCritMissEffect,
                 MagicSpeedAdjustment = Source(F_WEAPON_MAGIC_SPEED_ADJ).MagicSpeedAdjustment,
                 Range = Source(F_WEAPON_RANGE).Range,
                 MagicRangeAdjustment = Source(F_WEAPON_MAGIC_RANGE_ADJ).MagicRangeAdjustment,
@@ -677,7 +769,7 @@ namespace Arcanum.Formats.Objects
             int[] statBase = null, spellTech = null, effects = null, effectCauses = null;
             int? ammoQuantity = null, ammoItemType = null;
             int? material = null, soundEffect = null;
-            int? itemComplexity = null, itemDiscipline = null;
+            int? itemComplexity = null, itemDiscipline = null, itemDescriptionUnknown = null, itemDescriptionEffects = null;
             int? itemSpell = null, spellMana = null, manaStore = null;
             int?[] additionalItemSpells = null;
             int? itemAiAction = null;
@@ -689,14 +781,16 @@ namespace Arcanum.Formats.Objects
             int invLocation = -1;
             uint? invAid = null;
             int? weight = null, worth = null, magicWeight = null;
-            uint? lightAid = null, lightFlags = null;
+            uint? lightAid = null, lightFlags = null, shadowAid = null, blitFlags = null;
+            int? blitAlpha = null, blitScale = null;
             int? lightColor = null;
-            int? sceneryFlags = null, trapFlags = null, sceneryRespawnDelay = null;
+            int? sceneryFlags = null, trapFlags = null, trapDifficulty = null, sceneryRespawnDelay = null;
             uint? destroyedArtId = null;
             int? hpPoints = null, itemFlags = null, goldQuantity = null, critterFlags = null, critterFlags2 = null;
             string playerName = null;
             int? background = null, backgroundText = null;
-            int? portrait = null, faction = null, portalFlags = null, containerFlags = null;
+            int? critHitChart = null;
+            int? portrait = null, faction = null, wallFlags = null, portalFlags = null, containerFlags = null;
             int? descriptionUnknown = null;
             int? lockDifficulty = null, keyId = null, notifyNpc = null;
             int[] keyRingIds = null;
@@ -738,6 +832,22 @@ namespace Arcanum.Formats.Objects
                         currentArtId = U32(b, o);
                         o += 4;
                         break;
+                    case F_SHADOW:
+                        shadowAid = U32(b, o);
+                        o += 4;
+                        break;
+                    case F_BLIT_FLAGS:
+                        blitFlags = U32(b, o);
+                        o += 4;
+                        break;
+                    case F_BLIT_ALPHA:
+                        blitAlpha = I32(b, o);
+                        o += 4;
+                        break;
+                    case F_BLIT_SCALE:
+                        blitScale = I32(b, o);
+                        o += 4;
+                        break;
                     case F_LIGHT_FLAGS:
                         lightFlags = U32(b, o);
                         o += 4;
@@ -764,6 +874,10 @@ namespace Arcanum.Formats.Objects
                         break;
                     case F_TRAP_FLAGS:
                         trapFlags = I32(b, o);
+                        o += 4;
+                        break;
+                    case F_TRAP_DIFFICULTY:
+                        trapDifficulty = I32(b, o);
                         o += 4;
                         break;
                     case F_FLAGS:
@@ -800,6 +914,14 @@ namespace Arcanum.Formats.Objects
                         break;
                     case F_ITEM_DISCIPLINE:
                         itemDiscipline = I32(b, o);
+                        o += 4;
+                        break;
+                    case F_ITEM_DESCRIPTION_UNKNOWN:
+                        itemDescriptionUnknown = I32(b, o);
+                        o += 4;
+                        break;
+                    case F_ITEM_DESCRIPTION_EFFECTS:
+                        itemDescriptionEffects = I32(b, o);
                         o += 4;
                         break;
                     case F_ITEM_SPELL_1:
@@ -1006,6 +1128,10 @@ namespace Arcanum.Formats.Objects
                         }
                         o += FieldSize(b, o, od);
                         break;
+                    case F_CRITTER_CRIT_HIT_CHART:
+                        critHitChart = I32(b, o);
+                        o += 4;
+                        break;
                     case F_CRITTER_PORTRAIT:
                         portrait = I32(b, o);
                         o += 4;
@@ -1016,6 +1142,10 @@ namespace Arcanum.Formats.Objects
                         break;
                     case F_NPC_FACTION:
                         faction = I32(b, o);
+                        o += 4;
+                        break;
+                    case F_WALL_FLAGS:
+                        wallFlags = I32(b, o);
                         o += 4;
                         break;
                     case F_PORTAL_FLAGS:
@@ -1125,6 +1255,10 @@ namespace Arcanum.Formats.Objects
                     case F_WEAPON_MAGIC_HIT_ADJ when wf != null: wf.MagicHitAdjustment = I32(b, o); o += 4; break;
                     case F_WEAPON_MAGIC_CRIT_HIT_CHANCE when wf != null: wf.MagicCritHitChance = I32(b, o); o += 4; break;
                     case F_WEAPON_MAGIC_CRIT_MISS_CHANCE when wf != null: wf.MagicCritMissChance = I32(b, o); o += 4; break;
+                    case F_WEAPON_CRIT_HIT_CHART when wf != null: wf.CritHitChart = I32(b, o); o += 4; break;
+                    case F_WEAPON_CRIT_MISS_CHART when wf != null: wf.CritMissChart = I32(b, o); o += 4; break;
+                    case F_WEAPON_MAGIC_CRIT_HIT_EFFECT when wf != null: wf.MagicCritHitEffect = I32(b, o); o += 4; break;
+                    case F_WEAPON_MAGIC_CRIT_MISS_EFFECT when wf != null: wf.MagicCritMissEffect = I32(b, o); o += 4; break;
                     case F_WEAPON_MAGIC_SPEED_ADJ when wf != null:
                         wf.MagicSpeedAdjustment = I32(b, o);
                         o += 4;
@@ -1232,6 +1366,10 @@ namespace Arcanum.Formats.Objects
                 Weapon = wf,
                 WeaponFieldBitmap = wf != null && !readAllFields ? field48 : null,
                 LightAid = lightAid,
+                ShadowAid = shadowAid,
+                BlitFlags = blitFlags,
+                BlitAlpha = blitAlpha,
+                BlitScale = blitScale,
                 LightFlags = lightFlags,
                 LightColor = lightColor,
                 SceneryFlags = sceneryFlags,
@@ -1278,6 +1416,8 @@ namespace Arcanum.Formats.Objects
                 MagicWeightAdjustment = magicWeight,
                 ItemComplexity = itemComplexity,
                 ItemDiscipline = itemDiscipline,
+                ItemDescriptionUnknown = itemDescriptionUnknown,
+                ItemDescriptionEffects = itemDescriptionEffects,
                 ItemSpell = itemSpell,
                 AdditionalItemSpells = additionalItemSpells,
                 ItemAiAction = itemAiAction,
@@ -1318,15 +1458,18 @@ namespace Arcanum.Formats.Objects
                 GoldQuantity = goldQuantity,
                 CritterFlags = critterFlags,
                 CritterFlags2 = critterFlags2,
+                CritHitChart = critHitChart,
                 Portrait = portrait,
                 PlayerName = playerName,
                 Background = background,
                 BackgroundText = backgroundText,
                 DescriptionUnknown = descriptionUnknown,
                 Faction = faction,
+                WallFlags = wallFlags,
                 PortalFlags = portalFlags,
                 ContainerFlags = containerFlags,
                 TrapFlags = trapFlags,
+                TrapDifficulty = trapDifficulty,
                 LockDifficulty = lockDifficulty,
                 NotifyNpc = notifyNpc,
                 KeyId = keyId,

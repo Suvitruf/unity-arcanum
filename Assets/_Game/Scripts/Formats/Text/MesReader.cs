@@ -8,7 +8,8 @@ namespace Arcanum.Formats.Text
     /// comments) is ignored. Fields pair up as <c>{key}{value}</c>, where the key
     /// is an integer. Mirrors <c>parse_field</c>/<c>parse_entry</c> in
     /// alexbatalov/arcanum-ce <c>mes.c</c>. There are <b>no</b> escapes, format tokens or line continuations in
-    /// the format — a value is the literal text between its braces (embedded newlines included).
+    /// the format — a value is the literal text between its braces (embedded newlines included). The engine opens the
+    /// file as text (<c>mes.c:462</c>), so the end of a line is one character, whatever the file holds.
     ///
     /// <para>Key handling: a pair whose key isn't a (trimmed) integer is <b>skipped</b>. The engine instead
     /// <c>atoi</c>s the key (so non-numeric → key 0) and keeps it with a warning (<c>mes.c:526</c>); we don't
@@ -20,7 +21,7 @@ namespace Arcanum.Formats.Text
 
         public static MesFile Read(string text)
         {
-            var fields = ExtractBraceFields(text);
+            var fields = ExtractBraceFields(text.Replace("\r\n", "\n"));
 
             var entries = new List<KeyValuePair<int, string>>(fields.Count / 2);
             for (int i = 0; i + 1 < fields.Count; i += 2)
