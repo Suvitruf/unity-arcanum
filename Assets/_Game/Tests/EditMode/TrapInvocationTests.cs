@@ -5,6 +5,7 @@ using Arcanum.Formats.Script;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
+using Arcanum.Runtime.Dev;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 using UnityEngine;
@@ -24,11 +25,11 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("Trap invocation fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
+            _world = _root.AddServed<ArcanumSectorDemo>();
             var database = ScriptDatabase.Load(null);
             _scripts = (Dictionary<int, ScriptFile>)typeof(ScriptDatabase).GetField("_byNum", Instance).GetValue(database);
             typeof(ArcanumSectorDemo).GetField("_scriptDb", Instance).SetValue(_world, database);
-            typeof(ArcanumSectorDemo).GetField("_worldState", Instance).SetValue(_world, new WorldState());
+            _world.Map = new LoadedMap(null, new WorldState());
             _trap = Place("locked chest", ObjectType.Container, 5, 5);
             _actor = Place("actor", ObjectType.Npc, 5, 5);
             _actor.EnsureCritter();
@@ -70,10 +71,15 @@ namespace Arcanum.Formats.Tests
             Attach(number, 5, 0x0808);
             _actor.Resistances = new int[5];
             _actor.Resistances[resistance] = 50;
-            var old = CombatScriptCallbacks.Execute;
             WorldObject source = null;
-            CombatScriptCallbacks.Execute = (triggerer, target, sap, extra) =>
-            { if (sap == Sap.TakingDamage) source = triggerer; return true; };
+            CombatScriptCallbacks.World = new CombatWorldProbe
+            {
+                RunScript = (triggerer, target, sap, extra) =>
+                {
+                    if (sap == Sap.TakingDamage) source = triggerer;
+                    return true;
+                },
+            };
             try
             {
                 Assert.IsFalse(_world.RunUseScript(_trap, _actor));
@@ -83,7 +89,7 @@ namespace Arcanum.Formats.Tests
                 Assert.IsTrue(_world.RunUseScript(_trap, _actor));
                 Assert.AreEqual(4, _actor.Critter.Stats.HpDamage);
             }
-            finally { CombatScriptCallbacks.Execute = old; }
+            finally { CombatScriptCallbacks.World = null; }
         }
 
         [Test]
@@ -147,17 +153,21 @@ namespace Arcanum.Formats.Tests
         public void CastsTheAuthoredSpellFromTheHighByteEvenWhenMagicSpellIsZero(int trap, int spellId)
         {
             var spell = new Spell { Id = spellId, Target = SpellTarget.Other, NoResist = true };
-            typeof(ArcanumSectorDemo).GetField("_spellCatalog", Instance).SetValue(_world, new List<Spell> { spell });
+            TestServices.TablesOf(_world).PutSpells(new List<Spell> { spell });
             Attach(trap, trap == 30000 ? 6u : 5u, (uint)spellId << 24 | 0x0606u);
             var oldRuns = Casting.Maintenance;
-            var oldPresentation = Casting.BeginPresentation;
-            var oldCanCast = Casting.CanCastWorld;
             try
             {
                 Casting.Maintenance = new SpellMaintenance();
-                Casting.CanCastWorld = null;
                 MaintainedSpell observed = null;
-                Casting.BeginPresentation = run => { observed = run; return true; };
+                Casting.World = new CastingWorldProbe
+                {
+                    BeginPresentation = run =>
+                    {
+                        observed = run;
+                        return true;
+                    },
+                };
                 Assert.IsFalse(_world.RunUseScript(_trap, _actor));
                 Assert.IsNotNull(observed);
                 Assert.AreSame(spell, observed.Spell);
@@ -168,8 +178,7 @@ namespace Arcanum.Formats.Tests
             }
             finally
             {
-                Casting.CanCastWorld = oldCanCast;
-                Casting.BeginPresentation = oldPresentation;
+                Casting.World = null;
                 Casting.Maintenance = oldRuns;
             }
         }

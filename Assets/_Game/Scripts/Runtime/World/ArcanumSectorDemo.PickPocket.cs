@@ -26,7 +26,6 @@ namespace Arcanum.Runtime.World
         private const uint OcfMechanical = 0x20000000u;        // OCF_MECHANICAL
         private const uint Ocf2ItemStolen = 0x1u, Ocf2NoPickPocket = 0x80u;
         private const uint OsfPolymorphed = 0x20000u;
-        private const int OifNoDisplay = 0x10;                 // OIF_NO_DISPLAY
 
         // target.c:463: TGT_OBJECT | TGT_OBJ_T_CRITTER | TGT_OBJ_NO_ST_CRITTER_ANIMAL — a creature that is
         // not an animal. The dead, followers and the player itself pass the filter.
@@ -41,21 +40,21 @@ namespace Arcanum.Runtime.World
             if (!IsPickPocketTarget(target))
             {
                 target = null;
-                List<WorldObject> objects = _worldState?.ObjectsAt(tile);
+                List<WorldObject> objects = _map.State?.ObjectsAt(tile);
                 for (int i = 0; objects != null && i < objects.Count && !target; i++)
                     if (IsPickPocketTarget(objects[i])) target = objects[i];
             }
 
             if (!target) return false;
-            CancelSkillTargeting();
+            _targeting.Cancel();
             if ((target.SpellFlags & OsfStoned) != 0) return true;
 
             // sub_57A5E0: a familiar and a machine have no pockets. Said over the player's head only.
             if ((target.CritterFlags2 & Ocf2NoPickPocket) != 0 || ((uint)target.CritterFlags & OcfMechanical) != 0)
             {
-                string text = MesLine(ref _skillUiMes, "mes/skill_ui.mes", CannotPickPocketLine);
+                string text = _texts.SkillBar(CannotPickPocketLine);
                 if (!string.IsNullOrEmpty(text) && _playerObject)
-                    UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight, text, Color.white);
+                    FloatOver(_playerObject, text, Color.white);
                 return true;
             }
 
@@ -65,7 +64,7 @@ namespace Arcanum.Runtime.World
                 if (!RunAttachedScript(_playerObject, target, Sap.Use, _playerObject) || !target || !_playerObject) return true;
                 if ((_playerObject.SpellFlags & OsfPolymorphed) != 0 || !PlayerSeesForInventory(target)) return true;
                 if (target.Inventory == null || target.Inventory.Count == 0)
-                    ShowHudMessage(UI.UiMessageKind.Feedback, InterfaceLine(NothingToLootLine));
+                    _messages.Hint(_texts.Interface(NothingToLootLine));
                 else OpenLoot(target);
                 return true;
             }
@@ -84,10 +83,10 @@ namespace Arcanum.Runtime.World
 
             // A creature's money is an object in its pockets like any other (and is stolen as one).
             Critter victim = target.Critter;
-            if (victim.Gold > 0 || target.GoldPurse) EnsureGoldPurse(victim);
+            if (victim.Gold > 0 || target.GoldPurse) _packs.PurseOf(victim);
             if (target.Inventory != null)
                 foreach (WorldObject item in target.Inventory)
-                    if (item) EnsureInventoryIcon(item);
+                    if (item) _itemPictures.InPack(item);
             ArmRestock(target); // sub_4640C0: looking into a stock arms its restock, as in barter
 
             UI.InventoryWindow window = _windows.OpenWindow<UI.InventoryWindow>();
@@ -106,12 +105,6 @@ namespace Arcanum.Runtime.World
             if (_playerCtrl && there != PlayerTile) _playerCtrl.FaceTile(there);
             return AiKos.SeeShortfall(_playerObject, target, this) == 0;
         }
-
-        /// <summary>Whether an item of the creature shows in the steal window (inven_ui.c:3540): nothing
-        /// that is switched off, and nothing marked as not displayed — but money and ammunition always.</summary>
-        public static bool ShowsInStealWindow(WorldObject item)
-            => item && !item.Off && (item.Type == ObjectType.Gold || item.Type == ObjectType.Ammo
-                || (item.ItemFlags & OifNoDisplay) == 0);
 
         /// <summary>An item was dragged across the steal window, or clicked with the secondary button
         /// (<c>sub_575180</c> / <c>sub_575100</c>, retail 0x575180 / 0x575100): the use-skill goal is
@@ -134,10 +127,10 @@ namespace Arcanum.Runtime.World
             if (pc == null || !target || target.Off || !item || (item.ObjectFlags & 1u) != 0 || target.EnsureCritter() == null) return;
             if (!Combat.TrySpend(pc, SkillActionPoints)) return;
             if (_playerCtrl) _playerCtrl.FaceTile(LiveTileOf(target));
-            EnsureInventoryIcon(item); // the difficulty goes by the size of the item's picture
+            _itemPictures.InPack(item); // the difficulty goes by the size of the item's picture
             SkillActionResult result = SkillActions.Invoke(pc, target, item, SkillPickPocket, 0,
                 CreateSkillEnvironment(), _skillRandom, plant: plant);
-            if (result.Processed && !result.Success && _playerCtrl) _playerCtrl.PlayAction(PickPocketAnim);
+            if (result.Processed && !result.Success && _playerCtrl && !CombatAnim.IsHeldStill(_playerObject)) _playerCtrl.Body.PlayAction(PickPocketAnim);
         }
 
         /// <summary>inven_ui_create (inven_ui.c:1086): a player who has been robbed learns of it the next
@@ -146,7 +139,7 @@ namespace Arcanum.Runtime.World
         {
             if (!_playerObject || (_playerObject.CritterFlags2 & Ocf2ItemStolen) == 0) return;
             _playerObject.CritterFlags2 &= ~Ocf2ItemStolen;
-            ShowHudWarning(MesLine(ref _invenUiMes, "mes/inven_ui.mes", PickPocketedLine)); // inven_ui.c:1094
+            _messages.Warn(_texts.Inventory(PickPocketedLine)); // inven_ui.c:1094
         }
 
         // Caught (skill.c:1689, retail 0x4C76B4): the thief's own script hears of it, then the victim's

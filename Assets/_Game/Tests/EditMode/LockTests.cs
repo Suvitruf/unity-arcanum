@@ -44,7 +44,7 @@ namespace Arcanum.Formats.Tests
             var go = new GameObject("World");
             go.SetActive(false); // no Awake: only the rules are under test
             _objects.Add(go);
-            return go.AddComponent<ArcanumSectorDemo>();
+            return go.AddServed<ArcanumSectorDemo>();
         }
 
         [TearDown]
@@ -179,7 +179,7 @@ namespace Arcanum.Formats.Tests
         public void DoorUnlockChecksBeforeSpendingAp(int refuseAt, int calls, bool allowed)
         {
             int attempts = 0;
-            Assert.AreEqual(allowed, PlayerController.DoorPreflight(() => ++attempts != refuseAt));
+            Assert.AreEqual(allowed, DoorGoal.Preflight(() => ++attempts != refuseAt));
             Assert.AreEqual(calls, attempts);
         }
 
@@ -188,7 +188,7 @@ namespace Arcanum.Formats.Tests
         {
             ArcanumSectorDemo world = World();
             WorldObject pile = Body(ObjectType.Container);
-            pile.PrototypeNumber = ArcanumSectorDemo.JunkPilePrototype;
+            pile.PrototypeNumber = WorldObject.JunkPilePrototype;
             world.SetLocked(pile, true);
             world.SetJammed(pile, true);
             Assert.IsFalse(ObjectLocks.IsLockable(pile));

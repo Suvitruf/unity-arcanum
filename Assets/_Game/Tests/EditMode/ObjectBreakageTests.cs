@@ -85,16 +85,16 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void HostRejectsNullAndForeignObjectsAndUsesNativeTrapBit()
         {
-            ArcanumSectorDemo demo = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
+            ArcanumSectorDemo demo = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
             WorldObject trap = Body(ObjectType.Trap);
-            Assert.That(demo.IsBusted(null), Is.False);
-            Assert.That(demo.IsBusted(new object()), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(demo).IsBusted(null), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(demo).IsBusted(new object()), Is.False);
             trap.TrapFlags = 2;
-            Assert.That(demo.IsBusted(trap), Is.False, "object_is_busted tests OTF_BUSTED=1, not the separate trap bit 2.");
+            Assert.That(TestServices.PartOf<ScriptHost>(demo).IsBusted(trap), Is.False, "object_is_busted tests OTF_BUSTED=1, not the separate trap bit 2.");
             trap.TrapFlags = 1;
-            Assert.That(demo.IsBusted(trap), Is.True);
+            Assert.That(TestServices.PartOf<ScriptHost>(demo).IsBusted(trap), Is.True);
             Object.DestroyImmediate(trap.gameObject);
-            Assert.That(demo.IsBusted(trap), Is.False);
+            Assert.That(TestServices.PartOf<ScriptHost>(demo).IsBusted(trap), Is.False);
         }
 
         [TestCase(false, 0)]
@@ -216,10 +216,9 @@ namespace Arcanum.Formats.Tests
                 }
                 else
                 {
-                    ArcanumSectorDemo demo = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
+                    ArcanumSectorDemo demo = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
                     trap.ObjectFlags = 0x100; // Authored OF_DONTDRAW, cleared by native trap discovery.
-                    typeof(ArcanumSectorDemo).GetMethod("ApplyPermanentSpellState", BindingFlags.Instance | BindingFlags.NonPublic)
-                        .Invoke(demo, new object[] { trap });
+                    TestServices.PartOf<SpellLook>(demo).ShowFlags(trap);
                     Assert.That(trap.View.enabled, Is.False);
                 }
                 Assert.That(world.ByOid(trap.Oid), Is.SameAs(trap));
@@ -242,23 +241,24 @@ namespace Arcanum.Formats.Tests
         public void DamageThresholdBreaksWindowAndRestoresItsDamagedArtAfterReload()
         {
             WorldObject window = Body(ObjectType.Portal);
-            var world = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
-            window.ArtId = 0x30000000u | (1u << 10) | (3u << 14);
+            var world = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
+            window.ArtId = 0x30000000u | (1u << 14);
             window.HpPoints = 7;
             window.Material = 6; // glass
             var store = new WorldDeltas();
             store.OnMaterialized(window, "map");
-            world.Damage(window, 6, 0);
+            TestServices.PartOf<ScriptHost>(world).Damage(window, 6, 0);
             Assert.IsFalse(ObjectBreakage.IsBusted(window));
-            world.Damage(window, 1, 0);
+            TestServices.PartOf<ScriptHost>(world).Damage(window, 1, 0);
             Assert.IsTrue(ObjectBreakage.IsBusted(window));
-            Assert.AreEqual(0x30000600u, window.ArtId);
-            world.Damage(window, 1, 0);
-            Assert.AreEqual(0x30000600u, window.ArtId);
+            Assert.AreEqual(0x30000200u, window.ArtId);
+            TestServices.PartOf<ScriptHost>(world).Damage(window, 1, 0);
+            Assert.AreEqual(0x30000200u, window.ArtId);
             var saved = new WorldSaveData();
             store.Flush(window);
             store.WriteTo(saved);
             var restored = Body(ObjectType.Portal);
+            restored.ArtId = 0x30000000u;
             var loaded = new WorldDeltas();
             loaded.LoadFrom(Json(saved));
             Assert.IsTrue(loaded.OnMaterialized(restored, "map"));
@@ -271,20 +271,20 @@ namespace Arcanum.Formats.Tests
         public void ScriptedUnresistableDamageStillUsesTheDoorMaterial()
         {
             WorldObject door = Body(ObjectType.Portal);
-            var game = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
+            var game = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
             door.HpPoints = 100;
             door.Material = 2; // wood absorbs five after resistance
             door.Resistances = new[] { 50 };
-            game.Damage(door, 20, 0);
+            TestServices.PartOf<ScriptHost>(game).Damage(door, 20, 0);
             Assert.AreEqual(5, door.HpDamage);
-            game.DamageUnresistable(door, 20, 0);
+            TestServices.PartOf<ScriptHost>(game).DamageUnresistable(door, 20, 0);
             Assert.AreEqual(20, door.HpDamage);
         }
 
         [Test]
         public void SpilledItemDecayPersistsUntilPickupAndHonorsNoDecay()
         {
-            var game = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
+            var game = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
             WorldObject item = Body(ObjectType.Generic);
             WorldObject holder = Body(ObjectType.Container);
             holder.Oid = "test-holder";
@@ -318,13 +318,13 @@ namespace Arcanum.Formats.Tests
         public void RespawnableSceneryRetainsItsDeadlineAndReappearsOnce(int delay, long due)
         {
             WorldObject scenery = Body(ObjectType.Scenery);
-            var game = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
+            var game = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
             scenery.HpPoints = 2;
             scenery.SceneryFlags = 0x20;
             scenery.SceneryRespawnDelay = delay;
             var deltas = new WorldDeltas();
             deltas.OnMaterialized(scenery, "map");
-            game.Damage(scenery, 2, 0);
+            TestServices.PartOf<ScriptHost>(game).Damage(scenery, 2, 0);
             Assert.IsTrue(scenery.Off);
             Assert.AreEqual(0, scenery.HpDamage);
             Assert.AreEqual(due, scenery.RespawnAtMs);
@@ -351,14 +351,14 @@ namespace Arcanum.Formats.Tests
         public void BustedSceneryPreservesDestroyedArtAndBecomesInvulnerable()
         {
             WorldObject scenery = Body(ObjectType.Scenery);
-            var world = Body(ObjectType.Scenery).gameObject.AddComponent<ArcanumSectorDemo>();
+            var world = Body(ObjectType.Scenery).gameObject.AddServed<ArcanumSectorDemo>();
             scenery.HpPoints = 5;
             scenery.DestroyedArtId = 0x60009000;
-            world.Damage(scenery, 20, 0);
+            TestServices.PartOf<ScriptHost>(world).Damage(scenery, 20, 0);
             Assert.AreEqual(scenery.DestroyedArtId, scenery.ArtId);
             Assert.IsTrue(scenery.Invulnerable);
             Assert.AreEqual(5, scenery.HpDamage);
-            world.Damage(scenery, 20, 0);
+            TestServices.PartOf<ScriptHost>(world).Damage(scenery, 20, 0);
             Assert.AreEqual(5, scenery.HpDamage);
             Assert.IsTrue(ObjectBreakage.IsBusted(scenery));
         }

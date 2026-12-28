@@ -7,8 +7,6 @@ namespace Arcanum.Runtime.World
 {
     public sealed partial class ArcanumSectorDemo
     {
-        public bool IsBusted(object obj) => obj is WorldObject body && ObjectBreakage.IsBusted(body);
-
         // combat.c:1929 and object.c:2536. A use or bust script can deal more damage to its own
         // attachee. Complete the outer transition exactly once.
         private readonly HashSet<WorldObject> _breakingObjects = new HashSet<WorldObject>();
@@ -33,24 +31,24 @@ namespace Arcanum.Runtime.World
             switch (target.Type)
             {
                 case ObjectType.Portal:
-                    if ((target.ArtId & 0x400) == 0) { RemoveBrokenObject(target); return; }
+                    if (!Interaction.IsWindow(target)) { RemoveBrokenObject(target); return; }
                     target.PortalFlags |= 0x80;
                     if ((target.ArtId & 0x200) == 0) target.SetArt((target.ArtId | 0x200u) & ~(31u << 14));
-                    target.IsOpen = false;
+                    target.IsOpen = target.ClosesItself = false;
                     if (target.PortalAnimating && target.View && target.View.TryGetComponent(out PortalAnimator animator))
                         animator.enabled = false;
                     RunAttachedScript(attacker, target, Sap.Bust);
                     return;
                 case ObjectType.Container:
-                    if (target.PrototypeNumber == JunkPilePrototype) { target.HpDamage = 0; return; }
+                    if (target.PrototypeNumber == WorldObject.JunkPilePrototype) { target.HpDamage = 0; return; }
                     SpillBrokenContainer(target);
                     Vector2Int tile = target.Tile;
                     RemoveBrokenObject(target);
-                    List<WorldObject> remaining = _worldState?.ObjectsAt(tile);
+                    List<WorldObject> remaining = _map.State?.ObjectsAt(tile);
                     if (remaining != null)
                         foreach (WorldObject obj in remaining)
-                            if (obj && !obj.Off && (obj.ObjectFlags & 1u) == 0 && (IsItem(obj.Type) || obj.Type == ObjectType.Container))
-                            { PlaySpellEyeCandy(obj, 1203); break; }
+                            if (obj && !obj.Off && (obj.ObjectFlags & 1u) == 0 && (Interaction.IsItemType(obj.Type) || obj.Type == ObjectType.Container))
+                            { _scriptEffects.PlayOfSpell(obj, 1203); break; }
                     return;
                 case ObjectType.Scenery:
                     if ((target.SceneryFlags & 0x20) != 0)
@@ -82,17 +80,17 @@ namespace Arcanum.Runtime.World
                     PlayBreakSound(target, false);
                     return;
                 default:
-                    if (!IsItem(target.Type)) return;
+                    if (!Interaction.IsItemType(target.Type)) return;
                     if (ObjectBreakage.IsItemArtDestroyed(target.ArtId)) { RemoveBrokenObject(target); return; }
                     target.SetArt(ObjectBreakage.WithItemArtDestroyed(target.ArtId, true));
                     if (target.InventoryArtId.HasValue)
                         target.InventoryArtId = ObjectBreakage.WithItemArtDestroyed(target.InventoryArtId.Value, true);
                     target.HpDamage = 0;
                     WorldObject holder = FindSpellObject(target.ParentOid);
-                    if (holder && target.InvLocation >= 1000 && target.InvLocation <= 1008 && !TrySetItemLocation(target, holder, -1))
+                    if (holder && target.InvLocation >= 1000 && target.InvLocation <= 1008 && !_packs.SetLocation(target, holder, -1))
                         NotifyItemDropped(target, holder.Tile);
                     target.Icon = null;
-                    if (_vfs != null) EnsureInventoryIcon(target);
+                    _itemPictures.InPack(target);
                     CaptureItemLocation(target, FindSpellObject(target.ParentOid));
                     PlayBreakSound(target, false);
                     RunAttachedScript(attacker, target, Sap.Bust);
@@ -103,7 +101,7 @@ namespace Arcanum.Runtime.World
         private void PlayBreakSound(WorldObject obj, bool destroying)
         {
             if (!obj || obj.SoundEffect <= 0 || obj.Type == ObjectType.Portal || obj.Type == ObjectType.Container ||
-                (IsItem(obj.Type) && obj.Type != ObjectType.Weapon)) return;
+                (Interaction.IsItemType(obj.Type) && obj.Type != ObjectType.Weapon)) return;
             _audio?.PlayAt(obj.SoundEffect + (obj.Type == ObjectType.Weapon ? 1 : 0) + (destroying ? 1 : 0), obj.transform.position);
         }
 
@@ -127,7 +125,7 @@ namespace Arcanum.Runtime.World
             {
                 WorldObject item = contents[i];
                 if (!item || !container.Inventory.Contains(item)) continue;
-                InventoryOperations.Remove(item, container);
+                _packs.Remove(item, container);
                 if (!item || (item.ObjectFlags & 1u) != 0 || item.ParentOid != container.Oid) continue;
                 item.ParentOid = null;
                 ScatterBrokenContainerItem(item, container.Tile);
@@ -135,30 +133,30 @@ namespace Arcanum.Runtime.World
         }
 
         // item.c:3906/3927. A single item lies loose. A second item creates a junk pile
-        // and gathers all loose items, or uses the existing pile at this location.
+        // and gathers all loose items, or uses the existing pile at this location. Only the
+        // item laid down is given two days: the gathered ones keep the hour they had, or none.
         private void ScatterBrokenContainerItem(WorldObject item, Vector2Int tile)
         {
-            List<WorldObject> at = _worldState?.ObjectsAt(tile);
+            List<WorldObject> at = _map.State?.ObjectsAt(tile);
             WorldObject pile = null;
             List<WorldObject> loose = null;
             if (at != null)
                 foreach (WorldObject obj in at)
                 {
                     if (!obj || obj.Off || (obj.ObjectFlags & 1) != 0) continue;
-                    if (obj.Type == ObjectType.Container && obj.PrototypeNumber == JunkPilePrototype) { pile = obj; break; }
-                    if (IsItem(obj.Type)) (loose ??= new List<WorldObject>()).Add(obj);
+                    if (obj.Type == ObjectType.Container && obj.PrototypeNumber == WorldObject.JunkPilePrototype) { pile = obj; break; }
+                    if (Interaction.IsItemType(obj.Type)) (loose ??= new List<WorldObject>()).Add(obj);
                 }
             if (!pile && loose != null)
             {
-                pile = SpawnSpellObject(JunkPilePrototype, tile);
+                pile = SpawnSpellObject(WorldObject.JunkPilePrototype, tile);
                 if (pile)
                 {
                     _permanentSpellObjects.Add(pile);
-                    foreach (WorldObject groundItem in loose)
-                        if (TryTransferItem(groundItem, pile)) ScheduleSpilledItemDecay(groundItem);
+                    foreach (WorldObject groundItem in loose) _packs.Transfer(groundItem, pile);
                 }
             }
-            if (!pile || !InsertCreatedItem(item, pile)) NotifyItemDropped(item, tile);
+            if (!pile || !_packs.Insert(item, pile)) NotifyItemDropped(item, tile);
             ScheduleSpilledItemDecay(item);
         }
 
@@ -170,12 +168,12 @@ namespace Arcanum.Runtime.World
         private void CollapseJunkPile(WorldObject pile)
         {
             if (pile && pile == _pileLookedInto) return;
-            if (!pile || pile.PrototypeNumber != JunkPilePrototype || _consumingObjects.Contains(pile)
+            if (!pile || pile.PrototypeNumber != WorldObject.JunkPilePrototype || _consumingObjects.Contains(pile)
                 || pile.Inventory == null || pile.Inventory.Count > 1 || !_breakingObjects.Add(pile)) return;
             try
             {
                 WorldObject last = pile.Inventory.Count > 0 ? pile.Inventory[0] : null;
-                if (last) InventoryOperations.Remove(last, pile);
+                if (last) _packs.Remove(last, pile);
                 Vector2Int tile = pile.Tile;
                 ConsumePersistedObject(pile);
                 if (last && last.ParentOid == pile.Oid && (last.ObjectFlags & 1u) == 0)
@@ -194,7 +192,7 @@ namespace Arcanum.Runtime.World
         {
             if (!item || (item.ObjectFlags & 1u) != 0 || (item.ItemFlags & 0x20000) != 0) return;
             WorldObject holder = FindSpellObject(item.ParentOid);
-            if (!string.IsNullOrEmpty(item.ParentOid) && (!holder || holder.PrototypeNumber != JunkPilePrototype)) return;
+            if (!string.IsNullOrEmpty(item.ParentOid) && (!holder || holder.PrototypeNumber != WorldObject.JunkPilePrototype)) return;
             item.ItemDecayAtMs = EventNowMs + 2 * GameCalendar.MsPerDay;
             if (!_decayingItems.Contains(item)) _decayingItems.Add(item);
             CaptureItemLocation(item, holder);
@@ -223,9 +221,13 @@ namespace Arcanum.Runtime.World
                 try
                 {
                     WorldObject holder = FindSpellObject(item.ParentOid);
-                    if ((item.ItemFlags & 0x20000) == 0 && (string.IsNullOrEmpty(item.ParentOid) || (holder && holder.PrototypeNumber == JunkPilePrototype)))
+                    if ((item.ItemFlags & 0x20000) == 0 && (string.IsNullOrEmpty(item.ParentOid) || (holder && holder.PrototypeNumber == WorldObject.JunkPilePrototype)))
                         ConsumePersistedObject(item);
                     if (item && (item.ObjectFlags & 1u) == 0) CaptureItemLocation(item, holder);
+                }
+                catch (System.Exception e)
+                {
+                    ReportFault("The decay", item, e);
                 }
                 finally { _firingAtMs = before; }
             }
@@ -255,7 +257,14 @@ namespace Arcanum.Runtime.World
                 if (!scenery || (scenery.SceneryFlags & 0x400) == 0) continue;
                 scenery.RespawnAtMs = 0;
                 scenery.SceneryFlags &= ~0x400u;
-                SetObjectOff(scenery, false);
+                try
+                {
+                    SetObjectOff(scenery, false);
+                }
+                catch (System.Exception e)
+                {
+                    ReportFault("The return", scenery, e);
+                }
             }
         }
     }

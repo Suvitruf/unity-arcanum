@@ -30,8 +30,8 @@ namespace Arcanum.Formats.Tests
         {
             _root = new GameObject("Floor trap movement fixture");
             _root.SetActive(false);
-            _world = _root.AddComponent<ArcanumSectorDemo>();
-            Set(_world, "_worldState", new WorldState());
+            _world = _root.AddServed<ArcanumSectorDemo>();
+            _world.Map = new LoadedMap(null, new WorldState());
             _world.World.MarkSectorLoaded(Vector2Int.zero);
             var database = ScriptDatabase.Load(null);
             _scripts = (Dictionary<int, ScriptFile>)typeof(ScriptDatabase).GetField("_byNum", Instance).GetValue(database);
@@ -132,6 +132,41 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(0, _player.Critter.Stats.HpDamage);
         }
 
+        // d20 against Dexterity + 6 on every tile of ice (anim.c:11528).
+        [TestCase(8, 14, false)]
+        [TestCase(8, 15, true)]
+        [TestCase(13, 20, true)]
+        [TestCase(14, 20, false)]
+        public void IceIsARollAgainstDexterity(int dexterity, int roll, bool falls)
+            => Assert.AreEqual(falls, ActorTraversal.LosesFooting(dexterity, roll));
+
+        [TestCase(0u, 0u, true)]
+        [TestCase(2u, 0u, false)]
+        [TestCase(4u, 0u, false)]
+        [TestCase(0u, 0x1000u, false)]
+        public void WhoSlipsOnIceStops(uint airborne, uint flags2, bool stops)
+        {
+            var tiles = new uint[WorldState.SectorSize * WorldState.SectorSize];
+            tiles[Next.y * WorldState.SectorSize + Next.x] = 1u << 8; // {100}: outdoors, not flippable
+            _world.Map.Ground[Vector2Int.zero] = tiles;
+            var names = Tiles.TileNameTable.FromMes(Text.MesReader.Read("{100}{ICE/i/n 3}{200}{flr5}"));
+            var tables = new GameTables(null, new GameTexts(null));
+            Set(tables, "_tileNames", new System.Lazy<Tiles.TileNameTable>(() => names));
+            Set(_world, "_tables", tables);
+            _world.FixSkillRolls(20);
+            _player.EnsureCritter().Stats.SetBase(Runtime.Character.Stat.Dexterity, 8);
+            _player.SpellFlags = airborne;
+            _player.CritterFlags2 = flags2;
+            var goal = new MovementGoal();
+            ActorTraversal movement = _world.MovementFor(_player);
+
+            Assert.IsFalse(movement.FinishStep(Start, goal), "the ground beside it");
+            Assert.AreEqual(stops, movement.FinishStep(Next, goal));
+            Assert.AreEqual(stops ? 1 : 0, goal.Stops);
+            _world.FixSkillRolls(14);
+            Assert.IsFalse(movement.FinishStep(Next, goal));
+        }
+
         private static ScriptCondition ChangeAttachment(Sfo objectType, int newScript)
         {
             var action = new ScriptAction { Type = (int)Sat.ChangeScript };
@@ -174,11 +209,12 @@ namespace Arcanum.Formats.Tests
             var trap = Trap("known fire trap", Next, 30004, 1, NoBlock | Spotted);
             trap.ScriptSlot((int)Sap.Use).Counters = 0x0303;
             var actor = controllerType == typeof(PlayerController) ? _player : Place("walker", ObjectType.Npc, Start);
-            var controller = actor.gameObject.AddComponent(controllerType);
+            var controller = controllerType == typeof(PlayerController)
+                ? actor.gameObject.AddServed<PlayerController>() : actor.gameObject.AddComponent(controllerType);
             if (controller is PlayerController player)
             {
                 Set(_world, "_playerCtrl", player);
-                player.Init(_world, null, _world.RenderPixelsPerUnit, 0, Start);
+                player.Init(_world, _world.RenderPixelsPerUnit, 0, Start);
             }
             else if (controller is FollowerController follower)
             {

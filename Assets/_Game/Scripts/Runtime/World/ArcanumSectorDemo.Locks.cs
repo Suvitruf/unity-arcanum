@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
 using Arcanum.Formats.Sound;
-using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using UnityEngine;
 
@@ -24,10 +23,9 @@ namespace Arcanum.Runtime.World
         private const int LoudnessSilent = 2, LoudnessLoud = 15;          // ai.c:162, dword_5B50C0 {2, 8, 15}
 
         private readonly List<WorldObject> _lockTimers = new List<WorldObject>();
-        private MesFile _invenUiMes;
 
         /// <summary><c>object_locked_get</c>: whether the lock holds now.</summary>
-        public bool IsLocked(WorldObject obj) => ObjectLocks.IsLocked(obj, GetCurrentHour());
+        public bool IsLocked(WorldObject obj) => ObjectLocks.IsLocked(obj, HourNow);
 
         /// <summary><see cref="IScriptHost"/> <c>SAT_SET_LOCK_STATE</c>, and the skill's unlock —
         /// <c>object_locked_set</c> (object.c:4060, retail 0x441DD0): a lock that is opened starts the hour
@@ -86,31 +84,41 @@ namespace Arcanum.Runtime.World
                     continue;
                 }
 
-                if (obj.RelockAtMs > 0 && obj.RelockAtMs <= gameMs)
+                try
                 {
-                    obj.RelockAtMs = 0;
-                    LockEventFired(obj);
+                    FireLockEvents(obj, gameMs);
                 }
-
-                if (obj.UnjamAtMs > 0 && obj.UnjamAtMs <= gameMs)
+                catch (System.Exception e)
                 {
-                    obj.UnjamAtMs = 0;
-                    LockEventFired(obj);
-                }
-
-                List<long> extra = obj.AdditionalLockEvents;
-                if (extra != null)
-                {
-                    for (int j = extra.Count - 1; j >= 0; j--)
-                    {
-                        if (extra[j] > gameMs) continue;
-                        extra.RemoveAt(j);
-                        LockEventFired(obj);
-                    }
-                    if (extra.Count == 0) obj.AdditionalLockEvents = null;
+                    ReportFault("The lock", obj, e);
                 }
                 if (!HasLockEvents(obj)) _lockTimers.RemoveAt(i);
             }
+        }
+
+        private void FireLockEvents(WorldObject obj, long gameMs)
+        {
+            if (obj.RelockAtMs > 0 && obj.RelockAtMs <= gameMs)
+            {
+                obj.RelockAtMs = 0;
+                LockEventFired(obj);
+            }
+
+            if (obj.UnjamAtMs > 0 && obj.UnjamAtMs <= gameMs)
+            {
+                obj.UnjamAtMs = 0;
+                LockEventFired(obj);
+            }
+
+            List<long> extra = obj.AdditionalLockEvents;
+            if (extra == null) return;
+            for (int j = extra.Count - 1; j >= 0; j--)
+            {
+                if (extra[j] > gameMs) continue;
+                extra.RemoveAt(j);
+                LockEventFired(obj);
+            }
+            if (extra.Count == 0) obj.AdditionalLockEvents = null;
         }
 
         // object_lock_timeevent_process (object.c:4094, retail 0x441E90). One event type serves both
@@ -123,7 +131,7 @@ namespace Arcanum.Runtime.World
             {
                 if (obj.IsOpen && !obj.PortalAnimating)
                 {
-                    Interaction.ToggleDoor(obj, _worldState, RefreshWalkabilityOverlay);
+                    Interaction.ToggleDoor(obj, _map.State, RefreshWalkabilityOverlay);
                     NotifyPortalToggled(obj, false);
                 }
             }
@@ -141,7 +149,7 @@ namespace Arcanum.Runtime.World
         public int AttemptOpenContainer(WorldObject actor, WorldObject container)
         {
             if (!container || container.Type != ObjectType.Container) return OpenOk;
-            if (container.PrototypeNumber == JunkPilePrototype) return OpenOk;
+            if (container.PrototypeNumber == WorldObject.JunkPilePrototype) return OpenOk;
             uint flags = container.ContainerFlags;
             if ((flags & ObjectLocks.Busted) != 0) return OpenOk;
             if (!RunAttachedScript(actor, container, Sap.Unlock) || !container) return OpenRefusedByScript;
@@ -164,7 +172,7 @@ namespace Arcanum.Runtime.World
             int refusal = AttemptOpenContainer(_playerObject, container);
             if (refusal != OpenOk)
             {
-                ShowHudWarning(MesLine(ref _invenUiMes, "mes/inven_ui.mes", refusal)); // inven_ui.c:575
+                _messages.Warn(_texts.Inventory(refusal)); // inven_ui.c:575
                 PlayObjectSound(container, PortalSound.Locked);
                 return;
             }
@@ -212,7 +220,7 @@ namespace Arcanum.Runtime.World
         {
             uint flags = ObjectLocks.Flags(obj);
             int line = (flags & ObjectLocks.Jammed) != 0 ? 26 : (flags & ObjectLocks.MagicallyHeld) != 0 ? 27 : IsLocked(obj) ? 9 : 10;
-            string text = MesLine(ref _intgameMes, "mes/intgame.mes", line);
+            string text = _texts.Interface(line);
             return string.IsNullOrEmpty(text) ? (line == 10 ? "Unlocked" : "Locked") : text;
         }
 

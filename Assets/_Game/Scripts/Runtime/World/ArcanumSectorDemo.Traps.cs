@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Arcanum.Formats.Art;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Script;
-using Arcanum.Formats.Text;
 using Arcanum.Magick;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Combat;
@@ -14,15 +13,10 @@ namespace Arcanum.Runtime.World
 {
     public sealed partial class ArcanumSectorDemo
     {
-        private const uint TrapScriptFlags = 3, PlayerTrapFlag = 0x01000000, SpottedTrapFlag = 0x02000000;
-        private const int MagicTrap = 30000, ArrowTrap = 30002, PoisonTrap = 30006, TrapSource = 30007;
+        private const uint TrapScriptFlags = 3, PlayerTrapFlag = RouteCosts.PlayerTrapFlag, SpottedTrapFlag = RouteCosts.SpottedTrapFlag;
+        internal const int MagicTrap = 30000, ArrowTrap = 30002, PoisonTrap = 30006, TrapSource = 30007;
         private const uint TrapSourceTypes = (1u << (int)ObjectType.Trap) | (1u << (int)ObjectType.Scenery)
             | (1u << (int)ObjectType.Portal) | (1u << (int)ObjectType.Wall);
-        private SpellEyeCandyResolver _trapFxTable;
-        private MesFile _trapMessages;
-
-        internal static bool KnowsTrap(bool usesPartyKnowledge, uint flags) => usesPartyKnowledge
-            ? (flags & (PlayerTrapFlag | SpottedTrapFlag)) != 0 : (flags & PlayerTrapFlag) == 0;
 
         private bool UsesPartyTrapKnowledge(WorldObject actor) => actor.Type == ObjectType.Pc || actor.IsFollower
             || (!string.IsNullOrEmpty(actor.LeaderOid) && FollowerRules.PcLeader(actor, FindNpcLeader));
@@ -30,7 +24,7 @@ namespace Arcanum.Runtime.World
         // sub_427110 checks every floor trap before the walker starts the next step.
         internal bool SpotFloorTrap(WorldObject actor, Vector2Int tile)
         {
-            List<WorldObject> objects = _worldState.ObjectsAt(tile);
+            List<WorldObject> objects = _map.State.ObjectsAt(tile);
             if (objects == null) return false;
             for (int i = 0; i < objects.Count; i++)
             {
@@ -48,7 +42,7 @@ namespace Arcanum.Runtime.World
             if (!actor || !trap || actor.EnsureCritter() == null || trap.Type == ObjectType.Generic && (trap.GenericFlags & 4) != 0)
                 return false;
             bool party = UsesPartyTrapKnowledge(actor);
-            if (KnowsTrap(party, trap.ObjectFlags)) return false;
+            if (RouteCosts.KnowsTrap(party, trap.ObjectFlags)) return false;
             if (!_playerObject || (_playerObject.SpellFlags & 0x100u) == 0)
             {
                 WorldObject shield = WornItem(actor, EquipmentSlots.Shield);
@@ -65,7 +59,7 @@ namespace Arcanum.Runtime.World
                 WriteSpellObjectFlags(trap, "obj_f_flags", flags);
                 if (trap.Type != ObjectType.Trap) ShowTrapMarker(trap);
                 if (actor == _playerObject && _vfs != null)
-                    ShowHudWarning(MesLine(ref _trapMessages, "mes/trap.mes", 0)); // trap.c:285
+                    _messages.Warn(_texts.Trap(0)); // trap.c:285
             }
             return true;
         }
@@ -94,12 +88,14 @@ namespace Arcanum.Runtime.World
             int radius = (file.Flags & 0x80) != 0 ? 4 : (file.Flags & 0x40) != 0 ? 2 : (file.Flags & 0x20) != 0 ? 1 : 0;
             uint counters = slot?.Counters ?? 0;
             List<Critter> victims = null;
-            if (radius > 0 && _worldState != null)
+            if (radius > 0 && _map.State != null)
             {
                 victims = new List<Critter>();
-                if (_playerObject) _worldState.TrackPlayerSector(_playerObject, PlayerTile);
-                _worldState.CollectTurnActors(LiveTileOf(trap), radius, victims);
+                if (_playerObject) _map.State.TrackPlayerSector(_playerObject, PlayerTile);
+                _map.State.CollectTurnActors(LiveTileOf(trap), radius, victims);
             }
+            // 0x4BCC3F; not in arcanum-ce.
+            if (triggerer) FloatOver(triggerer, _texts.Trap(1), UI.FloatingLines.Red);
             PlayTrapFx(triggerer, number, 0);
             trap.StopSpottedTrapEffect?.Invoke();
             trap.StopSpottedTrapEffect = null;
@@ -143,7 +139,7 @@ namespace Arcanum.Runtime.World
                     ApplyTrapDamage(trap, victim, credit, type, Random.Range(Math.Min(low, high), Math.Max(low, high) + 1));
                 }
             }
-            if (victim && (number == MagicTrap || spellId != 0) && FindSpell(spellId) is Spell spell)
+            if (victim && (number == MagicTrap || spellId != 0) && _tables.FindSpell(spellId) is Spell spell)
                 Casting.CastObject(null, spell, victim, options: CastOptions.Free | CastOptions.AnonymousSource);
             if (victim) PlayTrapFx(victim, number, 1);
         }
@@ -153,35 +149,33 @@ namespace Arcanum.Runtime.World
         private void FireTrapArrow(WorldObject source, WorldObject victim, int damage)
         {
             Vector2Int start = LiveTileOf(source), aim = LiveTileOf(victim);
-            var flight = new WeaponProjectile(start, aim, 20, source, victim, true);
+            var flight = new WeaponProjectile(start, aim, 20, source, victim, true, grows: true);
             Func<WorldObject, Vector2Int> liveTile = LiveTileOf;
-            Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt = _worldState.ObjectsAt;
+            Func<Vector2Int, IReadOnlyList<WorldObject>> objectsAt = _map.State.SightObjectsAt;
             Func<bool> intercept = Intercept;
-            Vector3 height = Vector3.up * 0.4f;
             void Arrive()
             {
                 if (!source || !flight.Struck) return;
                 WorldObject struck = flight.Struck;
                 CombatScriptCallbacks.AttackResolved(source, struck, null, true, false);
-                ApplyTrapDamage(source, struck, null, DamageType.Normal, damage);
+                ApplyTrapDamage(source, struck, null, DamageType.Normal, damage, shot: true);
             }
-            FireProjectile((int)SceneryArtResolver.MakeArtId(0, 0), source.transform.position + height,
-                IsoProjection.TileToWorld(flight.End.x, flight.End.y, PixelsPerUnit) + height, onArrive: Arrive,
-                projectileProgress: progress => flight.Advance(progress, liveTile, objectsAt, _playerObject, intercept));
+            uint art = MissileArt.Turn(SceneryArtResolver.MakeArtId(0, 0), MissileArt.Direction(aim.x - start.x, aim.y - start.y));
+            ShowMissile(flight, art, null, samples => flight.Advance(samples, liveTile, objectsAt, intercept), Arrive);
         }
 
-        private void ApplyTrapDamage(WorldObject source, WorldObject victim, WorldObject credit, DamageType type, int amount)
+        private void ApplyTrapDamage(WorldObject source, WorldObject victim, WorldObject credit, DamageType type, int amount, bool shot = false)
         {
             if (!victim) return;
             var damage = new int[Weapon.DamageTypeCount];
             damage[(int)type] = amount;
             Critter critter = victim.EnsureCritter();
             if (critter == null) { ApplyObstacleDamage(source, credit, victim, damage, ranged: true); return; }
-            if (CombatStats.TryApplyDamage(critter, damage, out _, credit ? credit.Critter : null, damageSource: source, combatHit: true)
+            if (CombatStats.TryApplyDamage(critter, damage, out _, credit ? credit.Critter : null, damageSource: source, combatHit: true, trap: !shot)
                 && victim && CombatStats.IsDead(critter)) KillCritter(victim, credit, animate: true);
         }
 
-        private void ShowTrapMarker(WorldObject trap)
+        internal void ShowTrapMarker(WorldObject trap)
         {
             if (trap.StopSpottedTrapEffect == null && trap.Type != ObjectType.Trap && (trap.ObjectFlags & SpottedTrapFlag) != 0)
                 trap.StopSpottedTrapEffect = PlayTrapFx(trap, trap.UseScriptNum, 2);
@@ -190,18 +184,17 @@ namespace Arcanum.Runtime.World
         private Action PlayTrapFx(WorldObject target, int number, int slot)
         {
             if (!target || _vfx == null || _vfs == null || number < MagicTrap || number > PoisonTrap) return null;
-            _trapFxTable ??= new SpellEyeCandyResolver(null, LoadMesIfExists("rules/trapeyecandy.mes"), LoadMesIfExists("art/eye_candy/eye_candy.mes"));
-            SpellFx fx = _trapFxTable.ResolveKey((number - MagicTrap) * 10 + slot);
+            SpellFx fx = _tables.TrapVisuals?.ResolveKey((number - MagicTrap) * 10 + slot);
             if (fx == null) return null;
             if (fx.ArtPath == null && fx.LightArtNumber < 0)
             {
-                if (fx.Sound >= 0) PlaySoundOn(fx.Sound, target);
+                if (fx.Sound >= 0) _scripts.PlaySoundOn(fx.Sound, target);
                 return null;
             }
             (Sprite[] frames, float fps) = ResolveFx(fx);
             (Sprite[] back, float backFps) = ResolveSpellArt(fx.BackArtPath, fx.Palette);
             return _vfx.PlayFx(target.transform.position, Color.white, fx, frames, fps, back, backFps,
-                target.transform, fx.Loops, lightSprite: SpellLightSprite(fx));
+                target.transform, fx.Loops);
         }
     }
 }

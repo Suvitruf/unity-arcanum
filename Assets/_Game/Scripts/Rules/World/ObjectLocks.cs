@@ -16,7 +16,7 @@ namespace Arcanum.Runtime.World
         public const long RelockDelayMs = 3600000, UnjamDelayMs = 86400000;
 
         public static bool IsLockable(WorldObject obj)
-            => obj && (obj.Type == ObjectType.Portal || obj.Type == ObjectType.Container && obj.PrototypeNumber != ArcanumSectorDemo.JunkPilePrototype);
+            => obj && (obj.Type == ObjectType.Portal || obj.Type == ObjectType.Container && obj.PrototypeNumber != WorldObject.JunkPilePrototype);
 
         /// <summary>The object's lock flags (0 for anything that has no lock).</summary>
         public static uint Flags(WorldObject obj)

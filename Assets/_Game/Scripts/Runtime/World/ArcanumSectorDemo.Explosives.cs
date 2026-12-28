@@ -88,16 +88,16 @@ namespace Arcanum.Runtime.World
         // mind-controlled, or his own followers. Dynamite only; a time bomb is laid in peace.
         private void AlarmAtDynamite(WorldObject user)
         {
-            if (_worldState == null || user != _playerObject) return; // ai_attack on a PC; NPCs lay none yet
+            if (_map.State == null || user != _playerObject) return; // ai_attack on a PC; NPCs lay none yet
             Vector2Int at = LiveTileOf(user);
-            foreach (WorldObject npc in new List<WorldObject>(_worldState.Objects))
+            foreach (WorldObject npc in new List<WorldObject>(_map.State.Objects))
             {
                 if (!npc || npc.Type != ObjectType.Npc || npc.IsDead || npc.Off) continue;
                 if ((npc.SpellFlags & FollowerRules.MindControlled) != 0) continue;
                 if (FollowerRules.PcLeader(npc, FindNpcLeader) == user) continue;
                 if (TileDistance(at, LiveTileOf(npc)) > DynamiteAlarmTiles) continue;
-                if (!AiKos.Perceives(npc, user, this, soundRadius: 2)) continue; // LOUDNESS_SILENT
-                MakeHostile(npc, reactsToPlayer: false);
+                if (!AiKos.Perceives(npc, user, this, AiKos.LoudnessSilent)) continue;
+                RespondToAttack(user, npc, AiKos.LoudnessSilent);
             }
         }
 
@@ -108,7 +108,7 @@ namespace Arcanum.Runtime.World
             {
                 FireAtMs = (_timeOfDay ? _timeOfDay.Calendar.TotalMs : 0L) + FuseMs,
                 Spell = spell,
-                Map = _mapFolder,
+                Map = _map.Folder,
                 GlobalX = tile.x + origin.x,
                 GlobalY = tile.y + origin.y,
                 ObjectOid = lit ? SpellObjectIdentity(lit) : null,
@@ -123,28 +123,58 @@ namespace Arcanum.Runtime.World
         /// <summary><c>trap_timeevent_process</c> (trap.c:463, retail 0x4BC780): the spell is cast on the
         /// tile with no caster and no parent — nobody is blamed for what it does and nobody gains by it —
         /// and the lit thing is destroyed. A charge on another map waits for the party to come back; one
-        /// whose tile is not loaded waits for it.</summary>
+        /// on the current map waits for the entire target area to finish loading.</summary>
         public void ProcessBlasts(long gameMs)
         {
-            if (_blasts.Count == 0 || _worldState == null) return;
+            if (_blasts.Count == 0 || _map.State == null || IsChangingMap) return;
             Vector2Int origin = _worldDeltas.RenderOrigin;
             for (int i = _blasts.Count - 1; i >= 0; i--)
             {
                 PendingBlast blast = _blasts[i];
-                if (blast.FireAtMs > gameMs || blast.Map != _mapFolder) continue;
+                if (blast.FireAtMs > gameMs || blast.Map != _map.Folder) continue;
                 var tile = new Vector2Int(blast.GlobalX - origin.x, blast.GlobalY - origin.y);
-                Vector2Int sector = WorldState.SectorOf(tile.x, tile.y);
-                if (!_worldState.IsSectorLoaded(sector))
-                {
-                    RequestEventSector(sector);
-                    continue;
-                }
+                Spell spell = _tables.FindSpell(blast.Spell);
+                if (!BlastAreaReady(tile, spell?.AoeRadius ?? 0)) continue;
                 _blasts.RemoveAt(i);
                 WorldObject lit = blast.ObjectOid != null ? FindSpellObject(blast.ObjectOid) : null;
-                Spell spell = FindSpell(blast.Spell);
-                if (spell != null) Casting.CastAt(null, spell, tile, options: CastOptions.Free | CastOptions.BypassKnowledge);
-                if (lit && (lit.ObjectFlags & 1u) == 0) NotifyObjectConsumed(lit);
+                try
+                {
+                    if (spell != null) Casting.CastAt(null, spell, tile, options: CastOptions.Free | CastOptions.BypassKnowledge);
+                    if (lit && (lit.ObjectFlags & 1u) == 0) NotifyObjectConsumed(lit);
+                }
+                catch (System.Exception e)
+                {
+                    ReportFault("The blast", lit, e);
+                }
             }
+        }
+
+        // CollectSpellTargets uses Chebyshev distance. At a corner even a small radius can
+        // reach four sectors. Wait for publication before collecting victims just once.
+        private bool BlastAreaReady(Vector2Int tile, int radius)
+        {
+            Vector2Int first = WorldState.SectorOf(tile.x - radius, tile.y - radius);
+            Vector2Int last = WorldState.SectorOf(tile.x + radius, tile.y + radius);
+            Vector2Int center = WorldState.SectorOf(tile.x, tile.y);
+            // A read failure defers the blast until the next map load. Do not repeatedly
+            // stream its healthy neighbours while one sector remains unreadable.
+            foreach (Vector2Int failed in _map.FailedSectors)
+                if (failed.x >= first.x && failed.x <= last.x && failed.y >= first.y && failed.y <= last.y
+                    && (failed == center || _sectors.Exists(failed.x, failed.y))) return false;
+            bool ready = true;
+            for (int y = first.y; y <= last.y; ++y)
+            {
+                for (int x = first.x; x <= last.x; ++x)
+                {
+                    var sector = new Vector2Int(x, y);
+                    if (_map.State.IsSectorLoaded(sector)) continue;
+                    // A missing neighbour outside the map has no targets.
+                    if (sector != center && !_sectors.Exists(x, y)) continue;
+                    RequestEventSector(sector);
+                    ready = false;
+                }
+            }
+            return ready;
         }
 
         private void RestoreBlasts(Saves.WorldSaveData session)
