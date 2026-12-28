@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ApanasikDI;
 using Arcanum.Formats.Art;
 using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
@@ -21,6 +22,8 @@ namespace Arcanum.Runtime.Demo
     /// </summary>
     public sealed class ObjectArtGallery : MonoBehaviour
     {
+        [Inject] private Controls.GameInput _input;
+
         [Header("Data")]
         [Tooltip("Art is split across arcanum1..4.dat; all found are mounted.")]
         [SerializeField]
@@ -283,18 +286,17 @@ namespace Arcanum.Runtime.Demo
         private void Update()
         {
             if (_cam == null) return;
-            Controls.GameInput input = Controls.GameInput.Instance;
-            if (input.KeyDown(KeyCode.L)) _showLabels = !_showLabels;
+            if (_input.KeyDown(KeyCode.L)) _showLabels = !_showLabels;
             if (_worldLabels) _worldLabels.ShowGroup(CellGroup, _showLabels && _cam.orthographicSize < CellLabelZoom);
 
             float speed = PanSpeed * (_cam.orthographicSize / 10f);
-            Vector3 pan = input.Pan; // the arrow keys and W A S D
+            Vector3 pan = _input.Pan; // the arrow keys and W A S D
             _cam.transform.position += pan * (speed * Time.deltaTime);
 
             // Middle/right-mouse drag pans (screen delta → world units at the current zoom).
-            Vector3 mouse = input.PointerPosition;
-            if (input.Down(Controls.PointerButton.Secondary) || input.Down(Controls.PointerButton.Tertiary)) _lastMouse = mouse;
-            if (input.Held(Controls.PointerButton.Secondary) || input.Held(Controls.PointerButton.Tertiary))
+            Vector3 mouse = _input.PointerPosition;
+            if (_input.Down(Controls.PointerButton.Secondary) || _input.Down(Controls.PointerButton.Tertiary)) _lastMouse = mouse;
+            if (_input.Held(Controls.PointerButton.Secondary) || _input.Held(Controls.PointerButton.Tertiary))
             {
                 Vector3 d = mouse - _lastMouse;
                 _lastMouse = mouse;
@@ -302,7 +304,7 @@ namespace Arcanum.Runtime.Demo
                 _cam.transform.position -= new Vector3(d.x, d.y, 0f) * unitsPerPixel;
             }
 
-            float scroll = input.Scroll;
+            float scroll = _input.Scroll;
             if (scroll != 0f)
                 _cam.orthographicSize = Mathf.Clamp(
                     _cam.orthographicSize * Mathf.Pow(ZoomStep, -scroll), MinZoom, MaxZoom);

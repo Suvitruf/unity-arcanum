@@ -139,7 +139,7 @@ namespace Arcanum.Runtime.Demo
             MesFile gd = _harness.NpcIsMale ? _gdMale : _gdFemale; // gd file chosen by NPC gender (dialog.c)
             _harness.Generated = gd != null ? new GeneratedDialogText(gd) : null;
             _resumeScriptLine = 0; // a script opened us → resume it after the conversation
-            _convo = new DialogConversation(dlg, startLine, _harness.Intelligence, _harness);
+            _convo = new DialogConversation(dlg, startLine, ctx: _harness);
             _harness.InConversation = true;
             _optionSig = int.MinValue; // force the option cache to recompute for the new node
             Log($"opened '{_npcName}' at line {startLine}  (\"{Trunc(_convo.NpcText)}\")");
@@ -622,6 +622,8 @@ namespace Arcanum.Runtime.Demo
             public void Teleport(object obj, int mapId, int x, int y) => _log?.Invoke($"  SAT_TELEPORT {obj} map {mapId} ({x},{y})");
             public void TogglePortal(object obj) { }
             public void SetLocked(object obj, bool locked) { }
+            public int GetObjectType(object obj) => ReferenceEquals(obj, Pc) ? 15 : ReferenceEquals(obj, Npc) ? 16 : -1;
+            public bool HasNearbyPlayer(object triggerer) => triggerer != null;
             public void FloatLine(object obj, int scriptNum, int lineNum) => _log?.Invoke($"  float line {lineNum}");
             public void PrintLine(object obj, int scriptNum, int lineNum, int messageKind) => _log?.Invoke($"  print line {lineNum}");
             public void ToggleOff(object obj) { }

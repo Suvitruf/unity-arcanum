@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ApanasikDI;
 using Arcanum.Formats.Art;    // FacadeArtResolver
 using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
@@ -26,6 +27,8 @@ namespace Arcanum.Runtime.Demo
     /// </summary>
     public sealed class TileMapDemo : MonoBehaviour
     {
+        [Inject] private GameInput _input;
+
         [Header("Source archives (auto-located if left at defaults)")]
         [Tooltip("Archive with tile art + art/tile/tilename.mes + art/facade/facadename.mes (default arcanum2.dat).")]
         [SerializeField]
@@ -270,23 +273,22 @@ namespace Arcanum.Runtime.Demo
 
             // The pointer's primary button drags the view, the wheel zooms it — unless the pointer is on
             // the interface.
-            GameInput input = GameInput.Instance;
-            bool overUi = PointerUi.IsOverUi();
-            float scroll = overUi ? 0f : input.Scroll;
+            bool overUi = PointerUi.IsOverUi(_input);
+            float scroll = overUi ? 0f : _input.Scroll;
             if (Mathf.Abs(scroll) > 0.01f)
             {
                 _zoom = Mathf.Clamp(_zoom * (1f - scroll * 0.1f), 1f, 200f);
                 _cam.orthographicSize = _zoom;
             }
 
-            if (input.Down(PointerButton.Primary))
+            if (_input.Down(PointerButton.Primary))
             {
                 _dragging = !overUi;
-                _dragOrigin = _cam.ScreenToWorldPoint(input.PointerPosition);
+                _dragOrigin = _cam.ScreenToWorldPoint(_input.PointerPosition);
             }
-            else if (_dragging && input.Held(PointerButton.Primary))
+            else if (_dragging && _input.Held(PointerButton.Primary))
             {
-                Vector3 now = _cam.ScreenToWorldPoint(input.PointerPosition);
+                Vector3 now = _cam.ScreenToWorldPoint(_input.PointerPosition);
                 _cam.transform.position += _dragOrigin - now;
             }
             else
