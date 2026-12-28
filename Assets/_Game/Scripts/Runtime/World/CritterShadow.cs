@@ -3,133 +3,173 @@ using UnityEngine;
 namespace Arcanum.Runtime.World
 {
     /// <summary>
-    /// Two-part shadow for a character sprite: a faint <b>blob</b> ellipse under the feet (always, grounds
-    /// the critter — like the original's <c>OBJ_F_SHADOW</c>), plus a sun-driven <b>sprite projection</b>
-    /// (a flattened, sheared, darkened copy of the current sprite that leans away from the sun and
-    /// lengthens at dawn/dusk). Both are skipped while the critter is off-screen.
+    /// The shadow of a creature, as in the original (light.c:shadow_apply, object.c:716): one drawn picture
+    /// under the feet (<c>OBJ_F_SHADOW</c>), the same at any hour and by any lamp, taken away from the ground.
+    /// <para>With the option <c>GameplaySettings.ProjectedShadows</c> there is one more, which the original
+    /// does not have: the figure itself laid on the ground, away from the sun under the open sky by day, and from
+    /// the nearest lamp where that is stronger.</para>
     /// </summary>
     [RequireComponent(typeof(SpriteRenderer))]
     public sealed class CritterShadow : MonoBehaviour
     {
-        private const float MaxLeanDegrees = 42f;
-        private const float BlobAlpha = 0.32f;
-        private const float MaxLightShadowAlpha = 0.5f; // darkest a lamp-cast shadow gets (right next to it)
+        private const float Darkest = 0.5f; // of a shadow by a lamp, right next to it; the sun counts as much
 
+        // The picture in its own colours. The engine keeps one of its palettes of shadows beside it (light.c,
+        // dword_602E58), but draws without it: the flags are 0x2020 (0x43BA28), no palette override.
+        private static readonly Color32 Shade = new Color32(255, 255, 255, 255);
+        private static readonly Color32 ShadeInWater = new Color32(92, 92, 92, 255); // 0x43BB0A
+
+        private WorldLight _light;
+        private SunShadows _sun;
+        private WorldMaterials _materials;
         private SpriteRenderer _main;
         private WorldObject _body;
-        private TimeOfDay _time;
-        private LightCuller _lights;
-        private SpriteRenderer _blob;
-        private SpriteRenderer _proj;
+        private SpriteRenderer _shadow;
+        private SpriteRenderer _projection;
+        private uint _shadowArtId;
 
-        private float _lightQueryTimer;
-        private bool _hasLight;
-        private Vector2 _lightPos;
-        private float _lightRadius;
+        private float _sourceTimer;
+        private bool _isInSun;
+        private bool _hasLamp;
+        private Vector2 _lamp;
+        private float _lampRadius;
+        private Material _material;
+        private Vector2 _across, _up; // how the figure lies now
+        private Vector3 _shift;       // both lie as low as the creature is drawn
 
-        public void Init(TimeOfDay time, LightCuller lights = null, float blobWorldWidth = 0.6f)
+        internal bool IsCast => _shadow && _shadow.enabled;
+
+        internal bool IsProjected => _projection && _projection.enabled;
+
+        internal bool IsBySun { get; private set; }
+
+        public void Init(WorldLight light, SunShadows sun, WorldMaterials materials)
         {
+            _light = light;
+            _sun = sun;
+            _materials = materials;
             _main = GetComponent<SpriteRenderer>();
-            _body = GetComponent<WorldObject>();
-            _time = time;
-            _lights = lights;
-
-            _blob = MakeChild("Shadow_Blob");
-            _blob.sprite = BlobSprite();
-            _blob.color = new Color(0f, 0f, 0f, BlobAlpha);
-            // Scale the unit blob sprite (0.64 wide @100ppu) to roughly the requested ground footprint.
-            float k = blobWorldWidth / 0.64f;
-            _blob.transform.localScale = new Vector3(k, k, 1f);
-
-            _proj = MakeChild("Shadow_Proj");
+            _shadow = MakeChild("Shadow", transform, materials.Shadow);
         }
 
-        private SpriteRenderer MakeChild(string name)
+        // The object is often put on after the shadow.
+        private void Start() => _body = GetComponent<WorldObject>();
+
+        private static SpriteRenderer MakeChild(string name, Transform parent, Material material)
         {
             var go = new GameObject(name);
-            go.transform.SetParent(transform, false);
-            go.transform.localPosition = Vector3.zero; // critter sprite pivots at the feet — share it
-            return go.AddComponent<SpriteRenderer>();
+            go.transform.SetParent(parent, false); // the art hangs on the feet, as the creature's does
+            var view = go.AddComponent<SpriteRenderer>();
+            view.sharedMaterial = material;
+            view.enabled = false;
+            return view;
         }
 
         private void LateUpdate()
         {
-            if (_main == null) return;
-            // A concealed critter casts no shadow (light.c:833).
-            bool visible = _main.isVisible && !ArcanumSectorDemo.IsConcealed(_body);
-            int baseOrder = _main.sortingOrder;
-
-            if (_blob != null) { _blob.enabled = visible; _blob.sortingOrder = baseOrder - 2; }
-
-            if (!visible || _proj == null) { if (_proj != null) _proj.enabled = false; return; }
-
-            Sprite s = _main.sprite;
-            if (s == null) { _proj.enabled = false; return; }
-
-            // --- Source 1: the sun (daytime). Shadow leans with the sun's azimuth. ---
-            float sunAlpha = _time != null ? _time.ShadowAlpha : 0f;
-            float sunRot = (_time != null ? _time.ShadowLean : 0f) * MaxLeanDegrees;
-            float sunLen = _time != null ? _time.ShadowLength : 0.5f;
-
-            // --- Source 2: the nearest lamp (mainly at night). Shadow points away from it, darker the
-            // closer the critter stands. Query throttled — lights & critters move slowly. ---
-            _lightQueryTimer -= Time.deltaTime;
-            if (_lightQueryTimer <= 0f)
+            if (!_shadow || !_body) return;
+            // A concealed critter casts no shadow (light.c:833), nor does a body on the ground (object.c:709).
+            bool isCast = _main.isVisible && !_body.IsFlat && !Concealment.IsOn(_body);
+            if (isCast)
             {
-                _lightQueryTimer = 0.2f;
-                _hasLight = _lights != null && _lights.TryNearestLight(_main.transform.position, out _lightPos, out _lightRadius);
-            }
-            float lightAlpha = 0f, lightRot = 0f, lightLen = 0.7f;
-            if (_hasLight && _lightRadius > 0.01f)
-            {
-                Vector2 d = (Vector2)_main.transform.position - _lightPos; // away-from-lamp direction
-                float dist = d.magnitude;
-                if (dist < _lightRadius)
+                if (_shadowArtId != _body.ShadowArtId)
                 {
-                    lightAlpha = (1f - dist / _lightRadius) * MaxLightShadowAlpha;
-                    if (dist > 0.001f) lightRot = Mathf.Atan2(d.x / dist, -(d.y / dist)) * Mathf.Rad2Deg;
-                    lightLen = Mathf.Lerp(0.4f, 1f, dist / _lightRadius); // longer the farther from the lamp
+                    _shadowArtId = _body.ShadowArtId;
+                    _shadow.sprite = _light.ShadowSprite(_shadowArtId);
+                }
+                _shadow.color = _body.IsWading ? ShadeInWater : Shade;
+                _shadow.sortingOrder = _main.sortingOrder + DrawOrder.ShadowLayer;
+                Vector3 shift = _body.PictureShift / _body.DrawnScale; // the shadow is as large as the creature, the water as deep
+                if (shift != _shift)
+                {
+                    _shift = shift;
+                    _shadow.transform.localPosition = shift;
+                    if (_projection) _projection.transform.parent.localPosition = shift;
                 }
             }
 
-            // Use whichever source casts the stronger shadow (sun by day, lamp by night).
-            float alpha, rot, len;
-            if (lightAlpha >= sunAlpha) { alpha = lightAlpha; rot = lightRot; len = lightLen; }
-            else { alpha = sunAlpha; rot = sunRot; len = sunLen; }
-
-            if (alpha <= 0.002f) { _proj.enabled = false; return; }
-
-            _proj.enabled = true;
-            _proj.sprite = s;
-            _proj.flipX = _main.flipX;
-            _proj.color = new Color(0f, 0f, 0f, alpha);
-            _proj.sortingOrder = baseOrder - 1;
-            // Flip down + flatten about the feet pivot, then rotate so the shadow extends away from the light.
-            _proj.transform.localScale = new Vector3(1f, -len, 1f);
-            _proj.transform.localRotation = Quaternion.Euler(0f, 0f, rot);
+            _shadow.enabled = isCast;
+            bool isProjected = isCast && _sun.IsWanted && Project();
+            if (_projection) _projection.enabled = isProjected;
         }
 
-        // Shared soft-ellipse blob texture, built once.
-        private static Sprite _blobSprite;
-        private static Sprite BlobSprite()
+        // By the stronger source, the sun or the nearest lamp. False if neither is strong enough.
+        private bool Project()
         {
-            if (_blobSprite != null) return _blobSprite;
-            const int w = 64, h = 32;
-            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp };
-            var px = new Color32[w * h];
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    float nx = (x - w / 2f) / (w / 2f);
-                    float ny = (y - h / 2f) / (h / 2f);
-                    float d = nx * nx + ny * ny;     // elliptical distance²
-                    float falloff = Mathf.Clamp01(1f - d);
-                    px[y * w + x] = new Color32(0, 0, 0, (byte)(falloff * falloff * 255f));
-                }
-            tex.SetPixels32(px);
-            tex.Apply();
-            _blobSprite = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 100f);
-            return _blobSprite;
+            // The lamps stay and the creatures move slowly: five times a second is enough.
+            _sourceTimer -= Time.deltaTime;
+            if (_sourceTimer <= 0f)
+            {
+                _sourceTimer = 0.2f;
+                _isInSun = _sun.IsInSun(transform.position);
+                _hasLamp = _light.TryNearestLamp(transform.position, out _lamp, out _lampRadius);
+            }
+
+            float sun = _isInSun ? _sun.Strength * Darkest : 0f;
+            Vector2 away = (Vector2)transform.position - _lamp;
+            float distance = away.magnitude;
+            float lamp = _hasLamp ? (1f - distance / _lampRadius) * Darkest : 0f;
+            bool isBySun = sun > lamp;
+            if (Mathf.Max(sun, lamp) <= 0.002f) return false;
+
+            if (isBySun)
+            {
+                // As the shadows of the houses fall: every point goes aside by its height, the feet stay.
+                Vector2 shift = _sun.Shift;
+                Show(_materials.SunShadow, Color.white, Vector2.right, new Vector2(shift.x, -shift.y));
+            }
+            else
+            {
+                // Turned away from the lamp, longer the farther from it.
+                Vector2 down = distance > 0.001f ? away / distance : Vector2.down;
+                Show(_materials.OwnColors, new Color(0f, 0f, 0f, lamp), new Vector2(-down.y, down.x), down * Mathf.Lerp(0.4f, 1f, distance / _lampRadius));
+            }
+
+            IsBySun = isBySun;
+            return true;
+        }
+
+        // The figure on the ground: where its width goes and where its height goes.
+        private void Show(Material material, Color color, Vector2 across, Vector2 up)
+        {
+            if (!_projection) _projection = MakeChild("Figure", MakeSlant(), material);
+            if (!ReferenceEquals(material, _material)) _projection.sharedMaterial = _material = material;
+            if (across != _across || up != _up)
+            {
+                _across = across;
+                _up = up;
+                Slant(across, up, out float turnOfFigure, out Vector2 stretch, out float turnOfAll);
+                Transform slant = _projection.transform.parent;
+                _projection.transform.localRotation = Quaternion.Euler(0f, 0f, turnOfFigure);
+                slant.localScale = new Vector3(stretch.x, stretch.y, 1f);
+                slant.localRotation = Quaternion.Euler(0f, 0f, turnOfAll);
+            }
+
+            _projection.sprite = _main.sprite;
+            _projection.flipX = _main.flipX;
+            _projection.color = color;
+            _projection.sortingOrder = _shadow.sortingOrder - 1; // on the ground, under everything that stands
+        }
+
+        private Transform MakeSlant()
+        {
+            Transform slant = new GameObject("ProjectedShadow").transform;
+            slant.SetParent(transform, false);
+            slant.localPosition = _shift;
+            return slant;
+        }
+
+        /// <summary>One transform cannot slant a picture, two can: the inner one turns it, the outer one stretches it
+        /// and turns it again (the singular values of the matrix with the columns <paramref name="across"/> and
+        /// <paramref name="up"/>). The turns are in degrees.</summary>
+        internal static void Slant(Vector2 across, Vector2 up, out float inner, out Vector2 stretch, out float outer)
+        {
+            float e = (across.x + up.y) * 0.5f, f = (across.x - up.y) * 0.5f, g = (across.y + up.x) * 0.5f, h = (across.y - up.x) * 0.5f;
+            float q = Mathf.Sqrt(e * e + h * h), r = Mathf.Sqrt(f * f + g * g);
+            float first = Mathf.Atan2(g, f) * Mathf.Rad2Deg, second = Mathf.Atan2(h, e) * Mathf.Rad2Deg;
+            inner = (second - first) * 0.5f;
+            outer = (second + first) * 0.5f;
+            stretch = new Vector2(q + r, q - r);
         }
     }
 }

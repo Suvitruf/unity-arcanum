@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Arcanum.Runtime.World
 {
     /// <summary>
@@ -7,7 +9,7 @@ namespace Arcanum.Runtime.World
     /// the module's <c>rules/gameinit.mes</c> names (15:00 in Arcanum; the engine's built-in
     /// <c>datetime_start_time_in_milliseconds</c> is 10:00). <see cref="TimeOfDay"/> owns an instance and
     /// advances it at the engine's eight game seconds a real second; systems
-    /// stamp moments with <see cref="TotalMs"/> and format them back via <see cref="FormatDate(long)"/>.
+    /// stamp moments with <see cref="TotalMs"/>.
     /// </summary>
     public sealed class GameCalendar
     {
@@ -59,9 +61,21 @@ namespace Arcanum.Runtime.World
         /// prefer <see cref="Advance"/>, which moves the date forward.</summary>
         public void SetHourOfDay(float hour) => MsOfDay = (hour % 24f + 24f) % 24f * MsPerHour;
 
-        public string FormatDate() => $"{Day}/{Month}/{Year}";
+        /// <summary>The date, its parts in the order the player's system has them in (datetime_format_date, 0x45AC70).</summary>
+        public string FormatDate(CultureInfo culture = null)
+        {
+            foreach (char part in (culture ?? CultureInfo.CurrentCulture).DateTimeFormat.ShortDatePattern)
+            {
+                if (part == 'd') return $"{Day}/{Month}/{Year}";
+                if (part == 'y') return $"{Year}/{Month}/{Day}";
+                if (part == 'M') break;
+            }
 
-        public string FormatDateTime() => $"{Hour:00}:{Minute:00} {Day}/{Month}/{Year}";
+            return $"{Month}/{Day}/{Year}";
+        }
+
+        /// <summary>The hour (datetime_format_time, 0x45AC20).</summary>
+        public string FormatTime() => $"{Hour:00}:{Minute:00}:{(int)(MsOfDay / 1000) % 60:00}";
 
         /// <summary>Splits a stored <see cref="TotalMs"/> stamp into the engine's calendar fields
         /// (datetime_get_year / _month / _day / _hour / _minute).</summary>
@@ -74,14 +88,6 @@ namespace Arcanum.Runtime.World
             year = StartYear + days / (DaysPerMonth * MonthsPerYear);
             hour = (int)(msOfDay / MsPerHour);
             minute = (int)(msOfDay / 60000) % 60;
-        }
-
-        /// <summary>Format a stored <see cref="TotalMs"/> stamp as the engine's date (day/month/year).</summary>
-        public static string FormatDate(long totalMs)
-        {
-            int days = (int)(totalMs / MsPerDay);
-            return $"{days % DaysPerMonth + 1}/{days / DaysPerMonth % MonthsPerYear + 1}" +
-                   $"/{StartYear + days / (DaysPerMonth * MonthsPerYear)}";
         }
     }
 }

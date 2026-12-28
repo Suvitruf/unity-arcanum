@@ -34,14 +34,12 @@ namespace Arcanum.World
 
             internal TerrainResources() { }
 
-            // The caller advances a single build at a time. Never carry the global atlas
-            // override, a profiler scope or a borrowed pixel span across frames.
+            // The caller advances a single build at a time. Never carry a profiler scope or a borrowed pixel span
+            // across frames.
             public bool Advance(long deadline)
             {
                 if (Build == null) return false;
                 Deadline = deadline;
-                RuntimeSpriteAtlas previous = ArtTextureFactory.ActiveAtlas;
-                ArtTextureFactory.ActiveAtlas = null;
                 try
                 {
                     if (Build.MoveNext()) return true;
@@ -53,7 +51,6 @@ namespace Arcanum.World
                     Dispose();
                     throw;
                 }
-                finally { ArtTextureFactory.ActiveAtlas = previous; }
             }
 
             public void Dispose()
@@ -75,15 +72,32 @@ namespace Arcanum.World
             else Object.DestroyImmediate(resource);
         }
 
-        // Source textures are standalone and shared across sector builds. They outlive
-        // every individual mesh, including the non-batched demo's sprite renderers.
+        /// <summary>A picture of the ground as its file stores it, a byte for a pixel. The colours are looked up when the
+        /// atlas of a sector is put together, so the picture needs no texture of its own. Shared by all sectors.</summary>
+        internal sealed class TilePicture
+        {
+            public readonly ArtFrame Frame;
+            public readonly ArtPalette Palette;
+            public Sprite Sprite; // made where the ground is not batched
+
+            public TilePicture(ArtFrame frame, ArtPalette palette)
+            {
+                Frame = frame ?? throw new System.ArgumentNullException(nameof(frame));
+                Palette = palette ?? throw new System.ArgumentNullException(nameof(palette));
+            }
+
+            public int Width => Mathf.Max(Frame.Width, 1);
+            public int Height => Mathf.Max(Frame.Height, 1);
+        }
+
+        // The pictures outlive every individual mesh, and so do the sprites of the non-batched demo.
         public void Dispose()
         {
-            foreach (Sprite sprite in _spriteCache.Values) ReleaseSprite(sprite);
-            foreach (Sprite sprite in _facadeSpriteCache.Values) ReleaseSprite(sprite);
+            foreach (TilePicture picture in _pictures.Values) ReleaseSprite(picture?.Sprite);
+            foreach (TilePicture picture in _facadePictures.Values) ReleaseSprite(picture?.Sprite);
             _tiles.Clear();
-            _spriteCache.Clear();
-            _facadeSpriteCache.Clear();
+            _pictures.Clear();
+            _facadePictures.Clear();
             _artCache.Clear();
         }
 
@@ -103,11 +117,15 @@ namespace Arcanum.World
         private static readonly ProfilerMarker MeshMarker = new ProfilerMarker("Arcanum.Sector.Mesh");
 
         private const int TerrainAtlasSize = 2048;
+
+        // tile_draw_iso (tile.c:667) lays a picture of the ground around the middle of its tile, where things stand.
+        // It does not ask for the hotspot, (39, 39) in most of them.
+        private static readonly Vector2 Middle = new Vector2(0.5f, 0.5f);
         private static readonly List<int> FullOrder = BuildOrder(null);
         private readonly int[] _tileIndices = new int[SectorTerrain.TileCount];
         private readonly bool[] _tileMirrors = new bool[SectorTerrain.TileCount];
         private readonly List<Vector3> _vertices = new List<Vector3>(SectorTerrain.TileCount * 4);
-        private readonly List<Vector2> _uvs = new List<Vector2>(SectorTerrain.TileCount * 4);
+        private readonly List<Vector3> _uvs = new List<Vector3>(SectorTerrain.TileCount * 4);
         private readonly List<int> _triangles = new List<int>(SectorTerrain.TileCount * 6);
         private readonly Color32[] _colors = new Color32[SectorTerrain.TileCount * 4];
 
@@ -129,11 +147,11 @@ namespace Arcanum.World
         private readonly FacadeArtResolver _facades; // large buildings stored in the tile layer (TIG type 11)
         private readonly float _pixelsPerUnit;
 
-        private readonly Dictionary<string, Sprite> _spriteCache = new Dictionary<string, Sprite>();
+        private readonly Dictionary<string, TilePicture> _pictures = new Dictionary<string, TilePicture>();
         private readonly Dictionary<string, ArtFile> _artCache = new Dictionary<string, ArtFile>();
-        private readonly Dictionary<(string, int), Sprite> _facadeSpriteCache = new Dictionary<(string, int), Sprite>();
+        private readonly Dictionary<(string, int), TilePicture> _facadePictures = new Dictionary<(string, int), TilePicture>();
         private readonly HashSet<string> _blendMissSamples = new HashSet<string>();
-        private readonly Dictionary<uint, (Sprite Sprite, bool MissingBlend)> _tiles = new Dictionary<uint, (Sprite, bool)>();
+        private readonly Dictionary<uint, (TilePicture Picture, bool MissingBlend)> _tiles = new Dictionary<uint, (TilePicture, bool)>();
         private int _mountVersion;
         private bool _hadLooseArt;
         private int _blendMisses;
@@ -185,12 +203,9 @@ namespace Arcanum.World
                 while (build.Advance(long.MaxValue)) { }
                 return build;
             }
-            // Terrain tiles must NOT use the shared sprite atlas: the batched path packs each tile's own texture
-            // into its mesh atlas (Texture2D.PackTextures), so a tile sprite whose .texture is a shared atlas page
-            // would pack garbage and break the UVs. Build tiles with standalone textures; restore the atlas after.
+            // The sprites are destroyed one by one with their textures, so none of them lies on a page of the shared
+            // sprite atlas: they have textures of their own.
             RefreshTileChoices();
-            RuntimeSpriteAtlas prevAtlas = ArtTextureFactory.ActiveAtlas;
-            ArtTextureFactory.ActiveAtlas = null;
             var resources = new TerrainResources();
             try
             {
@@ -202,26 +217,22 @@ namespace Arcanum.World
                 resources.Dispose();
                 throw;
             }
-            finally { ArtTextureFactory.ActiveAtlas = prevAtlas; }
         }
 
-        // Decode and upload individual source tiles ahead of the atlas build.
-        // Never suspend inside the shared atlas override. Keep filler, flags and miss counts
-        // in the actual render pass. Mutable loose art is resolved only during that pass.
+        // Read and decode the pictures of the tiles ahead of the atlas build. Keep filler, flags and miss
+        // counts in the actual render pass. Mutable loose art is resolved only during that pass.
         public int WarmTiles(SectorTerrain terrain, int cursor, long deadline)
         {
             if (cursor == 0) RefreshTileChoices();
             if (_hadLooseArt) return SectorTerrain.TileCount;
-            RuntimeSpriteAtlas previous = ArtTextureFactory.ActiveAtlas;
             int misses = _blendMisses;
-            ArtTextureFactory.ActiveAtlas = null;
             try
             {
                 while (cursor < SectorTerrain.TileCount)
                 {
                     uint id = terrain.TileArtIds[cursor++];
                     if (_tiles.ContainsKey(id)) continue;
-                    GetTileSprite(id);
+                    GetTilePicture(id);
                     if (System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) break;
                 }
                 return cursor;
@@ -229,7 +240,6 @@ namespace Arcanum.World
             finally
             {
                 _blendMisses = misses;
-                ArtTextureFactory.ActiveAtlas = previous;
             }
         }
 
@@ -242,13 +252,14 @@ namespace Arcanum.World
                 return;
             }
 
-            Sprite filler = GetTileSprite(MostCommonArtId(terrain));
+            Sprite filler = SpriteOf(GetTilePicture(MostCommonArtId(terrain)));
             var parent = NewChild("Tiles", root);
             for (int y = 0; y < SectorTerrain.Size; y++)
             {
                 for (int x = 0; x < SectorTerrain.Size; x++)
                 {
-                    Sprite sprite = GetTileSprite(terrain.At(x, y)) ?? filler;
+                    Sprite sprite = SpriteOf(GetTilePicture(terrain.At(x, y)));
+                    if (!sprite) sprite = filler;
                     if (!sprite) continue;
                     int gx = offX + x, gy = offY + y;
                     placeTile($"Tile_{x}_{y}", parent, sprite, IsoProjection.TileToWorld(gx, gy, _pixelsPerUnit), (gx + gy) * 2);
@@ -257,25 +268,21 @@ namespace Arcanum.World
         }
 
         // A regular grid preserves the source texels without running a general rectangle packer.
-        // Leave mixed facade sizes, modded formats and oversized inputs to Unity's scaling policy.
+        // Leave mixed facade sizes and oversized inputs to Unity's scaling policy.
         private const int Gap = 2;
 
-        internal static Texture2D CreateTileGrid(IReadOnlyList<Texture2D> sources, out Rect[] rects, out int columns)
+        internal static Texture2D CreateTileGrid(IReadOnlyList<TilePicture> sources, out Rect[] rects, out int columns)
         {
             columns = 0;
             rects = null;
             int count = sources.Count;
-            if (count == 0 || !sources[0]) return null;
-            int width = sources[0].width, height = sources[0].height;
+            if (count == 0) return null;
+            int width = sources[0].Width, height = sources[0].Height;
             int maxColumns = (TerrainAtlasSize + Gap) / (width + Gap);
             int maxRows = (TerrainAtlasSize + Gap) / (height + Gap);
             if (count > maxColumns * maxRows) return null;
-            for (int i = 0; i < count; i++)
-            {
-                Texture2D tex = sources[i];
-                if (!tex || !tex.isReadable || tex.format != TextureFormat.RGBA32 || tex.mipmapCount != 1
-                    || tex.width != width || tex.height != height) return null;
-            }
+            for (int i = 1; i < count; i++)
+                if (sources[i].Width != width || sources[i].Height != height) return null;
 
             columns = Mathf.CeilToInt(Mathf.Sqrt(count * (float)(height + Gap) / (width + Gap)));
             columns = Mathf.Clamp(columns, (count + maxRows - 1) / maxRows, Mathf.Min(count, maxColumns));
@@ -286,10 +293,10 @@ namespace Arcanum.World
             return new Texture2D(stride, lines, TextureFormat.RGBA32, mipChain: false);
         }
 
-        internal static int CopyTileGrid(IReadOnlyList<Texture2D> sources, Texture2D atlas, Rect[] rects, int columns, int cursor, long deadline)
+        internal static int CopyTileGrid(IReadOnlyList<TilePicture> sources, Texture2D atlas, Rect[] rects, int columns, int cursor, long deadline)
         {
             using var sample = AtlasCopyMarker.Auto();
-            int width = sources[0].width, height = sources[0].height;
+            int width = sources[0].Width, height = sources[0].Height;
             int stride = atlas.width, lines = atlas.height;
             var pixels = atlas.GetPixelData<Color32>(0).AsSpan();
             if (cursor == 0) pixels.Clear();
@@ -297,30 +304,41 @@ namespace Arcanum.World
             {
                 int i = cursor++;
                 int x = i % columns * (width + Gap), y = i / columns * (height + Gap);
-                var source = sources[i].GetPixelData<Color32>(0).AsSpan();
-                for (int row = 0; row < height; row++)
-                    source.Slice(row * width, width).CopyTo(pixels.Slice((y + row) * stride + x, width));
+                ArtTextureFactory.WritePixels(sources[i].Frame, sources[i].Palette, false, pixels.Slice(y * stride + x), stride);
                 rects[i] = new Rect((float)x / stride, (float)y / lines, (float)width / stride, (float)height / lines);
                 if (deadline != long.MaxValue && System.Diagnostics.Stopwatch.GetTimestamp() >= deadline) break;
             }
             return cursor;
         }
 
-        // Batched terrain: pack the sector's distinct tile textures into one atlas, then emit a single mesh of
+        private static Rect[] PackTiles(IReadOnlyList<TilePicture> sources, Texture2D atlas)
+        {
+            var textures = new Texture2D[sources.Count];
+            try
+            {
+                for (int i = 0; i < textures.Length; i++)
+                    textures[i] = ArtTextureFactory.CreateTexture(sources[i].Frame, sources[i].Palette, keepsPixels: true);
+                return atlas.PackTextures(textures, Gap, TerrainAtlasSize, makeNoLongerReadable: true);
+            }
+            finally
+            {
+                foreach (Texture2D texture in textures) Release(texture);
+            }
+        }
+
+        // Batched terrain: pack the sector's distinct tile pictures into one atlas, then emit a single mesh of
         // 4096 quads (one draw call) instead of 4096 GameObjects. Quads are ordered back-to-front by iso depth so
         // the diamond edges overlap correctly within the one transparent mesh.
         private System.Collections.IEnumerator BuildTerrainMesh(SectorTerrain terrain, int offX, int offY, Transform root, Material baseMaterial, int sortingOrder, TerrainResources resources)
         {
             const int size = SectorTerrain.Size;
-            Sprite filler = GetTileSprite(MostCommonArtId(terrain));
+            TilePicture filler = GetTilePicture(MostCommonArtId(terrain));
 
-            var distinct = new List<Texture2D>();
-            var indexByTex = new Dictionary<Texture2D, int>();
+            var distinct = new List<TilePicture>();
+            var indexByPicture = new Dictionary<TilePicture, int>();
             bool complete = true;
             int[] tileTex = _tileIndices;
             bool[] tileFlip = _tileMirrors; // mirrored blend tiles (flip edges) reuse canonical art flipped
-            Sprite sample = null;
-
             using (ResolveTilesMarker.Auto())
             {
                 for (int y = 0; y < size; y++)
@@ -328,32 +346,29 @@ namespace Arcanum.World
                     for (int x = 0; x < size; x++)
                     {
                         uint aid = terrain.At(x, y);
-                        Sprite own = GetTileSprite(aid);
-                        Sprite sp = own ?? filler;
-
-                        Texture2D tex = sp ? sp.texture : null;
-                        if (!tex)
+                        TilePicture own = GetTilePicture(aid);
+                        TilePicture picture = own ?? filler;
+                        if (picture == null)
                         {
                             complete = false;
                             tileTex[y * size + x] = -1;
                             continue;
                         }
 
-                        sample ??= sp;
-                        if (!indexByTex.TryGetValue(tex, out int idx))
+                        if (!indexByPicture.TryGetValue(picture, out int idx))
                         {
                             idx = distinct.Count;
-                            indexByTex[tex] = idx;
-                            distinct.Add(tex);
+                            indexByPicture[picture] = idx;
+                            distinct.Add(picture);
                         }
 
                         tileTex[y * size + x] = idx;
-                        tileFlip[y * size + x] = own && TileArtId.IsMirrored(aid);
+                        tileFlip[y * size + x] = own != null && TileArtId.IsMirrored(aid);
                     }
                 }
             }
 
-            if (!sample) yield break;
+            if (distinct.Count == 0) yield break;
             if (System.Diagnostics.Stopwatch.GetTimestamp() >= resources.Deadline) yield return null;
 
             Texture2D atlas;
@@ -371,7 +386,7 @@ namespace Arcanum.World
                 if (!grid)
                 {
                     using var fallback = AtlasFallbackMarker.Auto();
-                    rects = atlas.PackTextures(distinct.ToArray(), 2, TerrainAtlasSize, makeNoLongerReadable: true);
+                    rects = PackTiles(distinct, atlas);
                 }
             }
             if (columns > 0)
@@ -389,9 +404,8 @@ namespace Arcanum.World
             if (System.Diagnostics.Stopwatch.GetTimestamp() >= resources.Deadline) yield return null;
 
             using var meshSample = MeshMarker.Auto();
-            // Quad footprint + pivot from a sample tile (all tiles share 78×40 with the same hotspot).
-            float w = sample.rect.width / _pixelsPerUnit, h = sample.rect.height / _pixelsPerUnit;
-            float px = sample.pivot.x / sample.rect.width, py = sample.pivot.y / sample.rect.height;
+            // All tiles share 78×40.
+            float w = distinct[0].Width / _pixelsPerUnit, h = distinct[0].Height / _pixelsPerUnit;
 
             var order = complete ? FullOrder : BuildOrder(tileTex);
             var verts = _vertices;
@@ -404,7 +418,7 @@ namespace Arcanum.World
             {
                 int x = i % size, y = i / size;
                 Vector3 pos = IsoProjection.TileToWorld(offX + x, offY + y, _pixelsPerUnit);
-                Vector3 bl = pos + new Vector3(-px * w, -py * h, 0f);
+                Vector3 bl = pos - new Vector3(w * Middle.x, h * Middle.y, 0f);
                 int b = verts.Count;
                 verts.Add(bl);
                 verts.Add(bl + new Vector3(w, 0f, 0f));
@@ -414,10 +428,11 @@ namespace Arcanum.World
                 // Mirrored tiles (flip edges 2/9/12/13) reuse the canonical art with horizontally swapped U.
                 float u0 = tileFlip[i] ? r.xMax : r.xMin;
                 float u1 = tileFlip[i] ? r.xMin : r.xMax;
-                uvs.Add(new Vector2(u0, r.yMin));
-                uvs.Add(new Vector2(u1, r.yMin));
-                uvs.Add(new Vector2(u0, r.yMax));
-                uvs.Add(new Vector2(u1, r.yMax));
+                float kind = TileArtId.TileType(terrain.At(x, y)); // indoors or outdoors, for the light (Arcanum/WorldTerrain)
+                uvs.Add(new Vector3(u0, r.yMin, kind));
+                uvs.Add(new Vector3(u1, r.yMin, kind));
+                uvs.Add(new Vector3(u0, r.yMax, kind));
+                uvs.Add(new Vector3(u1, r.yMax, kind));
                 tris.Add(b);
                 tris.Add(b + 2);
                 tris.Add(b + 3);
@@ -432,8 +447,8 @@ namespace Arcanum.World
             mesh.SetVertices(verts);
             mesh.SetUVs(0, uvs);
             mesh.SetTriangles(tris, 0);
-            // White vertex colours: the 2D lit sprite shader multiplies by vertex colour, and a bare mesh
-            // otherwise defaults to black under it. Harmless for the unlit material too.
+            // White vertex colours: the sprite shaders of the demo scenes multiply by them, and a bare mesh
+            // otherwise defaults to black under them.
             mesh.SetColors(_colors, 0, verts.Count);
             mesh.RecalculateBounds();
 
@@ -450,26 +465,33 @@ namespace Arcanum.World
         }
 
         /// <summary>
-        /// Resolves a terrain tile art-id to its sprite: facade tiles (large buildings, TIG type 11) decode to the
+        /// Resolves a terrain tile art-id to its picture: facade tiles (large buildings, TIG type 11) decode to the
         /// facade art's 78×40 frame; everything else routes through the blend/variant resolver with a base fallback.
         /// Returns null when no art file exists. Cached.
         /// </summary>
-        private Sprite GetTileSprite(uint artId)
+        private TilePicture GetTilePicture(uint artId)
         {
             if (_tiles.TryGetValue(artId, out var cached))
             {
                 if (cached.MissingBlend) _blendMisses++;
-                return cached.Sprite;
+                return cached.Picture;
             }
 
             int before = _blendMisses;
-            Sprite sprite = ResolveTileSprite(artId);
-            _tiles.Add(artId, (sprite, before != _blendMisses));
-            return sprite;
+            TilePicture picture = ResolveTilePicture(artId);
+            _tiles.Add(artId, (picture, before != _blendMisses));
+            return picture;
+        }
+
+        private Sprite SpriteOf(TilePicture picture)
+        {
+            if (picture == null) return null;
+            if (!picture.Sprite) picture.Sprite = ArtTextureFactory.CreateSprite(picture.Frame, picture.Palette, _pixelsPerUnit, Middle);
+            return picture.Sprite;
         }
 
         // A loose variant can appear or disappear between sector builds. Keep choices local to
-        // the build in that case. The path caches still own the standalone source sprites.
+        // the build in that case. The path caches still own the pictures.
         private void RefreshTileChoices()
         {
             bool hasLooseArt = false;
@@ -485,18 +507,18 @@ namespace Arcanum.World
             _hadLooseArt = hasLooseArt;
         }
 
-        private Sprite ResolveTileSprite(uint artId)
+        private TilePicture ResolveTilePicture(uint artId)
         {
             // Facade tiles (large buildings) live in the tile layer as TIG type 11; resolve them to the facade
             // art's specific 78×40 frame instead of falling back to filler terrain.
-            if (ArtId.Type(artId) == ArtId.TypeFacade) return GetFacadeSprite(artId);
+            if (ArtId.Type(artId) == ArtId.TypeFacade) return GetFacadePicture(artId);
             string path = _tileResolver.ResolveExisting(artId, _vfs.Exists, OnTileBlendMissing);
             if (path == null)
             {
                 path = _tileResolver.BaseFallback(artId);
                 if (path == null || !_vfs.Exists(path)) return null;
             }
-            return GetSprite(path); // hotspot pivot, like objects/roofs and the engine
+            return GetPicture(path);
         }
 
         // A blend whose every variant was absent (after the variant search) — the cases that may still need
@@ -507,15 +529,15 @@ namespace Arcanum.World
             if (_blendMissSamples.Count < 24) _blendMissSamples.Add($"{name1}+{name2} e{edge}");
         }
 
-        // The 78×40 facade frame for a facade tile id (its own hotspot, like a tile). Cached by (path, frame).
-        private Sprite GetFacadeSprite(uint artId)
+        // The 78×40 facade frame for a facade tile id. Cached by (path, frame).
+        private TilePicture GetFacadePicture(uint artId)
         {
             string path = _facades?.Resolve(artId);
             if (path == null || !_vfs.Exists(path)) return null;
             int frame = FacadeArtResolver.Frame(artId);
-            if (_facadeSpriteCache.TryGetValue((path, frame), out var cached)) return cached;
+            if (_facadePictures.TryGetValue((path, frame), out TilePicture cached)) return cached;
 
-            Sprite sprite = null;
+            TilePicture picture = null;
             try
             {
                 if (!_artCache.TryGetValue(path, out var art))
@@ -526,28 +548,27 @@ namespace Arcanum.World
 
                 ArtFrame[] frames = art.Rotations[0].Frames;
                 ArtFrame f = frames[Mathf.Clamp(frame, 0, frames.Length - 1)];
-                sprite = ArtTextureFactory.CreateSprite(f, art.PrimaryPalette, _pixelsPerUnit);
+                picture = new TilePicture(f, art.PrimaryPalette);
             }
             catch (System.Exception ex) { Debug.LogWarning($"facade decode failed '{path}' frame {frame}: {ex.Message}"); }
 
-            _facadeSpriteCache[(path, frame)] = sprite;
-            return sprite;
+            _facadePictures[(path, frame)] = picture;
+            return picture;
         }
 
-        private Sprite GetSprite(string path)
+        private TilePicture GetPicture(string path)
         {
-            if (_spriteCache.TryGetValue(path, out var cached)) return cached;
-            Sprite sprite = null;
+            if (_pictures.TryGetValue(path, out TilePicture cached)) return cached;
+            TilePicture picture = null;
             try
             {
                 ArtFile art = ArtReader.Read(_vfs.ReadAllBytes(path));
-                ArtFrame frame = art.Rotations[0].Frames[0];
-                sprite = ArtTextureFactory.CreateSprite(frame, art.PrimaryPalette, _pixelsPerUnit);
+                picture = new TilePicture(art.Rotations[0].Frames[0], art.PrimaryPalette);
             }
             catch (System.Exception ex) { Debug.LogWarning($"decode failed '{path}': {ex.Message}"); }
 
-            _spriteCache[path] = sprite;
-            return sprite;
+            _pictures[path] = picture;
+            return picture;
         }
 
         private static Transform NewChild(string name, Transform parent)

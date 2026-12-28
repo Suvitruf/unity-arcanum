@@ -36,24 +36,31 @@ namespace Arcanum.Runtime.Art
 
         // Built sprites. Each key carries everything that changes the PIXELS, so two callers wanting the
         // same art in different poses can't collide.
-        private readonly Dictionary<(string, Vector2?), Sprite> _simple = new Dictionary<(string, Vector2?), Sprite>();
+        private readonly Dictionary<string, Sprite> _simple = new Dictionary<string, Sprite>();
+        private readonly Dictionary<string, Sprite> _icons = new Dictionary<string, Sprite>();
         private readonly Dictionary<(string, int, bool), Sprite> _roof = new Dictionary<(string, int, bool), Sprite>();
         private readonly Dictionary<(string, int, int, int), Sprite> _critter = new Dictionary<(string, int, int, int), Sprite>();
         private readonly Dictionary<(string, int), Sprite> _wall = new Dictionary<(string, int), Sprite>();
-        private readonly Dictionary<(string, int, bool), Sprite> _portal = new Dictionary<(string, int, bool), Sprite>();
+        private readonly Dictionary<(string, bool, int, bool), Sprite> _portal = new Dictionary<(string, bool, int, bool), Sprite>();
         private readonly Dictionary<(string, int, int), Sprite[]> _animations = new Dictionary<(string, int, int), Sprite[]>();
         private readonly HashSet<string> _stillImages = new HashSet<string>();
         private readonly Dictionary<string, Sprite> _bmp = new Dictionary<string, Sprite>();
+
+        /// <summary>For those who may ask it later and must not keep all of it in memory until then.</summary>
+        public WeakReference<ArtCache> Link { get; }
+
+        /// <summary>Which points of the pictures in the world are drawn. Not of icons and portraits.</summary>
+        public SpriteShapes Shapes { get; } = new SpriteShapes();
 
         /// <summary>The shared packing atlas, or null when atlasing is off (one texture per sprite).</summary>
         public RuntimeSpriteAtlas Atlas { get; }
 
         public ArtCache(DatVirtualFileSystem vfs, float pixelsPerUnit, bool useAtlas)
         {
+            Link = new WeakReference<ArtCache>(this);
             _vfs = vfs;
             _ppu = pixelsPerUnit;
             Atlas = useAtlas ? new RuntimeSpriteAtlas() : null;
-            ArtTextureFactory.ActiveAtlas = Atlas; // the factory packs through whatever is active
         }
 
         /// <summary>Uploads any atlas page written since the last call — cheap when nothing changed. Drive
@@ -63,7 +70,7 @@ namespace Arcanum.Runtime.Art
         /// <summary>A one-line summary for diagnostics overlays: what the cache is actually holding.</summary>
         public string Stats()
         {
-            int sprites = _simple.Count + _roof.Count + _critter.Count + _wall.Count + _portal.Count + _bmp.Count;
+            int sprites = _simple.Count + _icons.Count + _roof.Count + _critter.Count + _wall.Count + _portal.Count + _bmp.Count;
             long atlasMb = Atlas != null ? Atlas.ApproxBytes / (1024 * 1024) : 0;
             return $"ArtCache: {_files.Count} .art files, {sprites} sprites, " +
                    $"{(Atlas != null ? $"{Atlas.PageCount} atlas page(s) ≈ {atlasMb} MB" : "no atlas")}";
@@ -122,13 +129,17 @@ namespace Arcanum.Runtime.Art
 
         // ---- sprites -------------------------------------------------------------------------------
 
-        /// <summary>Rotation 0, frame 0 — plain scenery/items. <paramref name="pivotOverride"/> is part of the
-        /// key: the same art is asked for both hotspot-anchored (in the world) and centred (as an inventory
-        /// icon), and one cache entry cannot serve both.</summary>
-        public Sprite Simple(string path, Vector2? pivotOverride = null)
+        /// <summary>Rotation 0, frame 0 — plain scenery and items as they stand in the world.</summary>
+        public Sprite Simple(string path) => First(_simple, path, isIcon: false);
+
+        /// <summary>The same picture for the interface: centred, and with its pixels at hand, for the mouse pointer
+        /// is put together from the icon it carries and a schematic makes one gray.</summary>
+        public Sprite Icon(string path) => First(_icons, path, isIcon: true);
+
+        private Sprite First(Dictionary<string, Sprite> sprites, string path, bool isIcon)
         {
-            var key = (path, pivotOverride);
-            if (_simple.TryGetValue(key, out Sprite cached)) return cached;
+            if (string.IsNullOrEmpty(path)) return null;
+            if (sprites.TryGetValue(path, out Sprite cached)) return cached;
 
             Sprite sprite = null;
             // retain: false — this is the highest-cardinality path (every scenery/item art in every sector)
@@ -140,10 +151,14 @@ namespace Arcanum.Runtime.Art
             try
             {
                 if (art != null)
-                    sprite = ArtTextureFactory.CreateSprite(art.Rotations[0].Frames[0], art.PrimaryPalette, _ppu, pivotOverride);
+                {
+                    sprite = ArtTextureFactory.CreateSprite(art.Rotations[0].Frames[0], art.PrimaryPalette, _ppu,
+                        isIcon ? new Vector2(0.5f, 0.5f) : (Vector2?)null, keepsPixels: isIcon, atlas: Atlas);
+                    if (!isIcon) Shapes.Note(sprite, art.Rotations[0].Frames[0], isMirrored: false, isKept: _files.ContainsKey(path));
+                }
             }
             catch (Exception ex) { Debug.LogWarning($"[ArtCache] sprite build failed '{path}': {ex.Message}"); }
-            _simple[key] = sprite;
+            sprites[path] = sprite;
             return sprite;
         }
 
@@ -153,7 +168,8 @@ namespace Arcanum.Runtime.Art
                 || (file != null && file.Rotations.Count > 0 && file.Rotations[0].Frames.Length > 1));
 
         /// <summary>A specific frame of rotation 0, optionally mirrored. Roofs and state-framed scenery.
-        /// The mirror flips the PIXELS in place (engine roof flip), not <c>SpriteRenderer.flipX</c>.</summary>
+        /// The mirror flips the PIXELS in place (engine roof flip), not <c>SpriteRenderer.flipX</c>. A mirrored roof has the
+        /// second palette (tig_art_roof_id_piece_set, 0x504880), darker in two arts and missing in the others.</summary>
         public Sprite Roof(string path, int frameIndex, bool flip)
         {
             var key = (path, frameIndex, flip);
@@ -167,7 +183,8 @@ namespace Arcanum.Runtime.Art
                 {
                     ArtFrame[] frames = art.Rotations[0].Frames;
                     ArtFrame frame = frames[Mathf.Clamp(frameIndex, 0, frames.Length - 1)];
-                    sprite = ArtTextureFactory.CreateSprite(frame, art.PrimaryPalette, _ppu, null, mirrorX: flip);
+                    sprite = ArtTextureFactory.CreateSprite(frame, art.PaletteAt(flip ? 1 : 0), _ppu, null, mirrorX: flip, atlas: Atlas);
+                    Shapes.Note(sprite, frame, flip, isKept: true);
                 }
             }
             catch (Exception ex) { Debug.LogWarning($"[ArtCache] roof build failed '{path}' frame {frameIndex}: {ex.Message}"); }
@@ -190,13 +207,18 @@ namespace Arcanum.Runtime.Art
                 {
                     ArtFrame[] frames = art.Rotations[Mathf.Clamp(rotation, 0, art.Rotations.Count - 1)].Frames;
                     ArtFrame f = frames[Mathf.Clamp(frame, 0, frames.Length - 1)];
-                    sprite = ArtTextureFactory.CreateSprite(f, art.PaletteAt(palette), _ppu);
+                    sprite = ArtTextureFactory.CreateSprite(f, art.PaletteAt(palette), _ppu, atlas: Atlas);
+                    Shapes.Note(sprite, f, isMirrored: false, isKept: true);
                 }
             }
             catch (Exception ex) { Debug.LogWarning($"[ArtCache] critter build failed '{path}' rot {rotation}: {ex.Message}"); }
             _critter[key] = sprite;
             return sprite;
         }
+
+        /// <summary>The frames of a visual effect in its own colours, null when there is no such picture.</summary>
+        public (Sprite[] Frames, float Fps) Effect(string path, int palette, int rotation = 0)
+            => !string.IsNullOrEmpty(path) && _vfs != null && _vfs.Exists(path) ? CritterAnimation(path, rotation, palette) : (null, 0f);
 
         /// <summary>Every frame of one critter animation (one <c>.art</c> file = one anim) at a facing, plus
         /// the file's frame rate. Empty array + 0 fps when the art is unavailable.</summary>
@@ -220,7 +242,8 @@ namespace Arcanum.Runtime.Art
         /// pixels in place and remaps <c>hot_x → width - hot_x - 2</c>.</summary>
         public Sprite Portal(string path, int rotation, int frame, bool flip)
         {
-            var key = (path, frame, flip);
+            bool isShifted = rotation < 2 || rotation > 5; // the same picture hangs in walls of either kind
+            var key = (path, isShifted, frame, flip);
             if (_portal.TryGetValue(key, out Sprite cached)) return cached;
 
             Sprite sprite = null;
@@ -233,10 +256,11 @@ namespace Arcanum.Runtime.Art
                     ArtFrame f = frames[Mathf.Clamp(frame, 0, frames.Length - 1)];
                     int w = Mathf.Max(f.Width, 1), h = Mathf.Max(f.Height, 1);
                     int hotX = f.HotX, hotY = f.HotY;
-                    if (rotation < 2 || rotation > 5) { hotX -= 40; hotY += 20; } // engine wall/portal hotspot shift
-                    if (flip) hotX = w - hotX - 2;                               // engine mirrored-hotspot remap
+                    if (isShifted) { hotX -= 40; hotY += 20; } // engine wall/portal hotspot shift
+                    if (flip) hotX = MirroredHotX(w, hotX);
                     var pivot = new Vector2(hotX / (float)w, (h - hotY) / (float)h);
-                    sprite = ArtTextureFactory.CreateSprite(f, art.PrimaryPalette, _ppu, pivot, mirrorX: flip);
+                    sprite = ArtTextureFactory.CreateSprite(f, art.PrimaryPalette, _ppu, pivot, mirrorX: flip, atlas: Atlas);
+                    Shapes.Note(sprite, f, flip, isKept: true);
                 }
             }
             catch (Exception ex) { Debug.LogWarning($"[ArtCache] portal build failed '{path}' rot {rotation} frame {frame}: {ex.Message}"); }
@@ -244,9 +268,13 @@ namespace Arcanum.Runtime.Art
             return sprite;
         }
 
+        /// <summary>Where the hot point of a wall or a door lies once its picture is mirrored (tig_art_frame_data, retail
+        /// 0x503311). Not simply on the other side: only so do the walls of all four directions meet.</summary>
+        internal static int MirroredHotX(int width, int hotX) => width - hotX - 2;
+
         /// <summary>Wall sprite with the engine's per-rotation hotspot shift baked into the pivot. The
-        /// cardinal-1/3 mirror is left to <c>SpriteRenderer.flipX</c> at the call site (the in-place mirror
-        /// regressed the village walls), so this returns the un-mirrored sprite.</summary>
+        /// cardinal-1/3 mirror is left to <c>SpriteRenderer.flipX</c> at the call site, so this returns the un-mirrored
+        /// sprite, with the pivot about which it turns onto the place of the mirrored one.</summary>
         public Sprite Wall(string path, int rotation)
         {
             var key = (path, rotation);
@@ -262,8 +290,10 @@ namespace Arcanum.Runtime.Art
                     int w = Mathf.Max(frame.Width, 1), h = Mathf.Max(frame.Height, 1);
                     int hotX = frame.HotX, hotY = frame.HotY;
                     if (rotation < 2 || rotation > 5) { hotX -= 40; hotY += 20; } // engine wall/portal hotspot shift
+                    if (rotation / 2 % 2 == 1) hotX = w - MirroredHotX(w, hotX);
                     var pivot = new Vector2(hotX / (float)w, (h - hotY) / (float)h);
-                    sprite = ArtTextureFactory.CreateSprite(frame, art.PrimaryPalette, _ppu, pivot);
+                    sprite = ArtTextureFactory.CreateSprite(frame, art.PrimaryPalette, _ppu, pivot, atlas: Atlas);
+                    Shapes.Note(sprite, frame, isMirrored: false, isKept: true);
                 }
             }
             catch (Exception ex) { Debug.LogWarning($"[ArtCache] wall build failed '{path}' rot {rotation}: {ex.Message}"); }
@@ -298,15 +328,12 @@ namespace Arcanum.Runtime.Art
 
         // ---- teardown ------------------------------------------------------------------------------
 
-        /// <summary>Releases every texture the cache created and clears the static the factory packs through.
-        /// Called at shutdown — NOT on a map transition, where the whole point is that the art survives.
-        /// Without this the atlas pages outlived Play mode (a <c>static</c> holding live textures), so editor
-        /// Play→Stop→Play accumulated them.</summary>
+        /// <summary>Releases every texture the cache created. Called at shutdown — NOT on a map transition, where the
+        /// whole point is that the art survives.</summary>
         public void Dispose()
         {
-            if (ReferenceEquals(ArtTextureFactory.ActiveAtlas, Atlas)) ArtTextureFactory.ActiveAtlas = null;
-
             Release(_simple);
+            Release(_icons);
             Release(_roof);
             Release(_critter);
             Release(_wall);
@@ -314,6 +341,7 @@ namespace Arcanum.Runtime.Art
             Release(_bmp);
             _animations.Clear();
             _stillImages.Clear();
+            Shapes.Clear();
             _files.Clear();
             Atlas?.Dispose(); // the pages last, so Owns() above still answers correctly
         }

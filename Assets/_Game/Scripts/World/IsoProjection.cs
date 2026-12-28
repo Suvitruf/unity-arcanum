@@ -33,12 +33,16 @@ namespace Arcanum.Runtime.World
 
         /// <summary>Inverse of <see cref="TileToWorld(int,int,float)"/>: nearest tile under a world point.</summary>
         public static Vector2Int WorldToTile(Vector3 world, float pixelsPerUnit)
+            => Vector2Int.RoundToInt(WorldToMap(world, pixelsPerUnit));
+
+        /// <summary>As <see cref="WorldToTile"/>, with the way from the middle of the tile.</summary>
+        public static Vector2 WorldToMap(Vector3 world, float pixelsPerUnit)
         {
             float sx = world.x * pixelsPerUnit;
             float sy = -world.y * pixelsPerUnit;
             float ymx = sx / HalfWidth + 1f; // y - x
             float ypx = sy / HalfHeight;     // y + x
-            return new Vector2Int(Mathf.RoundToInt((ypx - ymx) * 0.5f), Mathf.RoundToInt((ypx + ymx) * 0.5f));
+            return new Vector2((ypx - ymx) * 0.5f, (ypx + ymx) * 0.5f);
         }
 
         /// <summary>Converts an engine screen-space offset (x right, y down) into a world delta.</summary>

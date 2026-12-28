@@ -1,3 +1,4 @@
+using System.Globalization;
 using Arcanum.Runtime.World;
 using NUnit.Framework;
 
@@ -37,12 +38,24 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
-        public void TotalMsRoundTripsThroughFormatDate()
+        public void TheHourHasItsSeconds()
         {
             var c = new GameCalendar();
-            c.Set(65, 12.5 * GameCalendar.MsPerHour); // day 66 = month 3, day 6
-            Assert.That(GameCalendar.FormatDate(c.TotalMs), Is.EqualTo("6/3/1885"));
-            Assert.That(c.FormatDate(), Is.EqualTo("6/3/1885"));
+            c.Set(65, 12.5 * GameCalendar.MsPerHour);
+            c.Advance(65000);
+            Assert.That(c.FormatTime(), Is.EqualTo("12:31:05"));
+        }
+
+        [TestCase("M/d/yyyy", "3/6/1885")]
+        [TestCase("dd.MM.yyyy", "6/3/1885")]
+        [TestCase("yyyy-MM-dd", "1885/3/6")]
+        public void TheDateHasTheOrderOfTheSystem(string pattern, string expected)
+        {
+            var c = new GameCalendar();
+            c.Set(65, 0); // day 66 = month 3, day 6
+            var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            culture.DateTimeFormat.ShortDatePattern = pattern;
+            Assert.That(c.FormatDate(culture), Is.EqualTo(expected));
         }
 
         [Test]
