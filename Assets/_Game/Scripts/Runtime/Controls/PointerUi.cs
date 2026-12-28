@@ -9,10 +9,10 @@ namespace Arcanum.Runtime.Controls
     /// </summary>
     public static class PointerUi
     {
-        public static bool IsOverUi()
+        public static bool IsOverUi(GameInput input)
         {
             EventSystem events = EventSystem.current;
-            return events && GameInput.Instance.PointerPresent && events.IsPointerOverGameObject();
+            return events && input.PointerPresent && events.IsPointerOverGameObject();
         }
     }
 }

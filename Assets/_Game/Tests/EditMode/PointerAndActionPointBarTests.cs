@@ -61,6 +61,13 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void ABlockedScrollIsHeldByTheSideOnTheEdge()
+        {
+            (int, int)[] held = { (12, 0), (24, 0), (24, 13), (24, 25), (12, 25), (0, 25), (0, 13), (0, 0) };
+            for (int i = 0; i < 8; i++) Assert.AreEqual(held[i], CursorArt.BlockedHotSpot(i, 25, 26));
+        }
+
+        [Test]
         public void ThePointerTellsTheModeOfTheInterface()
         {
             Assert.AreEqual(CursorArt.Arrow, CursorArt.Shown(new CursorArt.State()));

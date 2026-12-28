@@ -15,15 +15,13 @@ namespace Arcanum.Runtime.Controls
     /// frame gets the same answers whatever order the scripts update in. The pointer belongs to the
     /// source that used it last. <see cref="InputMap"/> sits on top: it turns keys into
     /// <see cref="GameAction"/>s and decides which modal layer may hear them.</para>
-    /// <para>Plain C#: tests build one with fake sources and their own clocks; the game uses
-    /// <see cref="Instance"/>.</para>
+    /// <para>Plain C#: tests build one with fake sources and their own clocks, the game gets its own from
+    /// <see cref="GameApplication"/>.</para>
     /// </summary>
     public sealed class GameInput
     {
         // A held editing key repeats the way the operating system repeats a typed character.
         private const float RepeatDelay = 0.5f, RepeatInterval = 1f / 30f;
-
-        private static GameInput _instance;
 
         private readonly Func<int> _frameClock;
         private readonly Func<float> _timeClock;
@@ -31,15 +29,12 @@ namespace Arcanum.Runtime.Controls
         private readonly List<InputFrame> _collected = new List<InputFrame>();
         private readonly InputFrame _frame = new InputFrame();
         private readonly Dictionary<KeyCode, Repeat> _repeats = new Dictionary<KeyCode, Repeat>();
+        private readonly ScrollNotches _notches = new ScrollNotches();
         private IInputSource _pointerOwner;
         private Vector2 _lastPointer;
         private int _frameId = int.MinValue;
         private string _text = "";
-
-        /// <summary>The runtime manager: Unity's frame counter and clock, a mouse with a keyboard and a
-        /// touch screen and gamepads.</summary>
-        public static GameInput Instance => _instance ??= new GameInput(() => Time.frameCount, () => Time.unscaledTime,
-            new MouseKeyboardSource(), new TouchSource(), new GamepadSource());
+        private int _scrollSteps;
 
         public GameInput(Func<int> frameClock, Func<float> timeClock, params IInputSource[] sources)
         {
@@ -71,7 +66,7 @@ namespace Arcanum.Runtime.Controls
         public InputDeviceKind ActiveDevice { get; private set; }
 
         /// <summary>The device family the pointer and its buttons belong to this frame: a click means
-        /// one thing from a mouse and may mean another from a finger (<see cref="TouchSettings"/>).</summary>
+        /// one thing from a mouse and may mean another from a finger (<see cref="TouchSecondary"/>).</summary>
         public InputDeviceKind PointerDevice
         {
             get
@@ -124,13 +119,25 @@ namespace Arcanum.Runtime.Controls
             return _frame.Up(button);
         }
 
-        /// <summary>Wheel notches this frame; positive is away from the player (zoom in, scroll up).</summary>
+        /// <summary>Wheel notches this frame; positive is away from the player (zoom in, scroll up). A
+        /// trackpad turns by fractions of one: what moves in steps asks <see cref="ScrollSteps"/>.</summary>
         public float Scroll
         {
             get
             {
                 Sync();
                 return _frame.Scroll;
+            }
+        }
+
+        /// <summary>The wheel in whole steps (<see cref="ScrollNotches"/>), for a zoom level or a row of a
+        /// list: a notch of a mouse is one, and so is about a notch's worth of a swipe on a trackpad.</summary>
+        public int ScrollSteps
+        {
+            get
+            {
+                Sync();
+                return _scrollSteps;
             }
         }
 
@@ -257,6 +264,7 @@ namespace Arcanum.Runtime.Controls
                 _sources[i].Collect(_collected[i]);
             }
             Merge();
+            _scrollSteps = _notches.Take(_frame.Scroll, _timeClock());
         }
 
         // Puts the frame together from what the sources did. The pointer goes to the source that used

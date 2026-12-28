@@ -34,8 +34,8 @@ namespace Arcanum.Runtime.UI
                 WorldObject anchor = anchors[i];
                 if (!CanShow(anchor)) continue;
                 SpriteRenderer view = anchor.View;
-                if (!view || !view.enabled || !view.gameObject.activeInHierarchy || !view.sprite || view.color.a <= 0f) continue;
-                Bounds bounds = view.bounds;
+                if (!view || !view.enabled || view.forceRenderingOff || !view.gameObject.activeInHierarchy || !view.sprite || view.color.a <= 0f) continue;
+                Bounds bounds = anchor.PictureBounds;
                 Vector3 center = camera.WorldToScreenPoint(bounds.center);
                 if (center.z < camera.nearClipPlane || center.z > camera.farClipPlane || !viewport.Contains(center)) continue;
                 Vector2 point = camera.WorldToScreenPoint(bounds.center + Vector3.up * bounds.extents.y);
@@ -49,7 +49,7 @@ namespace Arcanum.Runtime.UI
                     if (anchor.Inventory == null) continue;
                     foreach (WorldObject item in anchor.Inventory)
                     {
-                        if (item && item.ParentOid == anchor.Oid && ArcanumSectorDemo.IsItem(item.Type)
+                        if (item && item.ParentOid == anchor.Oid && Interaction.IsItemType(item.Type)
                             && !item.Off && !item.IsDead && (item.ObjectFlags & Hidden) == 0)
                             Add(item.EffectiveName, point, width, hot);
                     }

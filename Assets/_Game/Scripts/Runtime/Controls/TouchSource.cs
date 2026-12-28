@@ -10,7 +10,7 @@ namespace Arcanum.Runtime.Controls
     /// A touch screen, read through Unity's Input System. It only counts the fingers and says where the
     /// first two are; what they mean — a tap, a hold, a tap of two — is <see cref="TouchGestures"/>'
     /// business, and the stand-in for the secondary button is the player's choice
-    /// (<see cref="TouchSettings"/>). The pointer exists only while a finger is down; nothing hovers on
+    /// (<see cref="TouchSecondary"/>). The pointer exists only while a finger is down; nothing hovers on
     /// a touch screen. The wheel and the panning have no gesture yet (documentation_unity/controls.md).
     /// </summary>
     public sealed class TouchSource : IInputSource
@@ -19,8 +19,11 @@ namespace Arcanum.Runtime.Controls
         private const float SlopInches = 0.08f, FallbackDpi = 160f;
 
         private readonly TouchGestures _gestures = new TouchGestures();
+        private readonly ClientSettings _settings;
         private Vector2 _first, _second;
         private double _lastStart;
+
+        public TouchSource(ClientSettings settings) => _settings = settings;
 
         public InputDeviceKind Kind => InputDeviceKind.Touch;
 
@@ -72,7 +75,7 @@ namespace Arcanum.Runtime.Controls
             // The event system updates before the game's scripts: it knows already what a finger that
             // has just landed is on.
             bool onInterface = fingers > 0 && _gestures.IsIdle && IsOnInterface();
-            _gestures.Secondary = TouchSettings.Secondary;
+            _gestures.Secondary = _settings.TouchSecondary;
             _gestures.Slop = SlopInches * (Screen.dpi > 0f ? Screen.dpi : FallbackDpi);
             _gestures.Update(fingers, _first, _second, onInterface, Time.realtimeSinceStartupAsDouble, frame);
         }

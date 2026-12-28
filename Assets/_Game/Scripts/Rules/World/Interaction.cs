@@ -8,6 +8,8 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public static class Interaction
     {
+        private const uint PortalKind = 0x400;                   // TIG_ART_PORTAL_TYPE_DOOR
+        internal const uint PortalState = (0x1Fu << 14) | 0x200; // the parts of a portal's art id that change in play: frame, damage
 
         // A portal you can open/close by clicking. The only gate is multi-frame art: a single-frame portal
         // is the true "Non Opening Window" (engine portal_open bails on num_frames == 1). Door-vs-window art
@@ -38,6 +40,14 @@ namespace Arcanum.Runtime.World
 
         private const uint SpokenWithDead = 0x02000000; // OSF_SPOKEN_WITH_DEAD
 
+        /// <summary>A creature, dead or alive: the player or an NPC.</summary>
+        public static bool IsCreature(WorldObject o) => o && (o.Type == ObjectType.Npc || o.Type == ObjectType.Pc);
+
+        /// <summary>The creature sleeps (<c>OCF_SLEEPING</c>).</summary>
+        public static bool IsAsleep(WorldObject o) => o && (o.CritterFlags & Sleeping) != 0;
+
+        private const int Sleeping = 0x1000;
+
         /// <summary>True if this object is a living critter (NPC) that can be attacked.</summary>
         public static bool IsCritter(WorldObject o) => o != null && !o.IsDead && o.Type == ObjectType.Npc;
 
@@ -47,22 +57,26 @@ namespace Arcanum.Runtime.World
         /// <summary>True if this is a loose item lying on the ground (an item-class type, not held in any
         /// inventory) — clickable to pick up. Weapon(5)…Generic(14) are the item ObjectTypes.</summary>
         public static bool IsItem(WorldObject o) =>
-            o != null && !o.IsDead && o.ParentOid == null
-            && (int)o.Type >= (int)ObjectType.Weapon && (int)o.Type <= (int)ObjectType.Generic;
+            o != null && !o.IsDead && o.ParentOid == null && IsItemType(o.Type);
 
-        /// <summary>Toggle a door/portal open↔closed: swaps the art frame, re-renders, updates blocking.</summary>
-        private const int PortalTypeWindow = 1; // OBJ portal-id type bit (10): 0 = door, 1 = window
+        internal static bool IsItemType(ObjectType type) => type >= ObjectType.Weapon && type <= ObjectType.Generic;
+
+        /// <summary>A portal is a window and not a door: the kind lies in the number of its picture
+        /// (<c>tig_art_portal_id_type_get</c>, retail 0x504260: bit 10, 0 for a window and 1 for a door).</summary>
+        public static bool IsWindow(WorldObject portal) => IsWindow(portal.ArtId);
+
+        internal static bool IsWindow(uint portalArt) => (portalArt & PortalKind) == 0;
 
         /// <summary>Open or close a portal, animating the frames (engine <c>portal.c</c>). Closed is always
         /// frame 0. A <b>door</b> swings through frames 1→2→3 (E/S, rot 2/4) or 4→5→6 (N/W, rot 0/6); a
-        /// <b>window</b> just toggles 0↔1. Blocking flips when the animation completes; <paramref
+        /// <b>window</b> just toggles 0↔1. The way is free while any but frame 0 shows; <paramref
         /// name="onSettled"/> fires then (e.g. to refresh the walkability overlay).</summary>
         public static void ToggleDoor(WorldObject door, WorldState world, System.Action onSettled = null)
         {
             if (door == null || door.Type != ObjectType.Portal) return;
 
             int frame = (int)((door.ArtId >> 14) & 0x1F);
-            bool isWindow = (int)((door.ArtId >> 10) & 1) == PortalTypeWindow;
+            bool isWindow = IsWindow(door);
             bool opening = frame == 0; // frame 0 is closed for both doors and windows, all facings
 
             int[] seq;

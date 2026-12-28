@@ -14,6 +14,8 @@ namespace Arcanum.Runtime.UI
         public const int MessageOlder = 498;  // Cursor_UP.ART
         public const int MessageNewer = 499;  // Cursor_DWN.ART
         public const int TechItem = 620;      // TechCur.ART
+        public const int ScrollBlocked = 678; // scroll_not.art
+        public const int ScrollFirst = 679;   // scroll-0.art … scroll-7.art, up and then clockwise
 
         public struct State
         {
@@ -53,6 +55,20 @@ namespace Arcanum.Runtime.UI
                 _ => Combat,
             };
         }
+
+        /// <summary>Where the pointer that can scroll no farther is held: by the side that lies on the edge
+        /// (<c>scroll_start</c>, scroll.c:389-421; down-left as retail has it).</summary>
+        public static (int X, int Y) BlockedHotSpot(int direction, int width, int height) => direction switch
+        {
+            0 => (width / 2, 0),
+            1 => (width - 1, 0),
+            2 => (width - 1, height / 2),
+            3 => (width - 1, height - 1),
+            4 => (width / 2, height - 1),
+            5 => (0, height - 1),
+            6 => (0, height / 2),
+            _ => (0, 0),
+        };
 
         /// <summary>The art shown: the mode's, or the scroll arrow of the half of the message window the
         /// pointer is on — which shows over the plain and the combat pointer only, and not while an

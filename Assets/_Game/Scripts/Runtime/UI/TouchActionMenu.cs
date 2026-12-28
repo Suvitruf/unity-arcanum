@@ -40,7 +40,7 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button[] Items;
         [SerializeField] private TMP_Text[] Labels;
 
-        [Inject(true)] private WindowsManager _windows;
+        [Inject] private WindowsManager _windows;
 
         private readonly List<TouchAction> _actions = new List<TouchAction>();
         private readonly Vector3[] _corners = new Vector3[4];

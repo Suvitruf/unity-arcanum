@@ -32,7 +32,7 @@ namespace Arcanum.Formats.Tests
                 item.Type = ObjectType.Generic;
                 var pile = root.AddComponent<WorldObject>();
                 pile.Type = ObjectType.Container;
-                pile.PrototypeNumber = ArcanumSectorDemo.JunkPilePrototype;
+                pile.PrototypeNumber = WorldObject.JunkPilePrototype;
                 var chest = root.AddComponent<WorldObject>();
                 chest.Type = ObjectType.Container;
                 var corpse = root.AddComponent<WorldObject>();

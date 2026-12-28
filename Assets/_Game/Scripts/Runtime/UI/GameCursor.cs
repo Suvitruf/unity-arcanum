@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ApanasikDI;
 using Arcanum.Formats.Art;
 using Arcanum.Runtime.World;
 using UnityEngine;
@@ -17,6 +18,15 @@ namespace Arcanum.Runtime.UI
     /// </summary>
     public sealed class GameCursor : MonoBehaviour
     {
+        [Inject] private ArcanumSectorDemo _demo;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private InterfaceHud _hud;
+        [Inject] private Controls.GameInput _input;
+        [Inject] private Cutscenes _cutscenes;
+        [Inject] private HotkeyDrag _drag;
+        [Inject] private WorldTravel _travel;
+        [Inject] private Targeting _targeting;
+
         private const int DesignWidth = 800, DesignHeight = 600;
 
         private sealed class Frames
@@ -31,25 +41,23 @@ namespace Arcanum.Runtime.UI
             public readonly int Art, Frame, Scale;
             public readonly Sprite Under; // the carried item's picture, under the pointer art
             public readonly bool IsIconAlone;
+            public readonly int Edge; // the direction a blocked scrolling pointer is held by, else -1
 
-            public Key(int art, int frame, int scale, Sprite under, bool isIconAlone)
+            public Key(int art, int frame, int scale, Sprite under, bool isIconAlone, int edge = -1)
             {
-                Art = art; Frame = frame; Scale = scale; Under = under; IsIconAlone = isIconAlone;
+                Art = art; Frame = frame; Scale = scale; Under = under; IsIconAlone = isIconAlone; Edge = edge;
             }
 
             public bool Equals(Key other) => Art == other.Art && Frame == other.Frame && Scale == other.Scale
-                && Under == other.Under && IsIconAlone == other.IsIconAlone;
+                && Under == other.Under && IsIconAlone == other.IsIconAlone && Edge == other.Edge;
 
             public override bool Equals(object obj) => obj is Key other && Equals(other);
 
-            public override int GetHashCode() => System.HashCode.Combine(Art, Frame, Scale, Under ? Under.GetInstanceID() : 0, IsIconAlone);
+            public override int GetHashCode() => System.HashCode.Combine(Art, Frame, Scale, Under ? Under.GetInstanceID() : 0, IsIconAlone, Edge);
         }
 
         private readonly Dictionary<int, Frames> _arts = new Dictionary<int, Frames>();
         private readonly Dictionary<Key, (Texture2D Texture, Vector2 Hot)> _built = new Dictionary<Key, (Texture2D, Vector2)>();
-        private ArcanumSectorDemo _demo;
-        private UiSpriteProvider _sprites;
-        private InterfaceHud _hud;
         private Key _shown;
         private Vector2 _shownHot;
         private Vector2Int _shownSize;
@@ -71,32 +79,24 @@ namespace Arcanum.Runtime.UI
                 : $"art={_shown.Art} frame={_shown.Frame} scale={_shown.Scale} hot={_shownHot.x:0},{_shownHot.y:0} size={_shownSize.x}x{_shownSize.y} hidden={_isHidden}"
                 + $" carried={(_shown.Under ? _shown.Under.name : "none")} alone={_shown.IsIconAlone}";
 
-        public void Init(ArcanumSectorDemo demo)
-        {
-            _demo = demo;
-            _sprites = new UiSpriteProvider(demo.Vfs);
-        }
-
         private void LateUpdate()
         {
             if (!_demo || _demo.Vfs == null) return;
-            Controls.GameInput input = Controls.GameInput.Instance;
-            Controls.InputDeviceKind device = input.PointerDevice;
+            Controls.InputDeviceKind device = _input.PointerDevice;
             if (device == Controls.InputDeviceKind.Touch || device == Controls.InputDeviceKind.Gamepad)
             {
                 Release();
                 return;
             }
 
-            // The slide show plays with no pointer (slide_ui.c:129-144).
-            bool hide = SlideShowPlayer.IsShowing;
+            // The slide show plays with no pointer (slide_ui.c:129-144), and a film draws over it.
+            bool hide = _cutscenes.IsScreenTaken;
             if (hide != _isHidden)
             {
                 _isHidden = hide;
                 Cursor.visible = !hide;
             }
 
-            if (!_hud) _hud = FindFirstObjectByType<InterfaceHud>();
             Key key = Wanted();
             if (_isSet && key.Equals(_shown)) return;
             if (!_built.TryGetValue(key, out (Texture2D Texture, Vector2 Hot) built))
@@ -121,30 +121,37 @@ namespace Arcanum.Runtime.UI
         {
             int scale = Mathf.Max(1, Mathf.RoundToInt(Mathf.Min(Screen.width / (float)DesignWidth, Screen.height / (float)DesignHeight)));
 
+            // The view scrolls at the edge of the screen: its arrow stands over whatever was shown (scroll.c:289).
+            int edge = _demo.EdgeScrollDirection;
+            if (edge >= 0)
+                return _demo.IsEdgeScrollBlocked ? new Key(CursorArt.ScrollBlocked, 0, scale, null, false, edge)
+                    : new Key(CursorArt.ScrollFirst + edge, 0, scale, null, false);
+
             // Carried to the hotkey bar (hotkey_ui.c intgame_hotkey_mouse_load 0x57E500): a skill or a
             // spell is its icon alone, held by the middle of its left edge; nothing changes it meanwhile.
-            HotkeyDragSource carried = HotkeyDragSource.Current;
-            if (carried && carried.Kind != HotkeyKind.Item)
+            HotkeyCargo carried = _drag.Carried(_input.Held(Controls.PointerButton.Secondary));
+            if (carried.Kind != HotkeyKind.None)
             {
                 int icon = carried.Kind == HotkeyKind.Skill ? HotkeyBar.SkillIcon(carried.Data) : MaintainedSpellBar.SpellIcon(carried.Data);
                 if (icon >= 0) return new Key(icon, 0, scale, null, true);
             }
 
+            AimMode aimed = _targeting.Mode;
             var state = new CursorArt.State
             {
-                IsWindowMode = _demo.IsUiOpen || _demo.WorldMapTravelActive,
-                IsAimingSpell = _demo.IsTargetingSpell,
-                IsAimingSkill = _demo.IsTargetingSkill || _demo.IsAimingRepair,
-                IsAimingItem = _demo.IsTargetingItem,
-                IsAimedItemTech = _demo.IsAimedItemTechnological,
+                IsWindowMode = _demo.IsUiOpen || _travel.IsActive,
+                IsAimingSpell = aimed == AimMode.Spell,
+                IsAimingSkill = aimed == AimMode.Skill || aimed == AimMode.Repair,
+                IsAimingItem = aimed == AimMode.Item,
+                IsAimedItemTech = aimed == AimMode.Item && _targeting.Item.ItemComplexity < 0, // item_ui.c:117
                 IsCombatMode = _demo.CombatEngaged,
-                CalledShot = _demo.CombatEngaged ? Controls.GameInput.Instance.CalledShot : default,
+                CalledShot = _demo.CombatEngaged ? _input.CalledShot : default,
                 MessageHalf = _hud ? _hud.MessageHalfUnderPointer : 0,
             };
 
             // An item on the pointer (inven_ui.c sub_5736E0): its inventory picture, with the mode's
             // pointer over it, both two pixels in. The pictures do not animate (art.c:929).
-            WorldObject item = carried && carried.Kind == HotkeyKind.Item ? carried.Item : _demo.ThrowItemInHand;
+            WorldObject item = aimed == AimMode.Throw ? _targeting.Item : null;
             if (item && item.Icon)
             {
                 state.IsCarryingItem = true;
@@ -212,6 +219,7 @@ namespace Arcanum.Runtime.UI
             // The buffer's top-left is drawn at the pointer less the offset (mouse.c:270): the offset
             // is the frame's hot spot, an icon carried alone is held by (0, height / 2).
             int hotX = key.IsIconAlone ? 0 : frame.HotX, hotY = key.IsIconAlone ? height / 2 : frame.HotY;
+            if (key.Edge >= 0) (hotX, hotY) = CursorArt.BlockedHotSpot(key.Edge, width, height);
             Color32[] pixels = pointer;
             if (key.Under)
             {

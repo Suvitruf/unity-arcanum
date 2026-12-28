@@ -1,3 +1,4 @@
+using ApanasikDI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -15,11 +16,15 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public sealed class HoverController : MonoBehaviour
     {
+        [Inject] private Controls.GameInput _input;
+        [Inject] private Controls.InputMap _keys;
+        [Inject] private Targeting _targeting;
+        [Inject] private PointerTargets _targets;
+
         // tig mouse.c:218: the pointer is idle once it has not moved for more than this.
         private const float RestSeconds = 0.035f;
 
         public Camera Cam;
-        public WorldState World;
         [Tooltip("The world the examine scripts run in, and whose combat mode narrows what can be pointed at.")]
         public ArcanumSectorDemo Demo;
         [Tooltip("Sprite colour multiplier applied to the hovered object.")]
@@ -30,11 +35,10 @@ namespace Arcanum.Runtime.World
         // of its hot spot (cursor.art 24x27, skillcur.art 26x33).
         private static readonly Vector2 LabelOffset = new Vector2(28f, 6f);
 
+        private WorldState World => Demo ? Demo.World : null;
         public WorldObject SpellHighlight { get; set; }
         internal WorldObject PortraitHighlight { get; set; }
         private WorldObject _hot;
-        private Color _hotOriginalColor;
-        private UI.InterfaceHud _hud; // lazily found — drives the rotwin's bottom-centre info line
         private GameObject _labelCanvas;
         private RectTransform _label;
         private TMP_Text _labelText;
@@ -44,7 +48,7 @@ namespace Arcanum.Runtime.World
         private float _movedAt;
         private bool _isExamined;  // this rest has had its look
         private bool _isDescribed; // the message window may be showing a thing the pointer was on
-        private int _pointerMode;  // 0 main, 1 a spell aimed, 2 a skill aimed, 3 any other mode
+        private PointerMode _pointerMode;
         private bool _leftAlt, _rightAlt;
         private PlayerController _attacker;
         private WorldObject _attackTarget;
@@ -60,40 +64,49 @@ namespace Arcanum.Runtime.World
             Describe(target);
         }
 
+        // The interface's modes as the action point bar tells them apart: the click's cost, four points twice, nothing.
+        private enum PointerMode { Main, Spell, Skill, Other }
+
+        private PointerMode ShownMode(AimMode aimed)
+        {
+            switch (aimed)
+            {
+                case AimMode.Spell: return PointerMode.Spell;
+                case AimMode.Skill:
+                case AimMode.Repair: return PointerMode.Skill;
+                case AimMode.None: return Demo && Demo.HasOpenWindows ? PointerMode.Other : PointerMode.Main;
+                default: return PointerMode.Other;
+            }
+        }
+
         private void Update()
         {
             if (!Cam || World == null) return;
 
             // Suppress world hover/tooltip when the cursor is over the HUD/UI (same guard as click-to-move) — so
             // a HUD button doesn't show a world object's tooltip behind it. Clearing _hot also hides the name label.
-            Controls.GameInput input = Controls.GameInput.Instance;
-            bool offWorld = !input.PointerPresent || Controls.PointerUi.IsOverUi();
+            bool offWorld = !_input.PointerPresent || Controls.PointerUi.IsOverUi(_input);
             // With a window open the world is not looked at (the engine is in none of its world modes).
-            bool nothing = offWorld || (Demo && Demo.HasOpenWindows);
-            // In combat mode the pointer goes through followers and the dead, unless Alt is held — not
-            // while a spell is being aimed, which may pick them (intgame.c sub_551F80: main mode only).
-            bool leftAlt = input.KeyHeld(KeyCode.LeftAlt), rightAlt = input.KeyHeld(KeyCode.RightAlt);
-            bool main = Demo && !Demo.IsTargetingSpell && !Demo.IsTargetingSkill && !Demo.IsAimingRepair
-                && !Demo.IsTargetingItem && !Demo.IsTargetingThrow && !Demo.IsOrderingFollower;
+            WorldObject speaker = Demo ? Demo.DialogSpeaker : null;
+            bool nothing = speaker || offWorld || (Demo && Demo.HasOpenWindows);
+            bool leftAlt = _input.KeyHeld(KeyCode.LeftAlt), rightAlt = _input.KeyHeld(KeyCode.RightAlt);
+            AimMode aimed = _targeting.Mode;
+            bool main = aimed == AimMode.None;
             WorldObject best = null;
             if (!nothing)
             {
-                Vector3 point = Cam.ScreenToWorldPoint(input.PointerPosition);
-                best = main ? Demo.MainPointerTarget(point, leftAlt || rightAlt) : World.ObjectUnder(point);
-                if (!main && best && Demo) best = Demo.SleeperFor(best);
+                Vector3 point = Cam.ScreenToWorldPoint(_input.PointerPosition);
+                best = main ? _targets.InMainMode(point, leftAlt || rightAlt) : _targets.InAim(point, leftAlt || rightAlt);
             }
             if (main && best && best == _hot && (_leftAlt != leftAlt || _rightAlt != rightAlt))
                 Demo.PreviewActionPointsOn(best);
             _leftAlt = leftAlt;
             _rightAlt = rightAlt;
 
-            if (best && Demo && Demo.IsTargetingItem && !Demo.CanAimItemAt(best)) best = null;
-            if (best && Demo && Demo.IsTargetingSpell && !Demo.IsTargetingGroundSpell &&
-                !Demo.CanAimSpellAt(best, input.KeyHeld(KeyCode.LeftAlt) || input.KeyHeld(KeyCode.RightAlt))) best = null;
-
-            if (SpellHighlight) best = SpellHighlight;
+            if (speaker) best = speaker;
+            else if (SpellHighlight) best = SpellHighlight;
             else if (PortraitHighlight) best = PortraitHighlight;
-            Vector2 at = input.PointerPosition;
+            Vector2 at = _input.PointerPosition;
             bool moved = at != _restingAt;
             if (moved || best != _hot)
             {
@@ -105,13 +118,12 @@ namespace Arcanum.Runtime.World
             // Coming into the main mode or into a spell's or a skill's aim, the engine looks at once at
             // what the pointer is on, with no rest waited for (intgame_mode_set → sub_5517F0,
             // intgame.c:5033): the bar goes from the aim's four points to the click's cost and back.
-            int mode = !Demo ? 0 : Demo.IsTargetingSpell ? 1 : Demo.IsTargetingSkill || Demo.IsAimingRepair ? 2
-                : Demo.IsTargetingItem || Demo.IsTargetingThrow || Demo.IsOrderingFollower || Demo.HasOpenWindows ? 3 : 0;
-            if (mode != _pointerMode)
+            PointerMode shown = ShownMode(aimed);
+            if (shown != _pointerMode)
             {
-                if (Demo && (_pointerMode == 1 || _pointerMode == 2)) Demo.PreviewAimCost();
-                _pointerMode = mode;
-                if (mode != 3) Look();
+                if (Demo && (_pointerMode == PointerMode.Spell || _pointerMode == PointerMode.Skill)) Demo.PreviewAimCost();
+                _pointerMode = shown;
+                if (shown != PointerMode.Other) Look();
             }
 
             // A change of the hovered creature's health or fatigue describes it afresh, and asks afresh
@@ -122,13 +134,10 @@ namespace Arcanum.Runtime.World
             bool release = moved && _attackTarget && _hot && !best && !nothing;
             if (best != _hot)
             {
-                if (_hot && _hot.View) _hot.View.color = _hotOriginalColor; // restore
+                if (_hot && _hot.View) _hot.View.color = _hot.StateTint; // a spell may have changed it meanwhile
                 _hot = best;
                 if (_hot && _hot.View)
-                {
-                    _hotOriginalColor = _hot.View.color;
-                    _hot.View.color = HighlightTint;
-                }
+                    _hot.View.color = _hot.StateTint * HighlightTint;
 
             }
 
@@ -137,7 +146,7 @@ namespace Arcanum.Runtime.World
             // does nothing when the pointer is not over the world's window).
             if (!_hot && !offWorld && _isDescribed && !_attackTarget) ClearDescription();
 
-            if (!SpellHighlight && !PortraitHighlight && !_isExamined && Time.unscaledTime - _movedAt >= RestSeconds)
+            if (!speaker && !SpellHighlight && !PortraitHighlight && !_isExamined && Time.unscaledTime - _movedAt >= RestSeconds)
             {
                 if (_hot)
                 {
@@ -181,25 +190,13 @@ namespace Arcanum.Runtime.World
             if (obj == _attackTarget) _targetDamage = Damage(obj);
             if (obj == _hot) _hotWounds = Wounds(obj);
             _isDescribed = true;
-            if (Demo)
-            {
-                Demo.ExamineUnderPointer(obj);
-                return;
-            }
-            if (_hud == null) _hud = FindFirstObjectByType<UI.InterfaceHud>();
-            _hud?.SetRolloverObject(obj);
+            if (Demo) Demo.ExamineUnderPointer(obj);
         }
 
         private void ClearDescription()
         {
             _isDescribed = false;
-            if (Demo)
-            {
-                Demo.ClearExamined();
-                return;
-            }
-            if (_hud == null) _hud = FindFirstObjectByType<UI.InterfaceHud>();
-            _hud?.SetRolloverObject(null);
+            if (Demo) Demo.ClearExamined();
         }
 
         // ── the name at the cursor (ours — the engine names the object in the message window only) ────
@@ -207,10 +204,10 @@ namespace Arcanum.Runtime.World
         private void LateUpdate()
         {
             bool labeled = false;
-            if (Demo && World != null && Cam && Demo.Gameplay.GroundItemLabels
-                && Controls.GameInput.Instance.GroundItemLabelsHeld
-                && Controls.InputMap.Instance.TopContext == Controls.InputContext.Gameplay && !Controls.InputMap.Instance.IsCapturing
-                && !Demo.IsUiOpen && !Demo.IsChangingMap && !Demo.WorldMapTravelActive)
+            if (World != null && Cam && Demo.Gameplay.GroundItemLabels
+                && _input.GroundItemLabelsHeld
+                && _keys.TopContext == Controls.InputContext.Gameplay && !_keys.IsCapturing
+                && !Demo.IsUiOpen && !Demo.IsChangingMap && !Demo.Travel.IsActive)
                 labeled = _groundLabels.Show(World.GroundItems, Cam, _hot);
             else _groundLabels.Hide();
 
@@ -230,7 +227,7 @@ namespace Arcanum.Runtime.World
             }
 
             // Below and to the right of the pointer, pulled back inside the screen at its edges.
-            Vector2 pointer = Controls.GameInput.Instance.PointerPosition;
+            Vector2 pointer = _input.PointerPosition;
             Vector2 size = _label.rect.size * _label.lossyScale.x;
             float x = Mathf.Min(pointer.x + LabelOffset.x * _label.lossyScale.x, Screen.width - size.x);
             float y = Mathf.Max(pointer.y - LabelOffset.y * _label.lossyScale.y, size.y);

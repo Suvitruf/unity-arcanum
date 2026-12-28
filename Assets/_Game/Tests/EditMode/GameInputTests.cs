@@ -7,7 +7,7 @@ namespace Arcanum.Formats.Tests
 {
     /// <summary>The device manager (documentation_unity/controls.md): one frame of input collected from its sources and
     /// merged, the pointer following the source that used it last. The mouse-and-keyboard source itself
-    /// is exercised by the play-tests, through scripted devices (scenario "devices").</summary>
+    /// has to be tried in the running game.</summary>
     public sealed class GameInputTests
     {
         private sealed class FakeSource : IInputSource
