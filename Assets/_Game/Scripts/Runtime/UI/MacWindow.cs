@@ -5,8 +5,8 @@ using System.Runtime.InteropServices;
 
 namespace Arcanum.Runtime.UI
 {
-    /// <summary>The player's window as macOS sees it, for the one thing Unity does not do there
-    /// (<see cref="ScreenModes"/>). Asked through the Objective-C runtime every Mac has, so no plugin is
+    /// <summary>The player's window as macOS sees it, for what Unity does not do or tell there
+    /// (<see cref="ScreenModes"/>, <see cref="GameCursor"/>). Asked through the Objective-C runtime every Mac has, so no plugin is
     /// built. Main thread only, like everything of AppKit.</summary>
     internal static class MacWindow
     {
@@ -25,8 +25,35 @@ namespace Arcanum.Runtime.UI
 #endif
         }
 
+        /// <summary>How many pixels of the game lie on a point, the unit in which macOS measures windows and the
+        /// pictures of pointers: 2 on a Retina display at its full resolution, 1 at half of it. 1 on another
+        /// system, 0 when there is no window to ask.</summary>
+        public static float PixelsPerPoint()
+        {
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+            IntPtr app = Send(GetClass("NSApplication"), Selector("sharedApplication"));
+            IntPtr window = app != IntPtr.Zero ? Send(app, Selector("mainWindow")) : IntPtr.Zero;
+            IntPtr view = window != IntPtr.Zero ? Send(window, Selector("contentView")) : IntPtr.Zero;
+            if (view == IntPtr.Zero) return 0f;
+            // Through an NSValue: a message that returns a rectangle itself is another function on Intel.
+            IntPtr key = Send(GetClass("NSString"), Selector("stringWithUTF8String:"), "bounds");
+            Send(Send(view, Selector("valueForKey:"), key), Selector("getValue:size:"), out Rectangle bounds, (IntPtr)Marshal.SizeOf<Rectangle>());
+            return bounds.Width > 0d ? (float)(UnityEngine.Screen.width / bounds.Width) : 0f;
+#elif UNITY_EDITOR_OSX
+            return UnityEditor.EditorGUIUtility.pixelsPerPoint;
+#else
+            return 1f;
+#endif
+        }
+
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         private const string Runtime = "/usr/lib/libobjc.A.dylib";
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Rectangle
+        {
+            public double X, Y, Width, Height;
+        }
 
         [DllImport(Runtime, EntryPoint = "objc_getClass")]
         private static extern IntPtr GetClass(string name);
@@ -39,6 +66,12 @@ namespace Arcanum.Runtime.UI
 
         [DllImport(Runtime, EntryPoint = "objc_msgSend")]
         private static extern IntPtr Send(IntPtr receiver, IntPtr selector, IntPtr argument);
+
+        [DllImport(Runtime, EntryPoint = "objc_msgSend")]
+        private static extern IntPtr Send(IntPtr receiver, IntPtr selector, string argument);
+
+        [DllImport(Runtime, EntryPoint = "objc_msgSend")]
+        private static extern void Send(IntPtr receiver, IntPtr selector, out Rectangle value, IntPtr size);
 #endif
     }
 }

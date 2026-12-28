@@ -13,7 +13,7 @@ namespace Arcanum.Runtime.UI
     /// with the art's own hot spot, the spell pointer's seven frames run at the art's rate, and a carried
     /// item drawn under it.
     /// <para>It is given to the system as a hardware pointer, so it does not trail the mouse; the art is
-    /// enlarged by whole pixels to the interface's scale (the original fills the screen at 800×600).
+    /// enlarged by whole pixels to the interface's scale (<see cref="CursorArt.Enlargement"/>).
     /// A finger and a controller have no pointer and are left alone.</para>
     /// </summary>
     public sealed class GameCursor : MonoBehaviour
@@ -27,7 +27,7 @@ namespace Arcanum.Runtime.UI
         [Inject] private WorldTravel _travel;
         [Inject] private Targeting _targeting;
 
-        private const int DesignWidth = 800, DesignHeight = 600;
+        private const float MeasurePause = 0.5f; // seconds
 
         private sealed class Frames
         {
@@ -66,6 +66,9 @@ namespace Arcanum.Runtime.UI
         private int _frame;
         private int _animatedArt = -1;
         private float _frameAt;
+        private float _pixelsPerUnit = 1f; // of the size the system takes a pointer in
+        private float _nextMeasure;
+        private int _measuredWidth;
 
         /// <summary>The interface art shown as the pointer, or -1 while the system's pointer is.</summary>
         public int ShownArt => _isSet ? _shown.Art : -1;
@@ -76,7 +79,7 @@ namespace Arcanum.Runtime.UI
         /// <summary>What is shown, for tooling: the art, its frame, the enlargement, what is carried.</summary>
         public string Describe()
             => !_isSet ? $"system hidden={_isHidden}"
-                : $"art={_shown.Art} frame={_shown.Frame} scale={_shown.Scale} hot={_shownHot.x:0},{_shownHot.y:0} size={_shownSize.x}x{_shownSize.y} hidden={_isHidden}"
+                : $"art={_shown.Art} frame={_shown.Frame} scale={_shown.Scale} unit={_pixelsPerUnit:0.##} hot={_shownHot.x:0},{_shownHot.y:0} size={_shownSize.x}x{_shownSize.y} hidden={_isHidden}"
                 + $" carried={(_shown.Under ? _shown.Under.name : "none")} alone={_shown.IsIconAlone}";
 
         private void LateUpdate()
@@ -119,7 +122,8 @@ namespace Arcanum.Runtime.UI
 
         private Key Wanted()
         {
-            int scale = Mathf.Max(1, Mathf.RoundToInt(Mathf.Min(Screen.width / (float)DesignWidth, Screen.height / (float)DesignHeight)));
+            Measure();
+            int scale = CursorArt.Enlargement(Screen.width, Screen.height, _pixelsPerUnit);
 
             // The view scrolls at the edge of the screen: its arrow stands over whatever was shown (scroll.c:289).
             int edge = _demo.EdgeScrollDirection;
@@ -160,6 +164,16 @@ namespace Arcanum.Runtime.UI
 
             int art = CursorArt.Shown(state);
             return new Key(art, Animate(art), scale, null, false);
+        }
+
+        // Again and again: the window can go to a display of another kind, and into full screen it takes a while.
+        private void Measure()
+        {
+            if (Time.unscaledTime < _nextMeasure && Screen.width == _measuredWidth) return;
+            _nextMeasure = Time.unscaledTime + MeasurePause;
+            _measuredWidth = Screen.width;
+            float measured = MacWindow.PixelsPerPoint();
+            if (measured > 0f) _pixelsPerUnit = measured;
         }
 
         // tig_mouse_ping (mouse.c:211-216): an art of several frames steps on real time. Changing the

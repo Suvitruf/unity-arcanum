@@ -1,3 +1,4 @@
+using System;
 using Arcanum.Runtime.Combat;
 
 namespace Arcanum.Runtime.UI
@@ -16,6 +17,15 @@ namespace Arcanum.Runtime.UI
         public const int TechItem = 620;      // TechCur.ART
         public const int ScrollBlocked = 678; // scroll_not.art
         public const int ScrollFirst = 679;   // scroll-0.art … scroll-7.art, up and then clockwise
+
+        private const float DesignWidth = 800f, DesignHeight = 600f;
+
+        /// <summary>How many times the art is enlarged: the whole multiple nearest to the scale of the interface, which
+        /// fills 800×600 in the original. The system takes the picture of a pointer in units of its own, and
+        /// <paramref name="pixelsPerUnit"/> pixels of the game lie on one of them: 1 on Windows, 2 on a Mac's Retina
+        /// display at its full resolution (<see cref="MacWindow.PixelsPerPoint"/>).</summary>
+        public static int Enlargement(int width, int height, float pixelsPerUnit)
+            => Math.Max(1, (int)Math.Round(Math.Min(width / DesignWidth, height / DesignHeight) / pixelsPerUnit));
 
         public struct State
         {

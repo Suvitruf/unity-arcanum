@@ -123,7 +123,9 @@ transparent) and hands it to the system with `Cursor.SetCursor` and the art's ow
 hardware pointer does not trail the mouse by a frame, which an interface image following the mouse
 would. The original fills the screen at 800×600, so the picture is enlarged by whole pixels to the
 interface's scale (`min(width / 800, height / 600)`, rounded, at least 1) without filtering; each
-picture is built once per enlargement and kept.
+picture is built once per enlargement and kept. macOS takes the size of a pointer in points and not in
+pixels, so there the scale is first divided by the pixels a point has (`MacWindow.PixelsPerPoint`: 2 on
+a Retina display at its full resolution).
 
 A finger and a controller have no pointer: `GameCursor` leaves the system's alone while one of them
 is the pointing device. Called shots use art 818 for the head, 820 for an arm and 819 for a leg.

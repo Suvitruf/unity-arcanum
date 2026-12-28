@@ -60,6 +60,17 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(CursorArt.Spell, CursorArt.Shown(state));
         }
 
+        [TestCase(800, 600, 1f, 1)]
+        [TestCase(1920, 1080, 1f, 2)]
+        [TestCase(3840, 2160, 1f, 4)]
+        [TestCase(640, 400, 1f, 1)]
+        [TestCase(3456, 2168, 2f, 2)] // a MacBook's screen, full, scaled and at half
+        [TestCase(2624, 1640, 2624f / 1728f, 2)]
+        [TestCase(1728, 1084, 1f, 2)]
+        [TestCase(1600, 900, 2f, 1)] // a window there
+        public void ThePointerIsAsLargeAsTheInterface(int width, int height, float pixelsPerUnit, int times)
+            => Assert.AreEqual(times, CursorArt.Enlargement(width, height, pixelsPerUnit));
+
         [Test]
         public void ABlockedScrollIsHeldByTheSideOnTheEdge()
         {
