@@ -1,14 +1,14 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.IO;
+using ApanasikDI;
 using UnityEngine;
-using UnityEngine.Networking;
 using UnityEngine.UI;
 using Arcanum.Formats.Art;
 using Arcanum.Formats.Database;
 using Arcanum.Formats.World;
 using Arcanum.Runtime.Art;
+using Arcanum.Runtime.Audio;
 
 namespace Arcanum.Runtime.UI
 {
@@ -16,45 +16,35 @@ namespace Arcanum.Runtime.UI
     /// The endgame/death slideshow (ports the engine's <c>gameslide.c</c> + slide UI): full-screen 800×600
     /// slides from <c>rules/slide.mes</c> — each an 8-bit BMP from <c>slide/</c> with a narration MP3 from
     /// <c>sound/speech/slide/</c>. A slide holds until its narration finishes (or a default hold when the
-    /// MP3 is missing); a click or key advances early. Builds its own top-most canvas on demand.
+    /// MP3 is missing); a click or key advances early. Builds its own top-most canvas.
     /// Scripts queue slides via <c>SAT_QUEUE_SLIDE</c>; <c>SAT_END_GAME_AND_PLAY_SLIDES</c> and the
     /// player-death flow play the queue (see documentation_unity/scripting.md).
     /// </summary>
     public sealed class SlideShowPlayer : MonoBehaviour
     {
+        [Inject] private ClientSettings _settings;
+        [Inject] private Controls.GameInput _input;
+        [Inject] private Controls.InputMap _keys;
+
         private const float DefaultHoldSeconds = 10f; // no-MP3 fallback (credits time via 10second.mp3)
         private const string MusicPath = "sound/music/DwarvenMusic.mp3"; // slide_ui.c:130 — looped under the show
-        private const float MusicVolume = 0.25f;      // the engine plays it at volume-fade 25
 
-        private static SlideShowPlayer _instance;
+        private const string CacheName = "slide.mp3";
 
         private GameObject _canvas;
         private RawImage _image;
         private AudioSource _audio;
-        private AudioSource _music;
+        private SoundChannel _music;
+        private AudioClip _musicClip;
         private bool _advance;
         private bool _abort;
 
-        /// <summary>The scene-wide slideshow player, created on first use.</summary>
-        public static SlideShowPlayer Instance
-        {
-            get
-            {
-                if (!_instance)
-                {
-                    var go = new GameObject("SlideShowPlayer");
-                    DontDestroyOnLoad(go);
-                    _instance = go.AddComponent<SlideShowPlayer>();
-                    _instance.BuildUi();
-                }
-                return _instance;
-            }
-        }
-
         public bool IsPlaying { get; private set; }
 
-        /// <summary>A show is on — asked without making the player when there is none yet.</summary>
-        public static bool IsShowing => _instance && _instance.IsPlaying;
+        /// <summary>The number in slide.mes of the slide on the screen, -1 between shows.</summary>
+        public int CurrentSlide { get; private set; } = -1;
+
+        private void Awake() => BuildUi();
 
         /// <summary>Plays <paramref name="slideIds"/> in order (unknown ids are skipped), then invokes
         /// <paramref name="onFinished"/>. A second call while playing is ignored (one show at a time).</summary>
@@ -62,25 +52,40 @@ namespace Arcanum.Runtime.UI
         {
             if (IsPlaying || vfs == null || table == null || slideIds == null) return;
             IsPlaying = true;
-            Controls.InputMap.Instance.PushContext(Controls.InputContext.Cutscene); // the show owns input
+            _keys.PushContext(Controls.InputContext.Cutscene); // the show owns input
             _canvas.SetActive(true);
-            StartCoroutine(RunShow(vfs, table, slideIds, onFinished));
+            StartCoroutine(Show(vfs, table, slideIds, onFinished));
         }
 
-        private IEnumerator RunShow(DatVirtualFileSystem vfs, SlideTable table, IReadOnlyList<int> slideIds, Action onFinished)
+        // However the show ends, the screen and the keys are given back and the game goes on.
+        private IEnumerator Show(DatVirtualFileSystem vfs, SlideTable table, IReadOnlyList<int> slideIds, Action onFinished)
+        {
+            yield return GuardedRoutine.Run(RunShow(vfs, table, slideIds), error => Debug.LogException(error, this));
+            _audio.Stop();
+            _music.Release();
+            if (_musicClip) Destroy(_musicClip);
+            if (_image.texture) Destroy(_image.texture);
+            _image.texture = null;
+            _canvas.SetActive(false);
+            CurrentSlide = -1;
+            IsPlaying = false;
+            _keys.PopContext(Controls.InputContext.Cutscene);
+            onFinished?.Invoke();
+        }
+
+        private IEnumerator RunShow(DatVirtualFileSystem vfs, SlideTable table, IReadOnlyList<int> slideIds)
         {
             _abort = false;
 
-            // DwarvenMusic loops quietly under the whole show (slide_ui.c:130).
-            AudioClip music = null;
-            yield return LoadMp3(vfs, MusicPath, c => music = c);
-            if (music)
-            {
-                _music.clip = music;
-                _music.loop = true;
-                _music.volume = MusicVolume;
-                _music.Play();
-            }
+            // The narration is a voice and the music is music: both keep the volumes of the Options page
+            // (gsound_play_voice and gsound_play_music_indefinitely, whose 25 is the length of a fade).
+            _audio.volume = _settings.Voice;
+            _music.Master = _settings.Music * ClientSettings.Headroom;
+
+            // DwarvenMusic rises as the sounds of the game die away and loops under the whole show
+            // (slide_ui.c:130). It is cut when the show ends.
+            yield return Mp3Clip.Load(vfs, MusicPath, CacheName, c => _musicClip = c);
+            if (_musicClip) _music.Play(_musicClip, loop: true, fadeIn: SoundChannel.LongFade);
 
             foreach (int id in slideIds)
             {
@@ -96,9 +101,10 @@ namespace Arcanum.Runtime.UI
                 if (!tex) continue;
                 if (_image.texture) Destroy(_image.texture);
                 _image.texture = tex;
+                CurrentSlide = id;
 
                 AudioClip clip = null;
-                yield return LoadMp3(vfs, "sound/speech/slide/" + slide.Mp3, c => clip = c);
+                yield return Mp3Clip.Load(vfs, "sound/speech/slide/" + slide.Mp3, CacheName, c => clip = c);
 
                 // Engine fades each slide in from black (48 steps ≈ 0.8 s) before the voiceover.
                 _advance = false;
@@ -120,15 +126,6 @@ namespace Arcanum.Runtime.UI
                 _advance = false; // a skip consumed the hold — the fade-out still plays
                 yield return FadeImage(1f, 0f, 0.8f);
             }
-
-            _music.Stop();
-            if (music) Destroy(music);
-            if (_image.texture) Destroy(_image.texture);
-            _image.texture = null;
-            _canvas.SetActive(false);
-            IsPlaying = false;
-            Controls.InputMap.Instance.PopContext(Controls.InputContext.Cutscene);
-            onFinished?.Invoke();
         }
 
         private IEnumerator FadeImage(float from, float to, float seconds)
@@ -144,9 +141,10 @@ namespace Arcanum.Runtime.UI
         private void Update()
         {
             if (!IsPlaying) return;
-            if (Controls.InputMap.Instance.Down(Controls.GameAction.Cancel, Controls.InputContext.Cutscene))
+            _music.Update();
+            if (_keys.Down(Controls.GameAction.Cancel, Controls.InputContext.Cutscene))
                 _abort = true;                                                     // abort the whole show
-            else if (Controls.GameInput.Instance.AnyDown) _advance = true; // any key or button skips this slide
+            else if (_input.AnyDown) _advance = true; // any key or button skips this slide
         }
 
         private static Texture2D LoadBmp(DatVirtualFileSystem vfs, string path)
@@ -163,34 +161,12 @@ namespace Arcanum.Runtime.UI
             }
         }
 
-        // Slide MP3s live inside the module .dat — extract to a temp cache file so Unity's MPEG
-        // decoder (UnityWebRequest, file-based) can stream it.
-        private static IEnumerator LoadMp3(DatVirtualFileSystem vfs, string path, Action<AudioClip> done)
-        {
-            byte[] bytes = null;
-            try { bytes = vfs.ReadAllBytes(path); }
-            catch (Exception e) { Debug.LogWarning($"[SlideShow] missing narration {path}: {e.Message}"); }
-            if (bytes == null)
-            {
-                done(null);
-                yield break;
-            }
-
-            string file = Path.Combine(Application.temporaryCachePath, "slide_" + Path.GetFileName(path));
-            File.WriteAllBytes(file, bytes);
-            using UnityWebRequest req = UnityWebRequestMultimedia.GetAudioClip("file://" + file, AudioType.MPEG);
-            yield return req.SendWebRequest();
-            done(req.result == UnityWebRequest.Result.Success ? DownloadHandlerAudioClip.GetContent(req) : null);
-        }
-
         private void BuildUi()
         {
             _audio = gameObject.AddComponent<AudioSource>();
             _audio.playOnAwake = false;
             _audio.spatialBlend = 0f;
-            _music = gameObject.AddComponent<AudioSource>();
-            _music.playOnAwake = false;
-            _music.spatialBlend = 0f;
+            _music = new SoundChannel(gameObject);
 
             _canvas = new GameObject("SlideCanvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
             _canvas.transform.SetParent(transform, false);
@@ -200,6 +176,7 @@ namespace Arcanum.Runtime.UI
             var scaler = _canvas.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(800, 600);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand; // the whole slide, also on a wide screen
 
             var bg = new GameObject("Bg", typeof(RectTransform), typeof(Image));
             bg.transform.SetParent(_canvas.transform, false);

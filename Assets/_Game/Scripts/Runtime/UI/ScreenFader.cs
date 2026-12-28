@@ -7,42 +7,33 @@ namespace Arcanum.Runtime.UI
     /// <summary>
     /// Full-screen black fade overlay (ports the engine's <c>gfade_run</c>, gfade.c): scripts fade the
     /// screen out/in around teleports and cutscenes (<c>SAT_FADE</c>, <c>SAT_FADE_AND_TELEPORT</c>).
-    /// Builds its own top-most canvas on demand and lerps the overlay alpha over the requested duration;
+    /// Builds its own top-most canvas and lerps the overlay alpha over the requested duration;
     /// while fully faded the overlay also swallows clicks so the player can't act into a black screen.
     /// </summary>
     public sealed class ScreenFader : MonoBehaviour
     {
-        private static ScreenFader _instance;
-
         private CanvasGroup _group;
         private float _from, _to, _elapsed, _duration;
         private Action _onDone;
         private bool _animating;
 
-        /// <summary>The scene-wide fader, created on first use.</summary>
-        public static ScreenFader Instance
-        {
-            get
-            {
-                if (!_instance)
-                {
-                    var go = new GameObject("ScreenFader");
-                    DontDestroyOnLoad(go);
-                    _instance = go.AddComponent<ScreenFader>();
-                    _instance.BuildUi();
-                }
-                return _instance;
-            }
-        }
-
         /// <summary>Whether the screen is currently fully faded to black.</summary>
         public bool IsFaded => _group && _group.alpha >= 1f && !_animating;
+
+        /// <summary>A fade is under way.</summary>
+        public bool IsFading => _animating;
 
         /// <summary>Fade the screen to black over <paramref name="seconds"/>, then invoke <paramref name="onDone"/>.</summary>
         public void FadeOut(float seconds, Action onDone = null) => StartFade(1f, seconds, onDone);
 
         /// <summary>Fade the screen back in over <paramref name="seconds"/>, then invoke <paramref name="onDone"/>.</summary>
         public void FadeIn(float seconds, Action onDone = null) => StartFade(0f, seconds, onDone);
+
+        /// <summary>Gives the screen back when whoever darkened it is gone. At the end of the program this may be gone first.</summary>
+        public void Release()
+        {
+            if (_group) FadeIn(0f);
+        }
 
         /// <summary>Snap to fully black (no animation) — used when a slideshow/menu takes over mid-fade.</summary>
         public void SetBlack()
@@ -60,10 +51,15 @@ namespace Arcanum.Runtime.UI
             Apply(0f);
         }
 
+        private void Awake() => BuildUi();
+
         private void StartFade(float target, float seconds, Action onDone)
         {
-            // A pending completion is superseded, not stacked — matches the engine's single fade slot.
-            _onDone?.Invoke();
+            // The engine finishes one fade before it begins the next, so a pending completion runs now. It is taken
+            // out of the slot first: it may ask for a fade itself (two SAT_FADE in a row, script 2863).
+            Action pending = _onDone;
+            _onDone = null;
+            pending?.Invoke();
             _onDone = onDone;
             _from = _group.alpha;
             _to = target;

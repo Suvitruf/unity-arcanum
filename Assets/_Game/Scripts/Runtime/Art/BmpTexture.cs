@@ -15,7 +15,7 @@ namespace Arcanum.Runtime.Art
                 wrapMode = TextureWrapMode.Clamp,
             };
             tex.LoadRawTextureData(img.Rgba); // RGBA32, bottom-up — identical to the texture's native layout
-            tex.Apply(updateMipmaps: false);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
             return tex;
         }
     }
