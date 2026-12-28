@@ -1,6 +1,7 @@
 using ApanasikDI;
 using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
+using Arcanum.Formats.World;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.World;
 using TMPro;
@@ -13,23 +14,36 @@ namespace Arcanum.Runtime.UI
     /// Title, Single Player, character picker and in-game menus share the five button positions
     /// in mainmenu_ui.c. Labels and backing art change with the active menu.
     /// Options swaps to a settings page (audio volumes in PlayerPrefs, the gameplay toggles of the save
-    /// profile), its Controls button to the key list (<see cref="ControlsPage"/>) and its Display button to the window size (<see cref="DisplayPage"/>). Opened by ESC through
+    /// profile), and its Controls button to the key list (<see cref="ControlsPage"/>). Opened by ESC through
     /// the <see cref="WindowsManager"/> when no other window is up. See <c>MainMenuBuilder</c>.
     /// </summary>
     public sealed class MainMenuWindow : BaseWindow
     {
-        public const string EffectsVolumeKey = "audio.effects"; // PlayerPrefs (client settings, not the save)
-        public const string MusicVolumeKey = "audio.music";
-
         [SerializeField] private Button[] _buttons = new Button[5];  // Save/Load/Options/Quit/Continue
         [SerializeField] private TMP_Text[] _labels = new TMP_Text[5];
         [SerializeField] private GameObject _mainPage;
         [SerializeField] private GameObject _optionsPage;
         [SerializeField] private Slider _effectsSlider;
+        [SerializeField] private Slider TextDuration;
+        [SerializeField] private TMP_Text DurationLabel;
+        [Tooltip("The engine's Brightness option: ten marks, 0 is the picture as it is.")]
+        [SerializeField] private Slider BrightnessSlider;
+        [SerializeField] private TMP_Text BrightnessLabel;
+        [Tooltip("The engine's Floats option: never, minimal, verbose.")]
+        [SerializeField] private Slider FloatsSlider;
+        [SerializeField] private TMP_Text FloatsLabel;
+        [SerializeField] private Slider FloatSpeedSlider;
+        [SerializeField] private TMP_Text FloatSpeedLabel;
+        [Tooltip("The engine's Difficulty option: three steps (easy, moderate, hard), kept in the save profile.")]
+        [SerializeField] private Slider DifficultySlider;
+        [SerializeField] private TMP_Text DifficultyLabel;
         [Tooltip("Gameplay divergence toggles — per-profile (save), default OFF = retail behaviour.")]
         [SerializeField] private Toggle _scriptedKillsToggle;
+        [SerializeField] private Toggle NoLevelLimitToggle;
+        [SerializeField] private Toggle FollowerSchemesToggle;
         [SerializeField] private Toggle _mapNotesToggle;
         [SerializeField] private Toggle _mapZoomToggle;
+        [SerializeField] private Toggle ViewZoomToggle;
         [SerializeField] private Toggle QuestNoticesToggle;
         [SerializeField] private Toggle GroundItemLabelsToggle;
         [SerializeField] private Toggle ExtraCombatHudToggle;
@@ -37,8 +51,14 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Toggle CombatTauntsToggle;
         [SerializeField] private Toggle FollowerSkillsToggle;
         [SerializeField] private Toggle AutoAttackToggle;
+        [SerializeField] private Toggle ViolenceFilterToggle;
+        [SerializeField] private Toggle AutoSwitchWeaponsToggle;
         [SerializeField] private Toggle AlwaysRunToggle;
+        [SerializeField] private Toggle ProjectedShadowsToggle;
+        [SerializeField] private Toggle SmoothDaylightToggle;
+        [SerializeField] private Toggle SmoothRoofsToggle;
         [SerializeField] private Slider _musicSlider;
+        [SerializeField] private Slider VoiceSlider;
         [Tooltip("Interface choice — client-side (PlayerPrefs), default OFF = the original interface.")]
         [SerializeField] private Toggle _modernUiToggle;
         [SerializeField] private Button _optionsBackBtn;
@@ -46,21 +66,26 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private ControlsPage _controlsPage;
         [SerializeField] private Button _controlsBtn;
         [SerializeField] private Button _controlsBackBtn;
-        [Tooltip("The window size and fullscreen choice, reached from the Options page.")]
-        [SerializeField] private DisplayPage _displayPage;
-        [SerializeField] private Button _displayBtn;
-        [SerializeField] private Button _displayBackBtn;
+        [SerializeField] private DisplayPage DisplaySettings;
+        [SerializeField] private Button DisplayButton;
+        [SerializeField] private Button DisplayBackButton;
         [SerializeField] private TMP_Text _statusText;              // "Game saved." feedback line
 
-        [Inject(true)] private DatVirtualFileSystem _vfs;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private ArcanumSectorDemo _demo;
-        [Inject(true)] private SaveSystem _saves;
-        [Inject(true)] private Audio.AudioService _sfx;
-        [Inject(true)] private Audio.MusicService _music;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private World.GameTexts _texts;
+        [Inject] private World.GameTables _tables;
+        [Inject] private WorldAreas _areas;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private ArcanumSectorDemo _demo;
+        [Inject] private SaveSystem _saves;
+        [Inject] private Audio.AudioService _sfx;
+        [Inject] private Audio.MusicService _music;
+        [Inject] private Audio.VoiceService _voice;
+        [Inject] private GameEvents _events;
+        [Inject] private ClientSettings _settings;
+        [Inject] private ScreenBrightness _brightness;
+        [Inject] private Controls.GameInput _input;
+        [Inject] private Cutscenes _cutscenes;
 
-        private MesFile _labelsMes;
         internal System.Action<int> CharacterPicker { get; set; }
 
         protected override void OnHide()
@@ -80,29 +105,76 @@ namespace Arcanum.Runtime.UI
             if (_optionsBackBtn != null) _optionsBackBtn.onClick.AddListener(() => ShowPage(Page.Main));
             if (_controlsBtn != null) _controlsBtn.onClick.AddListener(() => ShowPage(Page.Controls));
             if (_controlsBackBtn != null) _controlsBackBtn.onClick.AddListener(() => ShowPage(Page.Options));
-            if (_displayBtn != null)
+            if (DisplayBackButton) DisplayBackButton.onClick.AddListener(() => ShowPage(Page.Options));
+            if (DisplayButton) DisplayButton.onClick.AddListener(() => ShowPage(Page.Display));
+
+            if (TextDuration)
             {
-                _displayBtn.gameObject.SetActive(DisplaySettings.Supported);
-                _displayBtn.onClick.AddListener(() => ShowPage(Page.Display));
+                TextDuration.SetValueWithoutNotify(_settings.SpeechSeconds);
+                DurationLabel.text = $"Text Duration ({_settings.SpeechSeconds} s)";
+                TextDuration.onValueChanged.AddListener(value =>
+                {
+                    _settings.SpeechSeconds = (int)value;
+                    DurationLabel.text = $"Text Duration ({_settings.SpeechSeconds} s)";
+                });
             }
-            if (_displayBackBtn != null) _displayBackBtn.onClick.AddListener(() => ShowPage(Page.Options));
+
+            if (BrightnessSlider) // a prefab built before 2026-12-23 has none
+            {
+                BrightnessSlider.onValueChanged.AddListener(value =>
+                {
+                    _brightness.Level = (int)value;
+                    ShowBrightness();
+                });
+            }
+
+            FloatsSlider?.onValueChanged.AddListener(value =>
+            {
+                _settings.Floats = (FloatLevel)(int)value;
+                ShowFloats();
+            });
+            FloatSpeedSlider?.onValueChanged.AddListener(value =>
+            {
+                _settings.FloatSpeed = (int)value;
+                ShowFloats();
+            });
+
+            if (DifficultySlider)
+            {
+                DifficultySlider.onValueChanged.AddListener(value =>
+                {
+                    if (_saves?.Data == null) return;
+                    _saves.Data.Gameplay.Difficulty = (Character.GameDifficulty)(int)value;
+                    _saves.RequestSave();
+                    ShowDifficulty();
+                });
+            }
 
             if (_effectsSlider != null)
             {
-                _effectsSlider.value = PlayerPrefs.GetFloat(EffectsVolumeKey, 0.8f);
+                _effectsSlider.value = _settings.Effects;
                 _effectsSlider.onValueChanged.AddListener(v =>
                 {
                     if (_sfx != null) _sfx.EffectsVolume = v;
-                    PlayerPrefs.SetFloat(EffectsVolumeKey, v);
+                    _settings.Effects = v;
                 });
             }
             if (_musicSlider != null)
             {
-                _musicSlider.value = PlayerPrefs.GetFloat(MusicVolumeKey, 0.8f);
+                _musicSlider.value = _settings.Music;
                 _musicSlider.onValueChanged.AddListener(v =>
                 {
                     if (_music != null) _music.MusicVolume = v;
-                    PlayerPrefs.SetFloat(MusicVolumeKey, v);
+                    _settings.Music = v;
+                });
+            }
+            if (VoiceSlider)
+            {
+                VoiceSlider.value = _settings.Voice;
+                VoiceSlider.onValueChanged.AddListener(v =>
+                {
+                    if (_voice) _voice.VoiceVolume = v;
+                    _settings.Voice = v;
                 });
             }
             // The interface is built once per scene load (UiSkinHost), so the choice applies on the next one.
@@ -125,10 +197,22 @@ namespace Arcanum.Runtime.UI
                 _saves.Data.Gameplay.PlayerMapNotes = v;
                 _saves.RequestSave();
             });
+            ViolenceFilterToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.ViolenceFilter = v;
+                _saves.RequestSave();
+            });
             AutoAttackToggle?.onValueChanged.AddListener(v =>
             {
                 if (_saves?.Data == null) return;
                 _saves.Data.Gameplay.AutoAttack = v;
+                _saves.RequestSave();
+            });
+            AutoSwitchWeaponsToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.AutoSwitchWeapons = v;
                 _saves.RequestSave();
             });
             AlwaysRunToggle?.onValueChanged.AddListener(v =>
@@ -137,10 +221,46 @@ namespace Arcanum.Runtime.UI
                 _saves.Data.Gameplay.AlwaysRun = v;
                 _saves.RequestSave();
             });
+            ProjectedShadowsToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.ProjectedShadows = v;
+                _saves.RequestSave();
+            });
+            SmoothDaylightToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.SmoothDaylight = v;
+                _saves.RequestSave();
+            });
+            SmoothRoofsToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.SmoothRoofs = v;
+                _saves.RequestSave();
+            });
+            NoLevelLimitToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.NoLevelLimit = v;
+                _saves.RequestSave();
+            });
+            FollowerSchemesToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.FollowerSchemes = v;
+                _saves.RequestSave();
+            });
             _mapZoomToggle?.onValueChanged.AddListener(v =>
             {
                 if (_saves?.Data == null) return;
                 _saves.Data.Gameplay.WorldMapZoom = v;
+                _saves.RequestSave();
+            });
+            ViewZoomToggle?.onValueChanged.AddListener(v =>
+            {
+                if (_saves?.Data == null) return;
+                _saves.Data.Gameplay.WorldViewZoom = v;
                 _saves.RequestSave();
             });
             QuestNoticesToggle?.onValueChanged.AddListener(v =>
@@ -184,25 +304,69 @@ namespace Arcanum.Runtime.UI
         protected override void OnShow()
         {
             if (_sprites != null) UiSpriteBinder.BindAll(gameObject, _sprites);
-            if (_labelsMes == null && _vfs != null && _vfs.Exists("mes/mainmenu.mes"))
-                _labelsMes = MesReader.Read(_vfs.ReadAllBytes("mes/mainmenu.mes"));
             // Reflect the profile's gameplay toggles (without re-triggering the save listeners).
             if (_saves?.Data != null)
             {
                 _scriptedKillsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.CreditScriptedKills);
+                NoLevelLimitToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.NoLevelLimit);
+                FollowerSchemesToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.FollowerSchemes);
                 _mapNotesToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.PlayerMapNotes);
                 _mapZoomToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.WorldMapZoom);
+                ViewZoomToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.WorldViewZoom);
                 QuestNoticesToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.QuestNotices);
                 GroundItemLabelsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.GroundItemLabels);
                 WideMapLensToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.WideMapLens);
                 ExtraCombatHudToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.ExtraCombatHud);
                 CombatTauntsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.CombatTaunts);
                 FollowerSkillsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.FollowerSkills);
+                ViolenceFilterToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.ViolenceFilter);
                 AutoAttackToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.AutoAttack);
+                AutoSwitchWeaponsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.AutoSwitchWeapons);
                 AlwaysRunToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.AlwaysRun);
+                ProjectedShadowsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.ProjectedShadows);
+                SmoothDaylightToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.SmoothDaylight);
+                SmoothRoofsToggle?.SetIsOnWithoutNotify(_saves.Data.Gameplay.SmoothRoofs);
             }
+            ShowBrightness();
+            ShowDifficulty();
+            ShowFloats();
             ShowPage(AtTitle && _saves.ResumeSinglePlayer ? Page.SinglePlayer : Page.Main);
         }
+
+        // The slider and its caption follow the profile: "Difficulty: Moderate", in the game's own words
+        // (options_ui.mes 101 and OptionsDifficulty.mes 0-2).
+        private void ShowDifficulty()
+        {
+            if (!DifficultySlider) return;
+            Character.GameDifficulty difficulty = _saves?.Data?.Gameplay.Difficulty ?? Character.GameDifficulty.Normal;
+            DifficultySlider.SetValueWithoutNotify((int)difficulty);
+            if (!DifficultyLabel) return;
+            string title = OptionTitle(101, "Difficulty");
+            string fallback = difficulty == Character.GameDifficulty.Normal ? "Moderate" : difficulty.ToString();
+            DifficultyLabel.text = $"{title}: {Label("mes/OptionsDifficulty.mes", (int)difficulty, fallback)}";
+        }
+
+        private void ShowBrightness()
+        {
+            if (BrightnessSlider) BrightnessSlider.SetValueWithoutNotify(_brightness.Level);
+            if (BrightnessLabel) BrightnessLabel.text = $"{OptionTitle(200, "Brightness")}: {_brightness.Level}";
+        }
+
+        // "Floats: Minimal" and "Float Speed: 2" (options_ui.mes 202 and 203, OptionsFloats.mes 0-2).
+        private void ShowFloats()
+        {
+            FloatsSlider?.SetValueWithoutNotify((int)_settings.Floats);
+            FloatSpeedSlider?.SetValueWithoutNotify(_settings.FloatSpeed);
+            if (FloatsLabel)
+                FloatsLabel.text = $"{OptionTitle(202, "Floats")}: {Label("mes/OptionsFloats.mes", (int)_settings.Floats, _settings.Floats.ToString())}";
+            if (FloatSpeedLabel)
+                FloatSpeedLabel.text = $"{OptionTitle(203, "Float Speed")}: {_settings.FloatSpeed}";
+        }
+
+        // The words of the game, or ours where the install has none.
+        private string Label(string file, int line, string fallback) => _texts?.File(file)?.Get(line)?.Trim() ?? fallback;
+
+        private string OptionTitle(int line, string fallback) => Label("mes/options_ui.mes", line, fallback);
 
         private bool AtTitle => _saves?.AtTitle == true;
 
@@ -222,11 +386,11 @@ namespace Arcanum.Runtime.UI
                 if (i >= count) continue;
                 _buttons[i].interactable = quit || !locked || i >= 2;
                 if (single && i == 2) _buttons[i].interactable = hasSave;
-                if (single && i == 3) _buttons[i].interactable = false; // View Intro needs the movie player.
                 if (quit) _labels[i].text = i == 0 ? MenuLabel(AtTitle ? 463 : 33, "Quit") : MenuLabel(54, "Cancel");
                 else _labels[i].text = MenuLabel(first + i, _labels[i].text);
             }
-            SetStatus(quit ? MenuLabel(5100, "Are you sure you want to quit?") : "");
+            SetStatus(quit ? MenuLabel(5100, "Are you sure you want to quit?")
+                : AtTitle && _saves.LeftUnsaved ? "The game could not be saved." : "");
         }
 
         private void TitleAction(int index)
@@ -241,6 +405,7 @@ namespace Arcanum.Runtime.UI
                         int? last = _saves.LastSlot();
                         if (!last.HasValue || !_saves.StartFromTitle(last.Value)) SetStatus("Could not load the save.");
                         break;
+                    case 3: _cutscenes.PlayIntro(); break;
                     case 4: ShowPage(Page.Main); break;
                 }
                 return;
@@ -266,7 +431,7 @@ namespace Arcanum.Runtime.UI
             if (index >= _buttons.Length || !_buttons[index]) return;
             _buttons[index].onClick.AddListener(() =>
             {
-                if (SlideShowPlayer.IsShowing) return;
+                if (_cutscenes.IsScreenTaken) return;
                 _events?.Ui.Raise(UiSound.ButtonClick);
                 if (CharacterPicker != null) CharacterPicker(index);
                 else if (_page == Page.Quit)
@@ -333,13 +498,13 @@ namespace Arcanum.Runtime.UI
         {
             if (_page == Page.Quit)
             {
-                if (Controls.GameInput.Instance.KeyDown(KeyCode.Y)) QuitGame();
-                else if (Controls.GameInput.Instance.KeyDown(KeyCode.N)) ShowPage(Page.Main);
+                if (_input.KeyDown(KeyCode.Y)) QuitGame();
+                else if (_input.KeyDown(KeyCode.N)) ShowPage(Page.Main);
                 return;
             }
             if (!Browsing) return;
-            float scroll = Controls.GameInput.Instance.Scroll;
-            if (scroll != 0f) ScrollSlots(scroll > 0 ? -1 : 1);
+            int steps = _input.ScrollSteps;
+            if (steps != 0) ScrollSlots(-steps * Controls.ScrollNotches.ListRows);
         }
 
         private void ScrollSlots(int delta)
@@ -387,9 +552,34 @@ namespace Arcanum.Runtime.UI
             }
             SaveSystem.Slot slot = _slots[SlotIndex];
             CharacterSaveData data = _saves.ReadSlot(slot.Id);
-            SlotDetails.text = data == null ? "Cannot read this saved game." :
-                $"{slot.Name}\n{data.Player.PlayerName}    Level {data.Player.Level}\n{data.World.Map}\n{slot.ModifiedUtc.ToLocalTime():g}";
+            SlotDetails.text = data == null ? "Cannot read this saved game." : Describe(slot, data);
+            if (!IsSaving && data?.IsBackup == true) SlotMessage.text = "This save is damaged. The one before it will be loaded.";
             SlotAccept.interactable = IsSaving || data != null;
+        }
+
+        // What the original tells of a save (mainmenu_ui_load_game_refresh): who, where, the date of the game, and how far
+        // the story has come.
+        private string Describe(SaveSystem.Slot slot, CharacterSaveData data)
+        {
+            string level = MenuLabel(5051, "Level %d").Replace("%d", data.Player.Level.ToString());
+            string text = $"{data.Player.PlayerName}    {level}\n{slot.Name}\n{PlaceOf(data.World)}";
+            if (data.World.CalendarDays >= 0)
+            {
+                var at = new GameCalendar();
+                at.Set(data.World.CalendarDays, data.World.CalendarMs);
+                text += $"\n{at.FormatTime()} {at.FormatDate()}";
+            }
+            string story = _texts?.Read("mes/storystate.mes")?.Get(data.Player.StoryState);
+            return string.IsNullOrEmpty(story) ? text : $"{text}\n{story}";
+        }
+
+        private string PlaceOf(WorldSaveData world)
+        {
+            string folder = world.Map ?? "";
+            int area = 0;
+            if (_tables.Maps != null && _tables.Maps.TryGetByName(folder.Substring(folder.LastIndexOf('/') + 1), out MapListEntry map))
+                area = map.Type == MapType.StartMap ? _areas.NearestInRange(world.GlobalX, world.GlobalY, safe: true) : map.Area;
+            return area > 0 && _areas.TryGet(area, out Area place) ? place.Name : MenuLabel(5050, "Unknown location.");
         }
 
         private void Confirm(Confirmation action)
@@ -440,13 +630,13 @@ namespace Arcanum.Runtime.UI
         protected override void OnEscapePressed()
         {
             if (Browsing) BackFromSlots();
-            else if (_page == Page.Controls) ShowPage(Page.Options);
+            else if (_page == Page.Controls || _page == Page.Display) ShowPage(Page.Options);
             else if (_page != Page.Main) ShowPage(Page.Main);
             else if (AtTitle) ShowPage(Page.Quit);
             else base.OnEscapePressed();
         }
 
-        private string MenuLabel(int id, string fallback) => _labelsMes?.Get(id)?.Trim() ?? fallback;
+        private string MenuLabel(int id, string fallback) => Label("mes/mainmenu.mes", id, fallback);
 
         private void QuitGame()
         {
@@ -485,7 +675,8 @@ namespace Arcanum.Runtime.UI
             if (_mainPage) _mainPage.SetActive(buttons);
             if (_optionsPage != null) _optionsPage.SetActive(page == Page.Options);
             if (_controlsPage) _controlsPage.gameObject.SetActive(page == Page.Controls);
-            if (_displayPage) _displayPage.gameObject.SetActive(page == Page.Display);
+            if (DisplaySettings) DisplaySettings.gameObject.SetActive(page == Page.Display);
+            if (!buttons && !AtTitle && _demo) _demo.CentreViewOnPlayer(); // the lens of these pages, mainmenu_ui.c:2109, :2283, :2995
         }
 
         private void SetStatus(string text)

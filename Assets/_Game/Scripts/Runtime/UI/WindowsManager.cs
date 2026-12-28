@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ApanasikDI;
 using UnityEngine;
 
 namespace Arcanum.Runtime.UI
@@ -11,6 +12,8 @@ namespace Arcanum.Runtime.UI
     /// </summary>
     public class WindowsManager : MonoBehaviour
     {
+        [Inject] private Controls.InputMap _keys;
+
         [Header("Settings")]
         [SerializeField]
         private int _baseWindowSortOrder = 100;
@@ -48,8 +51,8 @@ namespace Arcanum.Runtime.UI
             // WindowModal), so this only fires with nothing modal up — ESC is the main menu
             // (engine MM_TYPE_IN_PLAY). In a conversation Esc is one of the two keys that get past the
             // dialog (retail 0x54B61D) and it opens the same menu, locked: no saving, no loading.
-            if (Controls.InputMap.Instance.Down(Controls.GameAction.Cancel)
-                || Controls.InputMap.Instance.Down(Controls.GameAction.Cancel, Controls.InputContext.Dialog))
+            if (_keys.Down(Controls.GameAction.Cancel)
+                || _keys.Down(Controls.GameAction.Cancel, Controls.InputContext.Dialog))
             {
                 OnEscapePressed();
             }
@@ -116,12 +119,22 @@ namespace Arcanum.Runtime.UI
         /// </summary>
         public T OpenWindow<T>() where T : BaseWindow => OpenWindow<T>(null);
 
-        internal T OpenWindow<T>(Action<T> prepare) where T : BaseWindow
+        internal T OpenWindow<T>(Action<T> prepare) where T : BaseWindow => OpenWindow(prepare, false);
+
+        /// <summary>One window gives way to another that is, to the player, the same window in another mode: the engine
+        /// only changes the view, so neither plays its sound.</summary>
+        internal T SwitchWindow<T>(BaseWindow from) where T : BaseWindow
+        {
+            from.Close(silent: true);
+            return OpenWindow<T>(null, silent: true);
+        }
+
+        private T OpenWindow<T>(Action<T> prepare, bool silent) where T : BaseWindow
         {
             if (_windowRegistry.TryGetValue(typeof(T), out var window))
             {
                 prepare?.Invoke((T)window);
-                ShowSceneWindow(window);
+                ShowSceneWindow(window, silent);
                 return window as T;
             }
 
@@ -141,7 +154,7 @@ namespace Arcanum.Runtime.UI
         /// <summary>
         /// Shows a window that exists in the scene.
         /// </summary>
-        private void ShowSceneWindow(BaseWindow window)
+        private void ShowSceneWindow(BaseWindow window, bool silent)
         {
             if (window == null)
             {
@@ -154,7 +167,7 @@ namespace Arcanum.Runtime.UI
                 window.gameObject.SetActive(true);
             }
 
-            RegisterWindow(window);
+            RegisterWindow(window, silent);
         }
 
         #endregion
@@ -165,7 +178,7 @@ namespace Arcanum.Runtime.UI
         /// Registers a scene window with the manager.
         /// Called internally when showing a window.
         /// </summary>
-        private void RegisterWindow(BaseWindow window)
+        private void RegisterWindow(BaseWindow window, bool silent)
         {
             if (window == null)
                 return;
@@ -184,7 +197,7 @@ namespace Arcanum.Runtime.UI
             // Set initial sort order
             UpdateWindowSortOrder(window);
 
-            window.Show();
+            window.Show(silent);
 
             OnWindowOpened?.Invoke(window);
         }

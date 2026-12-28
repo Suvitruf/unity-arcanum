@@ -120,7 +120,7 @@ namespace Arcanum.Runtime.UI
                     name = $"Glyph{fontArtNum}_{(int)ch}",
                 };
                 texture.SetPixels32(pixels);
-                texture.Apply(false);
+                texture.Apply(false, true);
                 sprite = Sprite.Create(texture, new Rect(0, 0, frame.Width, frame.Height), new Vector2(0.5f, 0.5f), 100f);
             }
 
@@ -159,7 +159,7 @@ namespace Arcanum.Runtime.UI
                     name = sprite.texture.name + "Gray",
                 };
                 texture.SetPixels32(pixels);
-                texture.Apply(false);
+                texture.Apply(false, true);
                 gray = Sprite.Create(texture, new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f), sprite.pixelsPerUnit);
             }
             catch (Exception ex) { Debug.LogWarning($"UI sprite '{sprite.name}' cannot be made gray: {ex.Message}"); }
@@ -187,7 +187,7 @@ namespace Arcanum.Runtime.UI
                     ArtFile art = ArtReader.Read(_vfs.ReadAllBytes(path));
                     ArtFrame[] frames = art.Rotations[0].Frames;
                     ArtFrame f = frames[Mathf.Clamp(frame, 0, frames.Length - 1)];
-                    Texture2D tex = ArtTextureFactory.CreateTexture(f, art.PrimaryPalette);
+                    Texture2D tex = ArtTextureFactory.CreateTexture(f, art.PrimaryPalette, keepsPixels: true); // the pointer and Grayscale read them
                     var rect = new Rect(0, 0, tex.width, tex.height);
                     sprite = Sprite.Create(tex, rect, new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect, border);
                     _hotspots[sprite] = new Vector2(f.HotX, f.HotY);

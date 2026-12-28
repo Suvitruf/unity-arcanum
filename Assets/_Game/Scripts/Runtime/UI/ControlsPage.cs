@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Text;
+using ApanasikDI;
 using Arcanum.Runtime.Controls;
 using TMPro;
 using UnityEngine;
@@ -14,10 +15,14 @@ namespace Arcanum.Runtime.UI
     /// with a line saying whose it is. "Defaults" restores every key. The bindings are the
     /// <see cref="InputMap"/>'s, kept in PlayerPrefs. The rows are made from a template the first time
     /// the page shows (see <c>MainMenuBuilder</c>). Over the list, a drop-down chooses what stands in
-    /// for the secondary button on a touch screen (<see cref="TouchSettings"/>).
+    /// for the secondary button on a touch screen (<see cref="TouchSecondary"/>).
     /// </summary>
     public sealed class ControlsPage : MonoBehaviour
     {
+        [Inject] private ClientSettings _settings;
+        [Inject] private GameInput _input;
+        [Inject] private InputMap _keys;
+
         private const string Waiting = "press a key";
 
         // The rows of the touch drop-down, in the order shown.
@@ -34,12 +39,11 @@ namespace Arcanum.Runtime.UI
         [Tooltip("The line under the list: what the page is waiting for, or why a key was refused.")]
         [SerializeField] private TMP_Text Status;
         [SerializeField] private float RowHeight = 22f;
-        [Tooltip("What stands in for the secondary button on a touch screen (TouchSettings).")]
+        [Tooltip("What stands in for the secondary button on a touch screen (ClientSettings).")]
         [SerializeField] private TMP_Dropdown TouchSecondaryChoice;
 
         private readonly List<GameAction> _actions = new List<GameAction>();
         private readonly List<TMP_Text> _keyLabels = new List<TMP_Text>();
-        private InputMap _map;
         private int _capturing = -1;    // the row waiting for a key
         private int _releaseFrame = -1; // the frame the capture ended in; polls stay muted through it
         private bool _built;
@@ -64,13 +68,12 @@ namespace Arcanum.Runtime.UI
         /// of the drop-down does.</summary>
         public void ChooseTouchSecondary(TouchSecondary secondary)
         {
-            TouchSettings.Secondary = secondary;
+            _settings.TouchSecondary = secondary;
             Refresh();
         }
 
         private void OnEnable()
         {
-            _map = InputMap.Instance;
             Build();
             Refresh();
             SetStatus("");
@@ -80,7 +83,7 @@ namespace Arcanum.Runtime.UI
         {
             _capturing = -1;
             _releaseFrame = -1;
-            if (_map != null) _map.IsCapturing = false;
+            if (_keys != null) _keys.IsCapturing = false;
         }
 
         private void Update()
@@ -88,9 +91,9 @@ namespace Arcanum.Runtime.UI
             if (_releaseFrame >= 0 && Time.frameCount > _releaseFrame)
             {
                 _releaseFrame = -1;
-                if (_capturing < 0) _map.IsCapturing = false;
+                if (_capturing < 0) _keys.IsCapturing = false;
             }
-            if (_capturing < 0 || !GameInput.Instance.TryGetKeyDown(out KeyCode key)) return;
+            if (_capturing < 0 || !_input.TryGetKeyDown(out KeyCode key)) return;
             if (key == KeyCode.Escape)
             {
                 EndCapture();
@@ -107,7 +110,7 @@ namespace Arcanum.Runtime.UI
             if (row < 0) return;
             _capturing = row;
             _releaseFrame = -1;
-            _map.IsCapturing = true;
+            _keys.IsCapturing = true;
             Refresh();
             SetStatus($"Press a key for {ControlNames.ActionName(action)}. Esc cancels.");
         }
@@ -122,9 +125,9 @@ namespace Arcanum.Runtime.UI
                 SetStatus($"{ControlNames.KeyName(key)} cannot be used.");
                 return false;
             }
-            if (!_map.Rebind(action, key))
+            if (!_keys.Rebind(action, key))
             {
-                string owner = _map.TryFindAction(key, out GameAction other) ? ControlNames.ActionName(other) : "another action";
+                string owner = _keys.TryFindAction(key, out GameAction other) ? ControlNames.ActionName(other) : "another action";
                 SetStatus($"{ControlNames.KeyName(key)} is already used for {owner}.");
                 return false;
             }
@@ -138,8 +141,8 @@ namespace Arcanum.Runtime.UI
         public void RestoreDefaults()
         {
             EndCapture();
-            _map.ResetBindings();
-            TouchSettings.Secondary = TouchSecondary.LongPress; // saves the preferences
+            _keys.ResetBindings();
+            _settings.TouchSecondary = TouchSecondary.LongPress; // saves the preferences
             Refresh();
             SetStatus("Default controls restored.");
         }
@@ -151,7 +154,7 @@ namespace Arcanum.Runtime.UI
             for (int i = 0; i < _actions.Count; i++)
             {
                 string shown = _keyLabels[i] ? _keyLabels[i].text : "";
-                sb.Append(_actions[i]).Append('=').Append(_map.BindingOf(_actions[i])).Append(" [").Append(shown).Append("]\n");
+                sb.Append(_actions[i]).Append('=').Append(_keys.BindingOf(_actions[i])).Append(" [").Append(shown).Append("]\n");
             }
             return sb.ToString();
         }
@@ -192,7 +195,7 @@ namespace Arcanum.Runtime.UI
             if (DefaultsButton) DefaultsButton.onClick.AddListener(RestoreDefaults);
             if (!TouchSecondaryChoice) return;
             var names = new List<string>();
-            foreach (TouchSecondary secondary in TouchChoices) names.Add(TouchSettings.Name(secondary));
+            foreach (TouchSecondary secondary in TouchChoices) names.Add(TouchName(secondary));
             TouchSecondaryChoice.ClearOptions();
             TouchSecondaryChoice.AddOptions(names);
             TouchSecondaryChoice.onValueChanged.AddListener(row => ChooseTouchSecondary(TouchChoices[row]));
@@ -201,15 +204,27 @@ namespace Arcanum.Runtime.UI
         private void Refresh()
         {
             if (TouchSecondaryChoice)
-                TouchSecondaryChoice.SetValueWithoutNotify(System.Array.IndexOf(TouchChoices, TouchSettings.Secondary));
+                TouchSecondaryChoice.SetValueWithoutNotify(System.Array.IndexOf(TouchChoices, _settings.TouchSecondary));
             for (int i = 0; i < _actions.Count; i++)
                 if (_keyLabels[i])
-                    _keyLabels[i].text = i == _capturing ? Waiting : ControlNames.BindingName(_map, _actions[i]);
+                    _keyLabels[i].text = i == _capturing ? Waiting : ControlNames.BindingName(_keys, _actions[i]);
         }
 
         private void SetStatus(string text)
         {
             if (Status) Status.text = text;
+        }
+
+        private static string TouchName(TouchSecondary secondary)
+        {
+            switch (secondary)
+            {
+                case TouchSecondary.LongPress: return "Long press";
+                case TouchSecondary.CombatMode: return "Combat mode";
+                case TouchSecondary.ActionMenu: return "Menu on tap";
+                case TouchSecondary.TwoFingerTap: return "Two-finger tap";
+                default: return secondary.ToString();
+            }
         }
     }
 }

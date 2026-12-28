@@ -58,37 +58,69 @@ namespace Arcanum.Editor.UI
             // ── Options page (in place of the list): audio sliders + back.
             var optionsPage = Child("OptionsPage", rt, typeof(RectTransform));
             Place((RectTransform)optionsPage.transform, 0, 0, 800, 600);
-            TMP_Text optTitle = Label("Title", optionsPage.transform, 410, 100, 300, 34, 28);
+            TMP_Text optTitle = Label("Title", optionsPage.transform, 410, 86, 300, 30, 24);
             optTitle.alignment = TextAlignmentOptions.Center;
             optTitle.text = "Options";
             optTitle.color = Gold;
 
-            Slider effects = LabeledSlider(optionsPage.transform, "Effects Volume", 136);
-            Slider music = LabeledSlider(optionsPage.transform, "Music Volume", 181);
-            // Twelve rows of 18 px between the sliders and the buttons.
-            int Row(int index) => 226 + 18 * index;
-            Toggle autoAttack = LabeledToggle(optionsPage.transform, "Auto attack", Row(0));
-            Toggle alwaysRun = LabeledToggle(optionsPage.transform, "Always run", Row(1));
+            // The engine's Brightness (options_ui.mes 200), ten marks from 0.
+            Slider brightness = LabeledSlider(optionsPage.transform, "Brightness", 114, 304, 86, out TMP_Text brightnessLabel);
+            brightness.maxValue = 9;
+            brightness.wholeNumbers = true;
+            brightness.value = 0;
+            // The engine's three volumes, in its order and under its names (options_ui.mes 300-302).
+            Slider effects = LabeledSlider(optionsPage.transform, "Effects", 114, 391, 60, out _);
+            Slider voice = LabeledSlider(optionsPage.transform, "Voice", 114, 460, 60, out _);
+            Slider music = LabeledSlider(optionsPage.transform, "Music", 114, 529, 60, out _);
+            // The engine's Difficulty option (options_ui.mes 101): three steps, moderate in the middle.
+            Slider difficulty = LabeledSlider(optionsPage.transform, "Difficulty", 150, 330, 138, out TMP_Text difficultyLabel);
+            difficulty.maxValue = 2;
+            difficulty.wholeNumbers = true;
+            difficulty.value = 1;
+            Slider duration = LabeledSlider(optionsPage.transform, "Text Duration", 150, 490, 138, out TMP_Text durationLabel);
+            duration.maxValue = 10;
+            duration.wholeNumbers = true;
+            duration.value = 6;
+            // The engine's Floats and Float Speed (options_ui.mes 202 and 203).
+            Slider floats = LabeledSlider(optionsPage.transform, "Floats", 186, 330, 138, out TMP_Text floatsLabel);
+            floats.maxValue = 2;
+            floats.wholeNumbers = true;
+            floats.value = 1;
+            Slider floatSpeed = LabeledSlider(optionsPage.transform, "Float Speed", 186, 490, 138, out TMP_Text floatSpeedLabel);
+            floatSpeed.maxValue = 10;
+            floatSpeed.wholeNumbers = true;
+            floatSpeed.value = 2;
+            // Seventeen rows between the sliders and the buttons.
+            int Row(int index) => 219 + 13 * index;
+            // The engine's own option, off as in retail: no torn bodies, no pools of blood.
+            Toggle violence = LabeledToggle(optionsPage.transform, "Violence filter", Row(0));
+            Toggle autoAttack = LabeledToggle(optionsPage.transform, "Auto attack", Row(1));
+            // The engine's own option, off as in retail.
+            Toggle autoSwitch = LabeledToggle(optionsPage.transform, "Auto switch weapons", Row(2));
+            Toggle alwaysRun = LabeledToggle(optionsPage.transform, "Always run", Row(3));
             // The engine's own options (options_ui.mes 204 and 107), on by default as in retail.
-            Toggle combatTaunts = LabeledToggle(optionsPage.transform, "Combat taunts", Row(2));
-            Toggle followerSkills = LabeledToggle(optionsPage.transform, "Follower skills", Row(3));
+            Toggle combatTaunts = LabeledToggle(optionsPage.transform, "Combat taunts", Row(4));
+            Toggle followerSkills = LabeledToggle(optionsPage.transform, "Follower skills", Row(5));
             // Gameplay divergence toggles (per-profile defaults in GameplaySettings).
-            Toggle scripted = LabeledToggle(optionsPage.transform, "Scripted damage gives XP", Row(4));
-            Toggle mapNotes = LabeledToggle(optionsPage.transform, "World map notes", Row(5));
-            Toggle mapZoom = LabeledToggle(optionsPage.transform, "World map zoom (wheel)", Row(6));
-            Toggle wideLens = LabeledToggle(optionsPage.transform, "Wide lens and smooth map", Row(7));
-            Toggle questNotices = LabeledToggle(optionsPage.transform, "Quest and party notices", Row(8));
-            Toggle groundItems = LabeledToggle(optionsPage.transform, "Ground item labels (Alt, LT)", Row(9));
-            Toggle extraCombatHud = LabeledToggle(optionsPage.transform, "Extra combat HUD", Row(10));
+            Toggle scripted = LabeledToggle(optionsPage.transform, "Scripted damage gives XP", Row(6));
+            Toggle noLevelLimit = LabeledToggle(optionsPage.transform, "No level limit", Row(7));
+            Toggle followerSchemes = LabeledToggle(optionsPage.transform, "Choose follower schemes", Row(8));
+            Toggle mapNotes = LabeledToggle(optionsPage.transform, "World map notes", Row(9));
+            Toggle mapZoom = LabeledToggle(optionsPage.transform, "World map zoom (wheel)", Row(10));
+            Toggle viewZoom = LabeledToggle(optionsPage.transform, "World view zoom (wheel, + and -)", Row(11));
+            Toggle wideLens = LabeledToggle(optionsPage.transform, "Wide lens and smooth map", Row(12));
+            Toggle questNotices = LabeledToggle(optionsPage.transform, "Quest and party notices", Row(13));
+            Toggle groundItems = LabeledToggle(optionsPage.transform, "Ground item labels (Alt, LT)", Row(14));
+            Toggle extraCombatHud = LabeledToggle(optionsPage.transform, "Extra combat HUD", Row(15));
             // Interface choice (client-side, default OFF = the original interface — UiSkinSettings).
-            Toggle modernUi = LabeledToggle(optionsPage.transform, "Modern interface (on next load)", Row(11));
-            (Button controls, _) = TextButton("Controls", optionsPage.transform, 335, 444, "Controls", 20, 90);
-            (Button display, _) = TextButton("Display", optionsPage.transform, 420, 444, "Display", 20, 74);
-            (Button back, _) = TextButton("Back", optionsPage.transform, 495, 444, "Back", 20, 54);
+            Toggle modernUi = LabeledToggle(optionsPage.transform, "Modern interface (on next load)", Row(16));
+            (Button display, _) = TextButton("Display", optionsPage.transform, 326, 444, "Display", 20, 84);
+            (Button controls, _) = TextButton("Controls", optionsPage.transform, 416, 444, "Controls", 20, 92);
+            (Button back, _) = TextButton("Back", optionsPage.transform, 496, 444, "Back", 20, 62);
             optionsPage.SetActive(false);
 
             ControlsPage controlsPage = BuildControlsPage(rt, out Button controlsBack);
-            DisplayPage displayPage = BuildDisplayPage(rt, out Button displayBack);
+            DisplayPage displayPage = BuildDisplayPage(rt, out Button displayBack, out Toggle projectedShadows, out Toggle smoothDaylight, out Toggle smoothRoofs);
 
             var win = root.AddComponent<MainMenuWindow>();
             var so = new SerializedObject(win);
@@ -102,13 +134,35 @@ namespace Arcanum.Editor.UI
             }
             so.FindProperty("_mainPage").objectReferenceValue = mainPage;
             so.FindProperty("_optionsPage").objectReferenceValue = optionsPage;
+            so.FindProperty("TextDuration").objectReferenceValue = duration;
+            so.FindProperty("DurationLabel").objectReferenceValue = durationLabel;
+            so.FindProperty("BrightnessSlider").objectReferenceValue = brightness;
+            so.FindProperty("DisplaySettings").objectReferenceValue = displayPage;
+            so.FindProperty("DisplayButton").objectReferenceValue = display;
+            so.FindProperty("DisplayBackButton").objectReferenceValue = displayBack;
+            so.FindProperty("BrightnessLabel").objectReferenceValue = brightnessLabel;
+            so.FindProperty("FloatsSlider").objectReferenceValue = floats;
+            so.FindProperty("FloatsLabel").objectReferenceValue = floatsLabel;
+            so.FindProperty("FloatSpeedSlider").objectReferenceValue = floatSpeed;
+            so.FindProperty("FloatSpeedLabel").objectReferenceValue = floatSpeedLabel;
+            so.FindProperty("DifficultySlider").objectReferenceValue = difficulty;
+            so.FindProperty("DifficultyLabel").objectReferenceValue = difficultyLabel;
             so.FindProperty("_effectsSlider").objectReferenceValue = effects;
             so.FindProperty("_musicSlider").objectReferenceValue = music;
+            so.FindProperty("VoiceSlider").objectReferenceValue = voice;
+            so.FindProperty("ViolenceFilterToggle").objectReferenceValue = violence;
             so.FindProperty("AutoAttackToggle").objectReferenceValue = autoAttack;
+            so.FindProperty("AutoSwitchWeaponsToggle").objectReferenceValue = autoSwitch;
             so.FindProperty("AlwaysRunToggle").objectReferenceValue = alwaysRun;
+            so.FindProperty("ProjectedShadowsToggle").objectReferenceValue = projectedShadows;
+            so.FindProperty("SmoothDaylightToggle").objectReferenceValue = smoothDaylight;
+            so.FindProperty("SmoothRoofsToggle").objectReferenceValue = smoothRoofs;
             so.FindProperty("_scriptedKillsToggle").objectReferenceValue = scripted;
+            so.FindProperty("NoLevelLimitToggle").objectReferenceValue = noLevelLimit;
+            so.FindProperty("FollowerSchemesToggle").objectReferenceValue = followerSchemes;
             so.FindProperty("_mapNotesToggle").objectReferenceValue = mapNotes;
             so.FindProperty("_mapZoomToggle").objectReferenceValue = mapZoom;
+            so.FindProperty("ViewZoomToggle").objectReferenceValue = viewZoom;
             so.FindProperty("QuestNoticesToggle").objectReferenceValue = questNotices;
             so.FindProperty("GroundItemLabelsToggle").objectReferenceValue = groundItems;
             so.FindProperty("WideMapLensToggle").objectReferenceValue = wideLens;
@@ -120,9 +174,6 @@ namespace Arcanum.Editor.UI
             so.FindProperty("_controlsPage").objectReferenceValue = controlsPage;
             so.FindProperty("_controlsBtn").objectReferenceValue = controls;
             so.FindProperty("_controlsBackBtn").objectReferenceValue = controlsBack;
-            so.FindProperty("_displayPage").objectReferenceValue = displayPage;
-            so.FindProperty("_displayBtn").objectReferenceValue = display;
-            so.FindProperty("_displayBackBtn").objectReferenceValue = displayBack;
             so.FindProperty("_statusText").objectReferenceValue = status;
             so.FindProperty("Background").objectReferenceValue = bg.GetComponent<Image>();
             BuildSlots(rt, so);
@@ -194,7 +245,10 @@ namespace Arcanum.Editor.UI
                 return label;
             }
             Text("SlotHeading", 122, 38, 25).color = Gold;
-            Text("SlotDetails", 170, 114, 18);
+            TMP_Text details = Text("SlotDetails", 160, 168, 18);
+            details.enableAutoSizing = true; // the story takes two to four lines
+            details.fontSizeMin = 12;
+            details.fontSizeMax = 18;
             Text("SlotMessage", 329, 50, 16).color = Gold;
             var input = Child("SaveName", parent, typeof(Image), typeof(TMP_InputField));
             Place((RectTransform)input.transform, 342, 277, 346, 35);
@@ -211,10 +265,15 @@ namespace Arcanum.Editor.UI
             page.SetActive(false);
         }
 
-        // The window size (not in the original game): a drop-down of the sizes the screen offers, a
-        // fullscreen box and Back.
-        private static DisplayPage BuildDisplayPage(RectTransform root, out Button back)
+        // The key list (not in the original game): the touch screen's choice on top, a scrolled column
+        // of "action — key" rows made at runtime from the inactive row template, a status line, and
+        // Defaults / Back.
+        // The resolution as a drop-down list and the full-screen switch.
+        private static DisplayPage BuildDisplayPage(RectTransform root, out Button back, out Toggle projectedShadows, out Toggle smoothDaylight,
+            out Toggle smoothRoofs)
         {
+            const int left = 296, width = 228, labelWidth = 80, rowY = 172, rowHeight = 24;
+
             var page = Child("DisplayPage", root, typeof(RectTransform));
             Place((RectTransform)page.transform, 0, 0, 800, 600);
             TMP_Text title = Label("Title", page.transform, 410, 120, 300, 34, 28);
@@ -222,26 +281,37 @@ namespace Arcanum.Editor.UI
             title.text = "Display";
             title.color = Gold;
 
-            TMP_Text sizeLabel = Label("ResolutionLabel", page.transform, 410, 190, 300, 20, 16);
-            sizeLabel.alignment = TextAlignmentOptions.Center;
-            sizeLabel.text = "Resolution";
-            TMP_Dropdown size = Dropdown("Resolution", page.transform, 410 - 100, 216, 200, 24, 6);
-            Toggle fullscreen = LabeledToggle(page.transform, "Fullscreen", 262);
+            TMP_Text caption = Label("ResolutionLabel", page.transform, left + labelWidth / 2, rowY, labelWidth, rowHeight, 14);
+            caption.alignment = TextAlignmentOptions.MidlineLeft;
+            caption.textWrappingMode = TextWrappingModes.NoWrap;
+            caption.text = "Resolution";
+            TMP_Dropdown resolution = Dropdown("Resolution", page.transform, left + labelWidth, rowY, width - labelWidth, rowHeight, 8);
+            Toggle fullScreen = LabeledToggle(page.transform, "Full screen", rowY + 34);
+
+            TMP_Text hint = Label("Hint", page.transform, 410, rowY + 62, width, 60, 13);
+            hint.alignment = TextAlignmentOptions.TopLeft;
+            hint.text = "The world is drawn pixel for pixel: at a lower resolution it is larger, and you see less of it.";
+
+            // Kept with the profile (GameplaySettings), off as in retail. The Options page has no row left.
+            projectedShadows = LabeledToggle(page.transform, "Shadows by the sun and lamps", rowY + 136);
+            smoothDaylight = LabeledToggle(page.transform, "Smooth change of daylight", rowY + 156);
+            smoothRoofs = LabeledToggle(page.transform, "Roofs and near walls fade", rowY + 176);
 
             (back, _) = TextButton("Back", page.transform, 410, 444, "Back", 22, 90);
-
-            var display = page.AddComponent<DisplayPage>();
-            var so = new SerializedObject(display);
-            so.FindProperty("ResolutionChoice").objectReferenceValue = size;
-            so.FindProperty("FullscreenToggle").objectReferenceValue = fullscreen;
-            so.ApplyModifiedProperties();
             page.SetActive(false);
-            return display;
+
+            var component = page.AddComponent<DisplayPage>();
+            var so = new SerializedObject(component);
+            so.FindProperty("ResolutionChoice").objectReferenceValue = resolution;
+            so.FindProperty("FullScreenToggle").objectReferenceValue = fullScreen;
+            GameObject[] screenModeParts = { caption.gameObject, resolution.gameObject, fullScreen.gameObject, hint.gameObject };
+            SerializedProperty parts = so.FindProperty("ScreenModeParts");
+            parts.arraySize = screenModeParts.Length;
+            for (int i = 0; i < screenModeParts.Length; i++) parts.GetArrayElementAtIndex(i).objectReferenceValue = screenModeParts[i];
+            so.ApplyModifiedPropertiesWithoutUndo();
+            return component;
         }
 
-        // The key list (not in the original game): the touch screen's choice on top, a scrolled column
-        // of "action — key" rows made at runtime from the inactive row template, a status line, and
-        // Defaults / Back.
         private static ControlsPage BuildControlsPage(RectTransform root, out Button back)
         {
             const int listX = 292, listY = 190, listWidth = 236, listHeight = 214, rowHeight = 22, barWidth = 6, keyWidth = 96;
@@ -394,24 +464,24 @@ namespace Arcanum.Editor.UI
         private static Toggle LabeledToggle(Transform parent, string caption, int y)
         {
             var go = Child(caption.Replace(" ", "") + "Toggle", parent, typeof(RectTransform), typeof(Toggle));
-            Place((RectTransform)go.transform, 410 - 120, y, 240, 18);
+            Place((RectTransform)go.transform, 410 - 120, y, 240, 14);
 
             var boxGo = Child("Box", go.transform, typeof(Image));
             var boxRt = (RectTransform)boxGo.transform;
             boxRt.anchorMin = boxRt.anchorMax = new Vector2(0f, 0.5f);
             boxRt.pivot = new Vector2(0f, 0.5f);
             boxRt.anchoredPosition = Vector2.zero;
-            boxRt.sizeDelta = new Vector2(16, 16);
+            boxRt.sizeDelta = new Vector2(12, 12);
             boxGo.GetComponent<Image>().color = new Color(0.1f, 0.08f, 0.05f, 0.9f);
 
             var checkGo = Child("Check", boxGo.transform, typeof(Image));
             var checkRt = (RectTransform)checkGo.transform;
             Stretch(checkRt);
-            checkRt.offsetMin = new Vector2(4, 4);
-            checkRt.offsetMax = new Vector2(-4, -4);
+            checkRt.offsetMin = new Vector2(3, 3);
+            checkRt.offsetMax = new Vector2(-3, -3);
             checkGo.GetComponent<Image>().color = Gold;
 
-            TMP_Text label = Label("Caption", go.transform, 0, 0, 210, 18, 14);
+            TMP_Text label = Label("Caption", go.transform, 0, 0, 210, 14, 13);
             var labelRt = (RectTransform)label.transform;
             labelRt.anchorMin = new Vector2(0f, 0.5f);
             labelRt.anchorMax = new Vector2(0f, 0.5f);
@@ -428,14 +498,15 @@ namespace Arcanum.Editor.UI
             return toggle;
         }
 
-        private static Slider LabeledSlider(Transform parent, string caption, int y)
+        private static Slider LabeledSlider(Transform parent, string caption, int y, int x, int width, out TMP_Text label)
         {
-            TMP_Text label = Label(caption.Replace(" ", ""), parent, 410, y, 300, 20, 16);
+            label = Label(caption.Replace(" ", ""), parent, x, y, width, 20, 16);
             label.alignment = TextAlignmentOptions.Center;
+            label.textWrappingMode = TextWrappingModes.NoWrap; // a caption with its value is wider than a narrow slider
             label.text = caption;
 
             var go = Child(caption.Replace(" ", "") + "Slider", parent, typeof(RectTransform), typeof(Slider));
-            Place((RectTransform)go.transform, 410 - 120, y + 24, 240, 18);
+            Place((RectTransform)go.transform, x - width / 2, y + 20, width, 12);
 
             var bgGo = Child("Background", go.transform, typeof(Image));
             Stretch((RectTransform)bgGo.transform);
@@ -451,7 +522,7 @@ namespace Arcanum.Editor.UI
             Stretch((RectTransform)handleArea.transform);
             var handleGo = Child("Handle", handleArea.transform, typeof(Image));
             var handleRt = (RectTransform)handleGo.transform;
-            handleRt.sizeDelta = new Vector2(14, 22);
+            handleRt.sizeDelta = new Vector2(8, 2);
             handleGo.GetComponent<Image>().color = ParchmentBright;
 
             var slider = go.GetComponent<Slider>();
@@ -460,7 +531,7 @@ namespace Arcanum.Editor.UI
             slider.targetGraphic = handleGo.GetComponent<Image>();
             slider.minValue = 0f;
             slider.maxValue = 1f;
-            slider.value = 0.8f;
+            slider.value = 1f;
             return slider;
         }
 

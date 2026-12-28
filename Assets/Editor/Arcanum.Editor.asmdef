@@ -4,10 +4,12 @@
     "references": [
         "Arcanum.Formats",
         "Arcanum.Magick",
+        "Arcanum.Rules",
         "Arcanum.World",
         "Arcanum.Runtime",
         "UnityEngine.UI",
-        "Unity.TextMeshPro"
+        "Unity.TextMeshPro",
+        "Unity.2D.Sprite.Editor"
     ],
     "includePlatforms": [
         "Editor"

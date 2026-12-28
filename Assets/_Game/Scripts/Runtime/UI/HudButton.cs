@@ -25,7 +25,10 @@ namespace Arcanum.Runtime.UI
         [Tooltip("Art the button wears while it has news (engine intgame \"…_on\" art, e.g. art/interface/log_on); empty = none.")]
         public string HighlightArtPath;
 
-        [Inject(true)] private UiSpriteProvider _sprites;
+        [Tooltip("An optional news marker for buttons drawn entirely by the skin.")]
+        public Image News;
+
+        [Inject] private UiSpriteProvider _sprites;
 
         private Image _image;
         private Button _button;
@@ -35,7 +38,7 @@ namespace Arcanum.Runtime.UI
 
         /// <summary>The button has an art for "something new here" (engine
         /// <c>intgame_ui_primary_button_highlighted_icons</c>).</summary>
-        public bool CanHighlight => !string.IsNullOrEmpty(HighlightArtPath);
+        public bool CanHighlight => News || !string.IsNullOrEmpty(HighlightArtPath);
 
         /// <summary>The button is wearing its highlighted art.</summary>
         public bool IsHighlighted => _isHighlighted;
@@ -46,6 +49,7 @@ namespace Arcanum.Runtime.UI
         {
             if (_isHighlighted == on || !CanHighlight) return;
             _isHighlighted = on;
+            if (News) News.enabled = on;
             if (_button) BindArt();
         }
 
@@ -73,7 +77,8 @@ namespace Arcanum.Runtime.UI
 
         private void BindArt()
         {
-            if (_sprites == null) return;
+            // A skin-supplied face keeps its own size and states, including on town changes.
+            if (_sprites == null || string.IsNullOrEmpty(ArtPath)) return;
             int face = _isHighlighted ? _faceHighlightArt : _faceArt;
             string path = face >= 0 ? _sprites.InterfacePath(face) : _isHighlighted ? HighlightArtPath : ArtPath;
             if (string.IsNullOrEmpty(path)) return;

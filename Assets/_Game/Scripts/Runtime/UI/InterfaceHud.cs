@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using ApanasikDI;
 using Arcanum.Formats.Dialog;
+using Arcanum.Formats.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -18,6 +19,11 @@ namespace Arcanum.Runtime.UI
     public sealed class InterfaceHud : MonoBehaviour
     {
         [SerializeField] private GameObject _dialogRoot;        // shown only during a conversation
+        [SerializeField] private GameObject SpeechPanel;
+        [SerializeField] private TMP_Text SpeechText;
+        private readonly TextEditBuffer _speech = new TextEditBuffer(125);
+        private bool _speechOpen;
+        private int _speechOpenedFrame;
         private float _nextWeaponCheck;
         [SerializeField] private HudButton ItemSpells;
         [SerializeField] private SpellTray _spellTray; // the spells tab over the rotwin (engine intgame spells tray)
@@ -30,6 +36,7 @@ namespace Arcanum.Runtime.UI
 
         [SerializeField] private HudVial HealthVial;
         [SerializeField] private HudVial FatigueVial;
+        [SerializeField] private bool ShowMaximums;
         [SerializeField] private TMP_Text _healthText;
         [SerializeField] private TMP_Text _fatigueText;
         [SerializeField] private TMP_Text _moneyText;
@@ -37,21 +44,27 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text FateText;
         private int _shownFatePoints = -1;
         private int? _shownHealth, _shownFatigue, _shownMoney;
+        private int _maxHealth, _maxFatigue;
         [Tooltip("The message window of the bottom bar: typed messages, plain strings and the rollover.")]
         [SerializeField] private HudMessageWindow MessagePanel;
         [SerializeField] private TouchActionMenu _actionMenu;   // the buttons a tap brings up over a thing (touch screens)
 
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private WindowsManager _windows; // for opening pop-up windows (inventory, …)
-        [Inject(true)] private Character.LocalPlayer _localPlayer; // for the player's IQ in dialog gates
-        [Inject(true)] private Character.GameState _gameState;     // global flags for dialog test/effect
-        [Inject(true)] private World.ArcanumSectorDemo _demo;      // for dialog 'jo' recruit → party + follow AI
-        [Inject(true)] private GameEvents _events;                 // the sounds of the message kinds
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private WindowsManager _windows; // for opening pop-up windows (inventory, …)
+        [Inject] private Character.LocalPlayer _localPlayer; // for the player's IQ in dialog gates
+        [Inject] private Character.GameState _gameState;     // global flags for dialog test/effect
+        [Inject] private World.ArcanumSectorDemo _demo;      // for dialog 'jo' recruit → party + follow AI
+        [Inject] private World.GameTexts _texts;
+        [Inject] private World.FollowerOrders _orders;
+        [Inject] private GameEvents _events;                 // the sounds of the message kinds
+        [Inject] private Controls.GameInput _input;
+        [Inject] private Controls.InputMap _keys;
+        [Inject] private World.Crafting _crafting;
 
         private DialogConversation _convo;
         private Character.NpcCharacter _dialogNpc; // the NPC being talked to (to mark `Met` on close)
         private FloatingText _npcBubble;           // the speaker's line, floating over their head (engine tb_add)
-        private const float NpcBubbleHeight = 1.4f; // world units above the critter's origin
+
         private System.Action<int> _dialogEnded;   // SAP_DIALOG script hand-off, invoked with EndScriptLine
         private readonly List<GameObject> _spawned = new List<GameObject>();
 
@@ -74,6 +87,9 @@ namespace Arcanum.Runtime.UI
         private HudButton _logbookButton; // the primary logbook button (the one with a highlighted art)
         private bool _isLogbookLit;
         private HudButton _mapButton;     // one slot for the engine's two map buttons: town map, world map
+        private HudButton _characterButton, _inventoryButton;
+        private World.WorldObject _packOwner; // whose inventory the signature below was taken from
+        private int _packSignature;
         private World.WorldObject _worldRollover, _panelRollover; // what the pointer is on: in the world, in the interface
 
         private void Start()
@@ -92,6 +108,8 @@ namespace Arcanum.Runtime.UI
             {
                 if (button.Action == HudAction.Logbook && button.CanHighlight) _logbookButton = button;
                 if (button.Action == HudAction.Map) _mapButton = button;
+                if (button.Action == HudAction.Character && button.CanHighlight) _characterButton = button;
+                if (button.Action == HudAction.Inventory && button.CanHighlight) _inventoryButton = button;
             }
         }
 
@@ -135,6 +153,43 @@ namespace Arcanum.Runtime.UI
             if (_logbookButton) _logbookButton.SetHighlighted(unread);
         }
 
+        // The character button is lit by a level gained (level.c:527) and put out by the sheet
+        // (charedit_ui.c:1178); the inventory button is lit by an item entering or leaving the player's
+        // inventory (item.c:3764, 4383) and put out by the inventory (inven_ui.c:1079). As with the
+        // logbook, neither lights while its window is open (intgame_toggle_primary_button).
+        private void RefreshCharacterAndInventoryHighlights()
+        {
+            Character.PlayerCharacter pc = _localPlayer != null ? _localPlayer.Character : null;
+            if (pc == null) return;
+            Character.CharacterStory story = pc.Story;
+            if (story.CharacterButtonLit && _windows != null && _windows.IsWindowOpen<CharacterSheetWindow>())
+                story.CharacterButtonLit = false;
+            if (_characterButton) _characterButton.SetHighlighted(story.CharacterButtonLit);
+
+            // The inventory is a plain list that many systems change, so what is watched is its
+            // membership: how many items, and which. A stack that only changes its count is the same
+            // item, as in the engine.
+            World.WorldObject body = pc.Body;
+            int signature = 0;
+            if (body && body.Inventory != null)
+            {
+                signature = body.Inventory.Count;
+                for (int i = 0; i < body.Inventory.Count; i++)
+                {
+                    World.WorldObject item = body.Inventory[i];
+                    if (!ReferenceEquals(item, null)) signature = unchecked(signature + item.GetInstanceID() * 486187739);
+                }
+            }
+
+            bool changed = ReferenceEquals(body, _packOwner) && signature != _packSignature;
+            _packOwner = body; // another body (a load, a new game) only sets the starting point
+            _packSignature = signature;
+            bool inventoryUp = _windows != null && _windows.IsWindowOpen<InventoryWindow>();
+            if (inventoryUp) story.InventoryButtonLit = false;
+            else if (changed) story.InventoryButtonLit = true;
+            if (_inventoryButton) _inventoryButton.SetHighlighted(story.InventoryButtonLit);
+        }
+
         private static readonly (Controls.GameAction key, World.FollowerOrder order)[] GroupOrderKeys =
         {
             (Controls.GameAction.OrderWalk, World.FollowerOrder.Walk),
@@ -148,12 +203,12 @@ namespace Arcanum.Runtime.UI
         // The engine's group orders (intgame.c:2810, F1–F6 by default): the tile under the cursor is where
         // Walk sends the followers, the object under it — in the world or a follower's portrait — is
         // whom Attack sets them on. Gameplay layer: mute under a window, a dialog, a cutscene.
-        private void PollGroupOrders(Controls.InputMap input)
+        private void PollGroupOrders()
         {
             if (!_demo) return;
             foreach ((Controls.GameAction key, World.FollowerOrder order) in GroupOrderKeys)
-                if (input.Down(key))
-                    _demo.IssueGroupOrder(order, _demo.TileUnderPointer(), _panelRollover ? _panelRollover : _worldRollover);
+                if (_keys.Down(key))
+                    _orders.GiveToAll(order, _demo.TileUnderPointer(), _panelRollover ? _panelRollover : _worldRollover);
         }
 
         // The replies' keys: 1–9 on the main row and on the keypad pick the reply of that number. Not in
@@ -179,16 +234,85 @@ namespace Arcanum.Runtime.UI
         private void PollReplyKeys()
         {
             if (_convo == null || _picking) return;
-            Controls.InputMap map = Controls.InputMap.Instance;
             // Only while the conversation itself is on top: not under the menu Esc opens over it.
-            if (map.IsCapturing || map.TopContext != Controls.InputContext.Dialog) return;
-            Controls.GameInput input = Controls.GameInput.Instance;
+            if (_keys.IsCapturing || _keys.TopContext != Controls.InputContext.Dialog) return;
             for (int i = 0; i < ReplyKeys.Length; i++)
             {
-                if (!input.KeyUp(ReplyKeys[i]) && !input.KeyUp(ReplyPadKeys[i])) continue;
+                if (!_input.KeyUp(ReplyKeys[i]) && !_input.KeyUp(ReplyPadKeys[i])) continue;
                 ReplyKeyFrame = Time.frameCount;
                 PickDialogOption(i); // a number with no reply behind it does nothing
                 return;
+            }
+        }
+
+        private void OpenSpeech()
+        {
+            if (!SpeechPanel || _speechOpen || (QuantityBar && QuantityBar.OwnsInput)) return;
+            if (SkillBar && SkillBar.IsOpen) SkillBar.Show(false);
+            if (_spellTray && _spellTray.gameObject.activeSelf) _spellTray.Toggle();
+            _speech.Focus("");
+            SpeechText.text = " *";
+            SpeechPanel.SetActive(true);
+            _speechOpen = true;
+            _speechOpenedFrame = Time.frameCount;
+            _keys.PushContext(Controls.InputContext.Broadcast);
+        }
+
+        private void CloseSpeech()
+        {
+            if (!_speechOpen) return;
+            _speechOpen = false;
+            _keys.PopContext(Controls.InputContext.Broadcast);
+            if (SpeechPanel) SpeechPanel.SetActive(false);
+        }
+
+        private void OnDisable() => CloseSpeech();
+
+        // InputMap outlives the scene: whoever dies or loads in a conversation would keep its layer over all keys.
+        private void OnDestroy()
+        {
+            if (_dialogContextPushed) _keys.PopContext(Controls.InputContext.Dialog);
+            _dialogContextPushed = false;
+        }
+
+        // Keep the text context through Update so the closing key cannot also pass a turn or open the menu.
+        private void LateUpdate()
+        {
+            if (!_speechOpen || _speechOpenedFrame == Time.frameCount) return;
+            if (!_demo || _demo.IsChangingMap || _demo.AtTitle || IsOthersTurn || IsDialogOpen)
+            {
+                CloseSpeech();
+                return;
+            }
+            if (_keys.TopContext != Controls.InputContext.Broadcast) return;
+            if (_input.KeyDown(KeyCode.Escape))
+            {
+                CloseSpeech();
+                return;
+            }
+
+            bool changed = false;
+            foreach (char ch in _input.Text) changed |= _speech.Type(ch);
+            Edit(KeyCode.Backspace, TextEditKey.Backspace);
+            Edit(KeyCode.Delete, TextEditKey.Delete);
+            Edit(KeyCode.Home, TextEditKey.Home);
+            Edit(KeyCode.LeftArrow, TextEditKey.Left);
+            Edit(KeyCode.RightArrow, TextEditKey.Right);
+            Edit(KeyCode.UpArrow, TextEditKey.PageLeft);
+            Edit(KeyCode.DownArrow, TextEditKey.PageRight);
+            Edit(KeyCode.Insert, TextEditKey.Insert);
+            if (changed) SpeechText.text = _speech.Text + " *";
+            if (_input.KeyDown(KeyCode.Return) || _input.KeyDown(KeyCode.KeypadEnter))
+            {
+                _orders.Broadcast(_speech.Text, _demo.TileUnderPointer(), _panelRollover ? _panelRollover : _worldRollover);
+                CloseSpeech();
+            }
+
+            void Edit(KeyCode key, TextEditKey operation)
+            {
+                if (!_input.KeyDownOrRepeat(key)) return;
+                _speech.Press(operation);
+                changed = true;
             }
         }
 
@@ -197,6 +321,7 @@ namespace Arcanum.Runtime.UI
             if (_demo && (_demo.AtTitle || _demo.IsCreatingCharacter)) return;
             RefreshLogbookHighlight();
             RefreshMapButton();
+            RefreshCharacterAndInventoryHighlights();
             RefreshMessageTab();
             if (ItemSpells && _demo && Time.unscaledTime >= _nextWeaponCheck)
             {
@@ -204,31 +329,32 @@ namespace Arcanum.Runtime.UI
                 bool hasWeapon = _demo.SpellWeapon;
                 if (ItemSpells.gameObject.activeSelf != hasWeapon) ItemSpells.gameObject.SetActive(hasWeapon);
             }
+            if (IsDialogOpen && _dialogNpc != null && (!_dialogNpc.Body || _dialogNpc.Body.Off)) HideDialog();
             PollReplyKeys();
             // Window hotkeys (alongside the HUD buttons) — Gameplay layer, so they do not fire over a
             // menu, a dialog or a cutscene (documentation_unity/controls.md). The keys of the big windows act under a big
             // window as well, as in the engine, where the interface's handler gets every key the window
             // on top does not take (intgame.c:2518-2550): the window's own key shuts it, another's opens
             // that one in its place.
-            Controls.InputMap input = Controls.InputMap.Instance;
-            bool underBigWindow = input.TopContext == Controls.InputContext.WindowModal && BigWindows.IsOnTop(_windows);
+            bool underBigWindow = _keys.TopContext == Controls.InputContext.WindowModal && BigWindows.IsOnTop(_windows);
             bool Pressed(Controls.GameAction action)
-                => input.Down(action) || (underBigWindow && input.Down(action, Controls.InputContext.WindowModal));
+                => _keys.Down(action) || (underBigWindow && _keys.Down(action, Controls.InputContext.WindowModal));
             RefreshRestMenu(); // the world closes it on waking
             // While somebody else has the turn the interface takes no key at all (retail
             // 0x54B647-0x54B69F; the engine's Space there belongs to the combat keys).
             if (!IsOthersTurn)
             {
-                PollGroupOrders(input);
+                if (_demo && !_demo.IsUiOpen && _keys.BroadcastPressed(_demo.Combat.TurnBasedActive)) OpenSpeech();
+                PollGroupOrders();
                 if (Pressed(Controls.GameAction.Rest)) Rest(); // the engine's S
                 RefreshRestMenu();
                 if (Pressed(Controls.GameAction.OpenMap)) OpenMap();
                 if (Pressed(Controls.GameAction.OpenLogbook)) OpenLogbook();
                 if (Pressed(Controls.GameAction.OpenCrafting)) OpenCrafting(); // intgame.c:2543
                 if (Pressed(Controls.GameAction.OpenCharSheet)) OpenCharacter();
-                if (input.Down(Controls.GameAction.OpenSpellbook)) ToggleSpells(); // intgame.c:2502 (the engine's key is M)
-                if (input.Down(Controls.GameAction.OpenSkills)) ToggleSkills();    // intgame.c:2497, the engine's K
-                if (input.Down(Controls.GameAction.OpenFate)) OpenFate();          // retail 0x54C67B
+                if (_keys.Down(Controls.GameAction.OpenSpellbook)) ToggleSpells(); // intgame.c:2502 (the engine's key is M)
+                if (_keys.Down(Controls.GameAction.OpenSkills)) ToggleSkills();    // intgame.c:2497, the engine's K
+                if (_keys.Down(Controls.GameAction.OpenFate)) OpenFate();          // retail 0x54C67B
                 if (Pressed(Controls.GameAction.OpenInventory)) OpenInventory();   // retail 0x54C68C
             }
 
@@ -242,14 +368,27 @@ namespace Arcanum.Runtime.UI
                 HealthVial.SetPoisoned(s.PoisonLevel > 0, _sprites);
             }
             if (FatigueVial) FatigueVial.SetLevel(s.Fatigue, s.MaxFatigue);
-            ShowValue(_healthText, s.Hp, ref _shownHealth);
-            ShowValue(_fatigueText, s.Fatigue, ref _shownFatigue);
+            ShowVital(_healthText, s.Hp, s.MaxHp, ref _shownHealth, ref _maxHealth);
+            ShowVital(_fatigueText, s.Fatigue, s.MaxFatigue, ref _shownFatigue, ref _maxFatigue);
             ShowValue(_moneyText, pc.Gold, ref _shownMoney);
             if (FateText && pc.Story.FatePoints != _shownFatePoints)
             {
                 _shownFatePoints = pc.Story.FatePoints;
                 FateText.text = _shownFatePoints.ToString("00");
             }
+        }
+
+        private void ShowVital(TMP_Text label, int value, int maximum, ref int? shown, ref int shownMax)
+        {
+            if (!ShowMaximums)
+            {
+                ShowValue(label, value, ref shown);
+                return;
+            }
+            if (!label || (shown == value && shownMax == maximum)) return;
+            shown = value;
+            shownMax = maximum;
+            label.SetText("{0}/{1}", value, maximum);
         }
 
         private static void ShowValue(TMP_Text label, int value, ref int? shown)
@@ -276,7 +415,7 @@ namespace Arcanum.Runtime.UI
 
         // The message window is the rotating window's own tab: the spells, the skills and the "how
         // many" tab stand in front of it (intgame_iso_window_type != ROTWIN_TYPE_MSG).
-        private bool IsMessageTabUp => !(_spellTray && _spellTray.gameObject.activeSelf) && !(SkillBar && SkillBar.IsOpen)
+        private bool IsMessageTabUp => !_speechOpen && !(_spellTray && _spellTray.gameObject.activeSelf) && !(SkillBar && SkillBar.IsOpen)
             && !(QuantityBar && QuantityBar.IsOpen);
 
         /// <summary>Gives the message window a message (engine <c>intgame_message_window_display_msg</c>
@@ -363,13 +502,13 @@ namespace Arcanum.Runtime.UI
         /// brings the entry the window is on back after a rollover wiped it.</summary>
         public void ShowOlderMessage()
         {
-            if (TakesInput) ShowKept(_messages.ScrollUp());
+            if (TakesInput || IsDialogOpen) ShowKept(_messages.ScrollUp());
         }
 
         /// <summary>The click on the lower half of the message window.</summary>
         public void ShowNewerMessage()
         {
-            if (TakesInput) ShowKept(_messages.ScrollDown());
+            if (TakesInput || IsDialogOpen) ShowKept(_messages.ScrollDown());
         }
 
         // intgame_message_refresh(false): with nothing kept yet the window is only redrawn blank,
@@ -403,6 +542,7 @@ namespace Arcanum.Runtime.UI
         /// <summary>A new or a loaded game: the message window and its history start empty.</summary>
         public void ResetMessages()
         {
+            CloseSpeech();
             _messages.Clear();
             _isRolloverShown = false;
             if (MessagePanel) MessagePanel.Clear();
@@ -432,7 +572,7 @@ namespace Arcanum.Runtime.UI
             // Neither in a conversation nor on another's turn: the interface's filter returns before
             // it comes to the pointer (intgame.c:1848-1876).
             if (line < 0 || !_demo || !TakesInput) return;
-            ShowMessage(UiMessageKind.Feedback, _demo.InterfaceLine(line));
+            ShowMessage(UiMessageKind.Feedback, _texts.Interface(line));
         }
 
         /// <summary>The pointer left the button: the window is wiped (intgame.c:2617-2630) — in a
@@ -450,8 +590,8 @@ namespace Arcanum.Runtime.UI
             GeneratedDialogText generated = null, System.Action<int> onEnded = null)
         {
             Character.PlayerCharacter pc = _localPlayer != null ? _localPlayer.Character : null;
-            int iq = pc != null ? pc.Stats.Effective(Character.Stat.Intelligence) : 20;
 
+            CloseSpeech();
             // Build the conversation's game-state context: the local PC, an NPC critter, and global flags, so
             // the .dlg test/effect codes read and mutate real state.
             IDialogContext ctx = null;
@@ -463,7 +603,7 @@ namespace Arcanum.Runtime.UI
                     ctx = new Character.DialogContextAdapter(pc, _dialogNpc, _gameState, _demo, generated); // demo = IDialogHost
             }
 
-            _convo = new DialogConversation(script, startLine, iq, ctx);
+            _convo = new DialogConversation(script, startLine, ctx: ctx);
             _dialogEnded = onEnded; // hands control back to the NPC's SAP_DIALOG script on end
             // dialog_ui_start_dialog (dialog_ui.c:164): an NPC that only has a last word — it is hostile,
             // or its greeting refuses the talk — says it over its head and no conversation opens.
@@ -479,7 +619,7 @@ namespace Arcanum.Runtime.UI
             // (retail 0x54B5D0, 0x5680A0) — no window keys, no HUD buttons, no hotkey digits, no orders.
             if (!_dialogContextPushed)
             {
-                Controls.InputMap.Instance.PushContext(Controls.InputContext.Dialog);
+                _keys.PushContext(Controls.InputContext.Dialog);
                 _dialogContextPushed = true;
             }
 
@@ -506,7 +646,30 @@ namespace Arcanum.Runtime.UI
             ShowRolloverObject(obj ? obj : _worldRollover);
         }
 
-        private void ShowRolloverObject(World.WorldObject obj) => SetRollover(obj ? _demo?.BuildRollover(obj) : null, obj && _demo ? _demo.AlignmentArt(obj) : 0);
+        internal void ShowDialogSpeaker(World.WorldObject speaker)
+        {
+            if (!_demo || !speaker || !MessagePanel) return;
+            RefreshMessageTab();
+            LastMessage = _demo.BuildRollover(speaker);
+            _isRolloverShown = true;
+            MessagePanel.DrawCentered(LastMessage, _demo.AlignmentArt(speaker));
+        }
+
+        /// <summary>The description of an object; an item has its own block of rows (<see cref="World.ItemExamine"/>).</summary>
+        internal void ShowRolloverObject(World.WorldObject obj)
+        {
+            if (obj && _demo && World.Interaction.IsItemType(obj.Type)) SetRollover(_demo.DescribeItem(obj));
+            else SetRollover(obj ? _demo?.BuildRollover(obj) : null, obj && _demo ? _demo.AlignmentArt(obj) : 0);
+        }
+
+        /// <summary>The block of an item in the window's place, under the rules of any other description; null wipes it.</summary>
+        public void SetRollover(HudMessage item)
+        {
+            if (!MessagePanel || IsDialogOpen || !IsMessageTabUp) return;
+            _isRolloverShown = item != null;
+            MessagePanel.Draw(item);
+            if (item != null) LastMessage = MessagePanel.ShownText;
+        }
 
         /// <summary>The description of what the pointer is on, in the message window's place; null
         /// wipes the window. It draws over whatever is there — a kept message comes back with a click
@@ -527,21 +690,27 @@ namespace Arcanum.Runtime.UI
             MessagePanel.DrawCentered(text, art);
         }
 
-        // Float the current speaker's line over their head (engine tb_add); reuse one bubble, re-anchoring it to
-        // whoever is talking now (the crash-site duel swaps between Virgil and the agent).
         private void ShowNpcBubble(string text)
         {
-            World.WorldObject body = _dialogNpc != null ? _dialogNpc.Body : null;
-            if (body && _demo) _demo.TurnToPlayer(body); // dialog_ui_npc_say: also for an empty line
-            if (!body || string.IsNullOrEmpty(text)) { ClearNpcBubble(); return; }
-            if (_npcBubble == null) _npcBubble = FloatingText.SpawnBubble(body.transform, NpcBubbleHeight, text, Color.white);
-            else _npcBubble.SetLine(body.transform, text);
+            ClearNpcBubble();
+            World.WorldObject body = _dialogNpc?.Body;
+            if (!body || !_demo) return;
+            _demo.TurnToPlayer(body);
+            _npcBubble = _demo.SayOverHead(body, text, Color.white, permanent: true);
+        }
+
+        // dialog_ui_npc_say: what the NPC says now is heard as well as read, if it was recorded.
+        private void SpeakReply(DialogConversation convo, World.WorldObject speaker)
+        {
+            if (speaker && !convo.Speech.IsNone) _events?.Speech.RaiseSpoken(convo.Speech, convo.PcIsMale);
         }
 
         private void ClearNpcBubble()
         {
-            if (_npcBubble != null) { _npcBubble.Dismiss(); _npcBubble = null; }
+            if (_npcBubble) _npcBubble.Dismiss();
+            _npcBubble = null;
         }
+
 
         public void HideDialog()
         {
@@ -559,26 +728,32 @@ namespace Arcanum.Runtime.UI
             // The NPC's last word (end reason 4) outlives the conversation, and so does the line that was
             // up when the talk was cut short from outside (dialog_ui_end_dialog: tb_expire_in(npc,
             // TB_EXPIRE_DEFAULT)). After an ordinary pick nothing is left: the pick removed the line.
-            string lingering = _convo != null && (!_convo.Ended || _convo.FinalSay) ? _convo.NpcText : null;
+            string lingering = _convo != null && ((!_convo.Ended && _npcBubble && _npcBubble.isActiveAndEnabled) || _convo.FinalSay) ? _convo.NpcText : null;
+            bool isSpeakerDescribed = false;
             if (_dialogContextPushed)
             {
-                Controls.InputMap.Instance.PopContext(Controls.InputContext.Dialog);
+                _keys.PopContext(Controls.InputContext.Dialog);
                 _dialogContextPushed = false;
+                isSpeakerDescribed = _isRolloverShown;
             }
 
             // dialog_ui_npc_say turns the one who has the last word to the player (dialog_ui.c:433).
             if (_demo && npcBody && _convo != null && _convo.FinalSay) _demo.TurnToPlayer(npcBody);
             ClearNpcBubble();
-            if (_demo && npcBody && !string.IsNullOrWhiteSpace(lingering)) _demo.FloatSpokenLine(npcBody, lingering);
+            if (_demo && npcBody && !npcBody.Off && (npcBody.ObjectFlags & 1u) == 0 && !string.IsNullOrWhiteSpace(lingering)) _demo.FloatSpokenLine(npcBody, lingering);
+            // A talk cut short from outside leaves its line up and does not begin the voice again.
+            if (_convo != null && _convo.FinalSay) SpeakReply(_convo, npcBody);
             if (_dialogNpc != null) { _dialogNpc.Met = true; _dialogNpc = null; } // `me` gate: met-before next time
             int endScriptLine = _convo?.EndScriptLine ?? -1;
             DialogPostAction postAction = _convo?.PostAction ?? DialogPostAction.None;
-            string closingReply = _convo?.ClosingReply;
+            string closingReply = _convo?.ClosingReply?.Text;
             System.Action<int> ended = _dialogEnded;
             _convo = null;
             _dialogEnded = null;
             ClearOptions();
             if (_dialogRoot != null) _dialogRoot.SetActive(false);
+            // The description of the speaker gives way to that of the thing under the pointer.
+            if (isSpeakerDescribed) ShowRolloverObject(_panelRollover ? _panelRollover : _worldRollover);
             // Engine dialog_ui_execute_script: an ended conversation resumes the NPC's SAP_DIALOG script
             // (response 0 → after the opening SAT_DIALOG; negative → that line). Invoked AFTER teardown so a
             // script that re-opens dialog gets a clean state.
@@ -598,7 +773,7 @@ namespace Arcanum.Runtime.UI
                     // Whoever is spoken to: the engine asks for no leader here.
                     World.WorldObject pcBody = _localPlayer != null && _localPlayer.Character != null
                         ? _localPlayer.Character.Body : null;
-                    if (_demo && npcBody && pcBody) _demo.ToggleSchematicUi(npcBody, pcBody);
+                    if (npcBody && pcBody) _crafting.ToggleBook(npcBody, pcBody);
                     break;
                 }
                 case DialogPostAction.WorldMap: // the `l:` option — engine wmap_ui_open()
@@ -632,6 +807,7 @@ namespace Arcanum.Runtime.UI
             // In a conversation the buttons of the interface do nothing: the dialog's filter has taken
             // the click (retail 0x54B5D0); and nothing while it is somebody else's turn (0x54B647).
             if (!TakesInput) return;
+            CloseSpeech();
             switch (action)
             {
                 case HudAction.Character: OpenCharacter(); break;
@@ -685,6 +861,7 @@ namespace Arcanum.Runtime.UI
         public bool AskQuantity(int max, Sprite icon, System.Action<int> confirmed, System.Action cancelled = null)
         {
             if (!QuantityBar) return false;
+            CloseSpeech();
             if (SkillBar && SkillBar.IsOpen) SkillBar.Show(false);
             if (_spellTray && _spellTray.gameObject.activeSelf) _spellTray.Toggle();
             QuantityBar.Ask(max, icon, confirmed, cancelled);
@@ -717,7 +894,7 @@ namespace Arcanum.Runtime.UI
         private void OpenCrafting()
         {
             World.WorldObject body = _localPlayer != null && _localPlayer.Character != null ? _localPlayer.Character.Body : null;
-            if (_demo && body) _demo.ToggleSchematicUi(body, body);
+            if (body) _crafting.ToggleBook(body, body);
         }
 
         private void OpenLogbook()
@@ -804,15 +981,27 @@ namespace Arcanum.Runtime.UI
             else RestPanel.Hide();
         }
 
+        private float _baseReplyWidth;
+        private float _baseReplyX;
+
         private void RefreshDialog()
         {
             if (_convo == null) return;
             // Engine: the speaker's line is a text bubble over their head (tb_add / TB_TYPE_WHITE), not panel text —
             // the panel carries only the PC's reply options.
             ShowNpcBubble(_convo.NpcText);
+            SpeakReply(_convo, _dialogNpc?.Body);
             ClearOptions();
-            if (_optionTemplate == null || _dialogOptions == null) return;
+            if (!_optionTemplate || !_dialogOptions) return;
 
+            // tc.c widens the panel around its centre for long replies. Keep the skin's original
+            // geometry for short nodes and leave the vertical position under the builder's control.
+            if (_baseReplyWidth == 0)
+            {
+                _baseReplyWidth = _dialogOptions.rect.width;
+                _baseReplyX = _dialogOptions.anchoredPosition.x;
+            }
+            float width = _baseReplyWidth;
             List<DialogLine> options = _convo.Options();
             for (int i = 0; i < options.Count; i++)
             {
@@ -820,16 +1009,29 @@ namespace Arcanum.Runtime.UI
                 Button b = Instantiate(_optionTemplate, _dialogOptions);
                 b.gameObject.SetActive(true);
                 TMP_Text label = b.GetComponentInChildren<TMP_Text>();
-                if (label != null) label.text = $"{i + 1}. {_convo.OptionText(opt)}";
+                if (label)
+                {
+                    label.richText = false;
+                    label.text = $"{i + 1}. {_convo.OptionText(opt)}";
+                    // Six pixels of list padding and four of label inset on each side.
+                    width = Mathf.Max(width, Mathf.Ceil(label.GetPreferredValues(label.text, Mathf.Infinity, Mathf.Infinity).x) + 20);
+                }
                 b.onClick.AddListener(() => PickOption(opt));
                 _spawned.Add(b.gameObject);
             }
+
+            width = Mathf.Min(width, ((RectTransform)_dialogOptions.parent).rect.width);
+            _dialogOptions.SetSizeWithCurrentAnchors(RectTransform.Axis.Horizontal, width);
+            Vector2 position = _dialogOptions.anchoredPosition;
+            position.x = _baseReplyX + (_baseReplyWidth - width) * (0.5f - _dialogOptions.pivot.x);
+            _dialogOptions.anchoredPosition = position;
         }
 
         private void PickOption(DialogLine opt)
         {
             if (_convo == null) return;
             if (_demo && _dialogNpc != null) _demo.TurnPlayerTo(_dialogNpc.Body); // dialog_ui_pc_say
+            _events?.Speech.RaiseSilenced(); // retail 0x567E30: the reply interrupts what is being said
             DialogConversation convo = _convo;
             bool more;
             _picking = true;
@@ -837,7 +1039,15 @@ namespace Arcanum.Runtime.UI
             try { more = convo.Pick(opt); }
             finally { _picking = false; }
             if (_convo != convo) return;
-            if (more && !_closedWhilePicking) RefreshDialog(); else HideDialog();
+            if (more && !_closedWhilePicking)
+            {
+                RefreshDialog();
+                return;
+            }
+
+            // The talk was closed by what the reply set off, and the line it leads to is said all the same.
+            if (more) SpeakReply(convo, _dialogNpc?.Body);
+            HideDialog();
         }
 
         private bool _picking, _closedWhilePicking;
@@ -859,7 +1069,11 @@ namespace Arcanum.Runtime.UI
         private void ClearOptions()
         {
             for (int i = 0; i < _spawned.Count; i++)
-                if (_spawned[i] != null) Destroy(_spawned[i]);
+                if (_spawned[i])
+                {
+                    _spawned[i].SetActive(false);
+                    Destroy(_spawned[i]);
+                }
             _spawned.Clear();
         }
     }

@@ -80,7 +80,11 @@ namespace Arcanum.Runtime.UI
         /// <summary>
         /// Shows the window. Calls OnShow if not already visible.
         /// </summary>
-        public void Show()
+        public void Show() => Show(false);
+
+        /// <param name="silent">One window gives way to another that is, to the player, the same window in another mode
+        /// (the map's town / world / continent views): neither plays its sound.</param>
+        internal void Show(bool silent)
         {
             if (!_isInitialized)
                 Initialize();
@@ -89,12 +93,12 @@ namespace Arcanum.Runtime.UI
                 return;
 
             _isShown = true;
-            Controls.InputMap.Instance.PushContext(Controls.InputContext.WindowModal); // gameplay hotkeys mute
+            _keys.PushContext(Controls.InputContext.WindowModal); // gameplay hotkeys mute
             _state = WindowState.Showing;
             gameObject.SetActive(true);
 
             OnShow();
-            if (!SilentSwitch) _events?.Ui.Raise(OpenSound);
+            if (!silent) _events?.Ui.Raise(OpenSound);
             OnWindowShown?.Invoke(this);
 
             _state = WindowState.Shown;
@@ -109,7 +113,7 @@ namespace Arcanum.Runtime.UI
                 return;
 
             _isShown = false;
-            Controls.InputMap.Instance.PopContext(Controls.InputContext.WindowModal);
+            _keys.PopContext(Controls.InputContext.WindowModal);
             _state = WindowState.Hiding;
 
             OnHide();
@@ -123,7 +127,10 @@ namespace Arcanum.Runtime.UI
         /// Closes and cleans up the window.
         /// Behavior depends on CloseMode: Destroy or Disable.
         /// </summary>
-        public void Close()
+        public void Close() => Close(false);
+
+        /// <inheritdoc cref="Show(bool)"/>
+        internal void Close(bool silent)
         {
             if (_state == WindowState.Closed)
                 return;
@@ -133,10 +140,10 @@ namespace Arcanum.Runtime.UI
             if (_isShown)
             {
                 OnHide();
-                if (!SilentSwitch) _events?.Ui.Raise(CloseSound);
+                if (!silent) _events?.Ui.Raise(CloseSound);
                 OnWindowHidden?.Invoke(this);
                 _isShown = false;
-                Controls.InputMap.Instance.PopContext(Controls.InputContext.WindowModal);
+                _keys.PopContext(Controls.InputContext.WindowModal);
             }
 
             OnClose();
@@ -183,7 +190,7 @@ namespace Arcanum.Runtime.UI
 
                 // Cancel is polled in the WindowModal layer — with a dialog/cutscene on top of this
                 // window, ESC goes to that layer instead (documentation_unity/controls.md).
-                if (!HasMenuNavigation && _closeOnEscapeKey && Controls.InputMap.Instance.Down(Controls.GameAction.Cancel, Controls.InputContext.WindowModal))
+                if (!HasMenuNavigation && _closeOnEscapeKey && _keys.Down(Controls.GameAction.Cancel, Controls.InputContext.WindowModal))
                 {
                     OnEscapePressed();
                 }
@@ -194,7 +201,7 @@ namespace Arcanum.Runtime.UI
         // still release its input layer, or gameplay hotkeys stay muted forever.
         protected void OnDestroy()
         {
-            if (_isShown) Controls.InputMap.Instance.PopContext(Controls.InputContext.WindowModal);
+            if (_isShown) _keys.PopContext(Controls.InputContext.WindowModal);
             OnDestroyed();
         }
 
@@ -222,13 +229,10 @@ namespace Arcanum.Runtime.UI
         /// <summary>
         /// Called when the window is shown. Use for opening animations, resetting state, etc.
         /// </summary>
-        [ApanasikDI.Inject(true)] private GameEvents _events;
+        [ApanasikDI.Inject] private GameEvents _events;
+        [ApanasikDI.Inject] private Controls.InputMap _keys;
 
         /// <summary>The UI sound this window opens/closes with — the logbook overrides with the book pair.</summary>
-        /// <summary>Set while one window gives way to another that is, to the player, the same window in
-        /// another mode (the map's town / world / continent views): neither plays its sound.</summary>
-        public static bool SilentSwitch { get; set; }
-
         protected virtual UiSound OpenSound => UiSound.WindowOpen;
 
         protected virtual UiSound CloseSound => UiSound.WindowClose;

@@ -29,6 +29,19 @@ namespace Arcanum.Editor.UI
         public static void Create()
         {
             using var scratch = new BuilderScene(); // not in the open scene: it would be left marked as modified
+            GameObject root = Build();
+            Directory.CreateDirectory(Dir);
+            GameObject prefab = PrefabUtility.SaveAsPrefabAsset(root, Path);
+            Object.DestroyImmediate(root);
+            AssetDatabase.Refresh();
+            Selection.activeObject = prefab;
+            EditorGUIUtility.PingObject(prefab);
+            Debug.Log($"Created {Path}.");
+        }
+
+        // Both builders start with the same wired interaction surfaces in their own scratch scene.
+        internal static GameObject Build()
+        {
             var root = new GameObject("MainInterfaceHud", typeof(RectTransform));
             var rt = (RectTransform)root.transform;
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one; rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
@@ -241,13 +254,22 @@ namespace Arcanum.Editor.UI
             vlg.childControlHeight = false; vlg.childForceExpandHeight = false;
             vlg.childAlignment = TextAnchor.UpperLeft;
 
-            var tmplGo = new GameObject("OptionTemplate", typeof(RectTransform), typeof(Image), typeof(Button), typeof(LayoutElement));
+            var tmplGo = new GameObject("OptionTemplate", typeof(RectTransform), typeof(Image), typeof(DialogReplyButton), typeof(LayoutElement));
             ((RectTransform)tmplGo.transform).SetParent(opts, false);
             ((RectTransform)tmplGo.transform).sizeDelta = new Vector2(0, 16);
             tmplGo.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.06f);
             tmplGo.GetComponent<LayoutElement>().minHeight = 16;
             TMP_Text tmplLabel = TextAt("Label", (RectTransform)tmplGo.transform, 0, 0, 0, 0, 12, TextAlignmentOptions.Left, false);
             Stretch(tmplLabel.rectTransform, 4, 0, 4, 0);
+            tmplLabel.color = Color.white;
+            tmplLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            tmplLabel.enableAutoSizing = true;
+            tmplLabel.fontSizeMin = 7;
+            tmplLabel.fontSizeMax = 12;
+            tmplLabel.overflowMode = TextOverflowModes.Ellipsis;
+            var reply = tmplGo.GetComponent<DialogReplyButton>();
+            reply.transition = Selectable.Transition.None;
+            reply.navigation = new Navigation { mode = Navigation.Mode.None };
             tmplGo.SetActive(false);
 
             HudVial health = AddVial("HealthBar", col, 14, 472, HudVial.HealthArt);
@@ -256,6 +278,14 @@ namespace Arcanum.Editor.UI
             TMP_Text fatigueText = TextAt("FatigueText", col, 755, 578, 27, 12, 10, TextAlignmentOptions.Center, true);
             TMP_Text moneyText = TextAt("MoneyText", col, 104, 512, 50, 20, 12, TextAlignmentOptions.Center, true);
 
+            // ROTWIN_TYPE_BROADCAST. Place the label relative to the frame at (196,492).
+            RectTransform speech = Place("Broadcast", col, 196, 492, 410, 107, true);
+            speech.gameObject.AddComponent<Image>();
+            speech.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(291);
+            TMP_Text speechText = TextAt("Words", speech, 24, 11, 350, 82, 13, TextAlignmentOptions.TopLeft, false);
+            speechText.richText = false;
+            speechText.color = new Color32(120, 120, 175, 255);
+            speech.gameObject.SetActive(false);
             AddFollowers(rt);
             TouchActionMenu actionMenu = AddTouchActions(rt);
 
@@ -265,6 +295,8 @@ namespace Arcanum.Editor.UI
             so.FindProperty("_dialogRoot").objectReferenceValue = dlg.gameObject;
             so.FindProperty("RestPanel").objectReferenceValue = restPanel;
             so.FindProperty("MessagePanel").objectReferenceValue = messageWindow;
+            so.FindProperty("SpeechPanel").objectReferenceValue = speech.gameObject;
+            so.FindProperty("SpeechText").objectReferenceValue = speechText;
             so.FindProperty("_dialogOptions").objectReferenceValue = opts;
             so.FindProperty("_optionTemplate").objectReferenceValue = tmplGo.GetComponent<Button>();
             so.FindProperty("HealthVial").objectReferenceValue = health;
@@ -279,13 +311,7 @@ namespace Arcanum.Editor.UI
             so.FindProperty("QuantityBar").objectReferenceValue = quantityBar;
             so.ApplyModifiedProperties();
 
-            Directory.CreateDirectory(Dir);
-            GameObject prefab = PrefabUtility.SaveAsPrefabAsset(root, Path);
-            Object.DestroyImmediate(root);
-            AssetDatabase.Refresh();
-            Selection.activeObject = prefab;
-            EditorGUIUtility.PingObject(prefab);
-            Debug.Log($"Created {Path}.");
+            return root;
         }
 
         // The message window of the bottom bar (engine intgame.c: ROTWIN_TYPE_MSG text frame
@@ -327,6 +353,12 @@ namespace Arcanum.Editor.UI
                 MessageText("SecondRight", holder, 290, 528, 291, 18, TextSize, TextAlignmentOptions.TopRight, false);
             so.FindProperty("Third").objectReferenceValue =
                 MessageText("Third", holder, 290, 546, 291, 18, TextSize, TextAlignmentOptions.TopLeft, false);
+            so.FindProperty("ThirdRight").objectReferenceValue =
+                MessageText("ThirdRight", holder, 290, 546, 291, 18, TextSize, TextAlignmentOptions.TopRight, false);
+            so.FindProperty("Fourth").objectReferenceValue =
+                MessageText("Fourth", holder, 290, 564, 291, 18, TextSize, TextAlignmentOptions.TopLeft, false);
+            so.FindProperty("FourthRight").objectReferenceValue =
+                MessageText("FourthRight", holder, 290, 564, 291, 18, TextSize, TextAlignmentOptions.TopRight, false);
             so.FindProperty("BodyWhole").objectReferenceValue =
                 MessageText("BodyWhole", holder, 290, 504, 291, 78, TextSize, TextAlignmentOptions.TopLeft, true);
             so.FindProperty("BodyUnderHeader").objectReferenceValue =

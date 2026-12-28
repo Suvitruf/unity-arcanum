@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using ApanasikDI;
-using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
 using TMPro;
 using UnityEngine;
@@ -38,9 +37,9 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text _plaque;               // {269,40,428,327}, white text
         [SerializeField] private Button _lensClose;              // {25,24,89,89} — click closes
 
-        [Inject(true)] private DatVirtualFileSystem _vfs;
-        [Inject(true)] private UiSpriteProvider _sprites;
-        [Inject(true)] private GameEvents _events;
+        [Inject] private World.GameTexts _texts;
+        [Inject] private UiSpriteProvider _sprites;
+        [Inject] private GameEvents _events;
 
         // Background interface arts per type (written_ui.c:122; Vendigroth newspaper override :738).
         private const int ArtBook = 477, ArtNote = 489, ArtNewspaper = 487, ArtVendigroth = 817,
@@ -102,7 +101,6 @@ namespace Arcanum.Runtime.UI
 
         private MesFile MesFor(WrittenType type)
         {
-            if (_mes.TryGetValue(type, out MesFile cached)) return cached;
             string path = type switch
             {
                 WrittenType.Book => "mes/gamebook.mes",
@@ -112,10 +110,7 @@ namespace Arcanum.Runtime.UI
                 WrittenType.Plaque => "mes/gameplaque.mes",
                 _ => null,
             };
-            MesFile mes = path != null && _vfs != null && _vfs.Exists(path)
-                ? MesReader.Read(_vfs.ReadAllBytes(path)) : null;
-            _mes[type] = mes;
-            return mes;
+            return path != null ? _texts.File(path) : null;
         }
 
         // One mes entry = one paragraph; pack whole paragraphs into 200×290 sides by measured height.
