@@ -40,5 +40,15 @@ namespace Arcanum.Formats.Tests
             string path = CritterArtResolver.Create().Resolve(Critter(gender: 0, body: 3)); // female (0), half-ogre body (3)
             StringAssert.Contains("art/critter/hgm/", path);
         }
+
+        // The bits of the armour belong to the number of a unique NPC (tig 0x504030): it would sound of plate by chance.
+        [Test]
+        public void OnlyCrittersAndMonstersWearArmor()
+        {
+            const uint Plate = 4u << 20;
+            Assert.AreEqual(4, CritterArtResolver.ArmorOf(((uint)ArtId.TypeCritter << 28) | Plate));
+            Assert.AreEqual(4, CritterArtResolver.ArmorOf(((uint)ArtId.TypeMonster << 28) | Plate | (8u << 20)), "a monster has three bits of it");
+            Assert.AreEqual(0, CritterArtResolver.ArmorOf(((uint)ArtId.TypeUniqueNpc << 28) | Plate));
+        }
     }
 }

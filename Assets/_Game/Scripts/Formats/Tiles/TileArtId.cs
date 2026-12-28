@@ -20,8 +20,9 @@ namespace Arcanum.Formats.Tiles
         public static int Num1(uint aid) => (int)((aid >> 22) & 63);
         public static int Num2(uint aid) => (int)((aid >> 16) & 63);
 
-        /// <summary>0 = indoor, 1 = outdoor.</summary>
-        public static int TileType(uint aid) => (int)((aid >> 8) & 1);
+        /// <summary>0 = indoor, 1 = outdoor. A piece of a facade keeps it in another bit
+        /// (tig_art_tile_id_type_get, tig art.c:1565).</summary>
+        public static int TileType(uint aid) => (int)((aid >> (Type(aid) == Art.ArtId.TypeFacade ? 25 : 8)) & 1);
 
         public static int Flippable1(uint aid) => (int)((aid >> 7) & 1);
         public static int Flippable2(uint aid) => (int)((aid >> 6) & 1);

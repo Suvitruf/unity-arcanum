@@ -21,8 +21,14 @@ namespace Arcanum.Formats.Art
         internal static readonly string[] ArmorStrs = { "UW", "V1", "LA", "CM", "PM", "RB", "PC", "BN", "CD" };
 
         /// <summary>The armor code in a critter art id (TigArtArmorType: 3 chain, 4 plate, 6 plate classic)
-        /// — footstep sounds key off it (sfx.c:331).</summary>
-        public static int ArmorOf(uint artId) => (int)((artId >> 20) & 0xF);
+        /// — footstep sounds key off it (sfx.c:331). In the id of a unique NPC the same bits are part of its
+        /// number: it wears none (tig 0x504030).</summary>
+        public static int ArmorOf(uint artId) => ArtId.Type(artId) switch
+        {
+            ArtId.TypeCritter => (int)((artId >> 20) & 0xF),
+            ArtId.TypeMonster => (int)((artId >> 20) & 7),
+            _ => 0,
+        };
         internal static readonly char[] WeaponCodes = { 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'X', 'Y', 'N', 'Z' };
         private static readonly char[] GenderCodes = { 'F', 'M', 'X' };
         internal static readonly char[] ShieldCodes = { 'X', 'S' };
@@ -114,9 +120,12 @@ namespace Arcanum.Formats.Art
         public static uint WithAnimRotation(uint artId, int anim, int rotation)
         {
             artId = (artId & ~(0x1Fu << 6)) | ((uint)(anim & 0x1F) << 6);
-            artId = (artId & ~(0x7u << 11)) | ((uint)(rotation & 0x7) << 11);
-            return artId;
+            return WithRotation(artId, rotation);
         }
+
+        /// <summary>Returns <paramref name="artId"/> with the rotation (bits 11–13) replaced.</summary>
+        public static uint WithRotation(uint artId, int rotation)
+            => (artId & ~(0x7u << 11)) | ((uint)(rotation & 0x7) << 11);
     }
 
     /// <summary>

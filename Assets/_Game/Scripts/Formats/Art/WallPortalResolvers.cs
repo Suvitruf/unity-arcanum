@@ -111,67 +111,13 @@ namespace Arcanum.Formats.Art
     /// </summary>
     public sealed class PortalArtResolver
     {
-        private const int WindowType = 1;
-        // Wall p_piece slots that hold a portal (engine a_name_portal_aid_from_wall_aid).
-        private static readonly HashSet<int> DoorSlots = new HashSet<int> { 22, 25, 26, 29, 30, 31, 32 };
-        private static readonly HashSet<int> WindowSlots = new HashSet<int> { 10, 13, 14, 17, 18, 19 };
+        private const int WindowType = 0; // TIG_ART_PORTAL_TYPE_WINDOW; a door is 1
 
         private readonly MesFile _names;
-        private readonly Dictionary<string, int> _numByFile; // portal file name (lower, with .art) → mes key
 
-        public PortalArtResolver(MesFile portalMes)
-        {
-            _names = portalMes;
-            _numByFile = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var e in portalMes.Entries)
-            {
-                int sp = e.Value.IndexOf(' ');
-                string file = (sp >= 0 ? e.Value.Substring(0, sp) : e.Value).Trim().ToLowerInvariant();
-                if (file.Length > 0) _numByFile[file] = e.Key;
-            }
-        }
+        public PortalArtResolver(MesFile portalMes) => _names = portalMes;
 
         public static PortalArtResolver FromMes(MesFile portalMes) => new PortalArtResolver(portalMes);
-
-        /// <summary>
-        /// Derives the portal art that belongs in a wall slot, from the wall's art id and file name — ports
-        /// arcanum-ce <c>a_name_portal_aid_from_wall_aid</c>. A door-slot wall yields the DOOR art (the wood
-        /// swinging door), a window-slot wall the WINDOW art. The wall file name (<c>{name}{piece}{dmg}{var}.art</c>)
-        /// has its piece-type char (index 3) set to 'E' (door) / 'F' (window) and its damage char (index 6) to 'U',
-        /// then that portal file is looked up for its number. Returns null if the wall isn't a portal slot.
-        /// <para>This is why a "Light Wooden Door" stored with 2-frame window art still renders as a 7-frame swing
-        /// door: the engine takes the art from the door-slot wall, not the stored art.</para>
-        /// </summary>
-        public uint? DeriveFromWall(uint wallArtId, string wallPath)
-        {
-            if (string.IsNullOrEmpty(wallPath) || ArtId.Type(wallArtId) != ArtId.TypeWall) return null;
-
-            int pPiece = (int)((wallArtId >> 14) & 0x3F);
-            bool isWindow;
-            if (DoorSlots.Contains(pPiece)) isWindow = false;
-            else if (WindowSlots.Contains(pPiece)) isWindow = true;
-            else return null;
-
-            int slash = wallPath.LastIndexOf('/');
-            string file = slash >= 0 ? wallPath.Substring(slash + 1) : wallPath; // "{name3}{piece3}{dmg}{var}.art"
-            if (file.Length < 12) return null;
-
-            char[] f = file.ToCharArray();
-            f[3] = isWindow ? 'F' : 'E'; // piece-type char → door/window
-            f[6] = 'U';                  // force the undamaged variant
-            string portalFile = new string(f).ToLowerInvariant();
-
-            if (!_numByFile.TryGetValue(portalFile, out int key)) return null;
-            int num = isWindow ? key - 1001 : key;
-            if (num < 0 || num >= 512) return null;
-
-            int rotation = (int)((wallArtId >> 11) & 7);
-            // tig_art_portal_id_create: type(28)=PORTAL, num(19), frame(14)=0, rotation(11), windowBit(10), palette 0.
-            return ((uint)ArtId.TypePortal << 28)
-                 | ((uint)num << 19)
-                 | ((uint)rotation << 11)
-                 | ((isWindow ? 1u : 0u) << 10);
-        }
 
         public string Resolve(uint artId)
         {

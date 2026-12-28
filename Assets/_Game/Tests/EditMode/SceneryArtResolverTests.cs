@@ -21,6 +21,16 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void AWindowIsNamedAThousandLinesBehindTheDoorOfItsNumber()
+        {
+            // tig_art_portal_id_type_get: bit 10 is 1 for a door and 0 for a window (sub_4EC8F0 adds 1001 to the latter).
+            PortalArtResolver names = PortalArtResolver.FromMes(MesReader.Read("{2}{bb1e3au0.art 2028}\n{1003}{br2f4bu0.art 2040}"));
+            const uint Number = (3u << 28) | (2u << 19);
+            Assert.That(names.Resolve(Number | 1u << 10), Is.EqualTo("art/portal/bb1e3au0.art"));
+            Assert.That(names.Resolve(Number), Is.EqualTo("art/portal/br2f4bu0.art"));
+        }
+
+        [Test]
         public void NumSet_UsesTypeSpecificShiftAndRange()
         {
             // tig_art_num_set port: generic (scenery) num sits at >>19 (9 bits)…

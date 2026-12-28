@@ -18,6 +18,13 @@ namespace Arcanum.Formats.Tests
                       | ((flip2 & 1) << 6)
                       | (flags & 0xF));
 
+        // tig_art_tile_id_type_get: a piece of a facade has its kind in bit 25, a tile in bit 8.
+        [TestCase(0xB2000000u, 1)]
+        [TestCase(0xB0000100u, 0)]
+        [TestCase(0x00000100u, 1)]
+        [TestCase(0x02000000u, 0)]
+        public void TheKindOfAFacadeIsInItsOwnBit(uint id, int kind) => Assert.That(TileArtId.TileType(id), Is.EqualTo(kind));
+
         [Test]
         public void DecodesFields()
         {
