@@ -4,6 +4,7 @@
     "references": [
         "Arcanum.Formats",
         "Arcanum.Magick",
+        "Arcanum.Rules",
         "Arcanum.World",
         "Arcanum.Script",
         "ApanasikDI",

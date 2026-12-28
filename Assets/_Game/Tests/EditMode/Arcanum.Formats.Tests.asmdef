@@ -5,6 +5,7 @@
         "Arcanum.Editor",
         "Arcanum.Formats",
         "Arcanum.Magick",
+        "Arcanum.Rules",
         "Arcanum.Script",
         "Arcanum.Runtime",
         "Arcanum.World",
