@@ -47,12 +47,13 @@ namespace Arcanum.Formats.Tests
             public new int SkillTraining(int skill) => TrainingTier;
             public void SetSkillTraining(int skill, int tier) => Trained.Add(skill);
             public new string GeneratedPcLine(int lo, int hi) => lo == 900 ? "[%s Skill]" : lo == 1000 ? "[%s Spell]" : $"pc {lo}";
-            public new string GeneratedNpcLine(int lo, int hi) => lo >= 700 && lo < 800 ? $"npc {lo} %d leagues" : $"npc {lo}";
+            public new SpokenLine GeneratedNpcLine(int lo, int hi) => lo >= 700 && lo < 800 ? $"npc {lo} %d leagues" : $"npc {lo}";
 
             public string GeneratedPcClassLine(int num) => $"pcls {num}";
-            public string GeneratedNpcClassLine(int num) => num == 1000 ? "Cost %d." : $"ncls {num}";
-            public string GeneratedNpcRaceLine(int num) => $"nrce {num}";
-            public string GeneratedNpcStoryLine() => $"story {Story}";
+            public SpeechId OwnRecording; // of the class lines, as if the NPC's override dialog had them
+            public SpokenLine GeneratedNpcClassLine(int num) => new SpokenLine(num == 1000 ? "Cost %d." : $"ncls {num}", OwnRecording);
+            public SpokenLine GeneratedNpcRaceLine(int num) => $"nrce {num}";
+            public SpokenLine GeneratedNpcStoryLine() => $"story {Story}";
             public bool Supports(DialogService service) => Services.Contains(service);
             public int NpcSocialClass => Class;
             public bool NpcIsDead => Dead;
@@ -118,6 +119,35 @@ namespace Arcanum.Formats.Tests
                     return convo.Pick(l);
             Assert.Fail($"no option '{text}' among: {string.Join(" | ", Texts(convo))}");
             return false;
+        }
+
+        // The gd tables were never recorded, so a line has a voice only where the NPC's override dialog has
+        // put its own in the table's place. The price goes into the text and leaves the recording as it is.
+        [Test]
+        public void GeneratedLine_IsHeard_OnlyWhenItIsTheNpcsOwn()
+        {
+            var host = new Host { Gold = 150 };
+            host.Services.Add(DialogService.Training);
+            DialogConversation convo = Open(host, "T: 3, 10");
+            PickText(convo, "pc 500");
+            Assert.AreEqual("ncls 3000", convo.NpcText);
+            Assert.IsTrue(convo.Speech.IsNone);
+
+            host.OwnRecording = new SpeechId(1857, 6);
+            PickText(convo, "skill3");
+            Assert.AreEqual("Cost 100.", convo.NpcText);
+            Assert.AreEqual(host.OwnRecording, convo.Speech);
+        }
+
+        [Test]
+        public void Rumor_IsNotHeard()
+        {
+            var host = new Host { Gold = 50, OwnRecording = new SpeechId(1857, 6) };
+            host.Services.Add(DialogService.Rumors);
+            DialogConversation convo = Open(host, "r:$0,1002");
+            Assert.IsTrue(convo.Pick(convo.Options()[0]));
+            Assert.AreEqual("rumor 1002", convo.NpcText);
+            Assert.IsTrue(convo.Speech.IsNone);
         }
 
         [Test]

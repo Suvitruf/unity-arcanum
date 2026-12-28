@@ -20,6 +20,13 @@ namespace Arcanum.Formats.Dialog
             _allowStatTests = allowStatTests;
         }
 
+        /// <summary>The number of the script this dialog belongs to; its recordings are filed under it. 0 for a
+        /// dialog that did not come from the game's files, which is never heard.</summary>
+        public int Number { get; internal set; }
+
+        /// <summary>An NPC line as it is said to a man or to a woman, with its recording.</summary>
+        public SpeechId SpeechOf(in DialogLine line) => SpeechId.Of(Number, line);
+
         public bool TryGet(int num, out DialogLine line) => _lines.TryGetValue(num, out line);
 
         public IReadOnlyCollection<int> LineNumbers => _lines.Keys;

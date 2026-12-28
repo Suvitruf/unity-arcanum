@@ -186,7 +186,7 @@ namespace Arcanum.Formats.Dialog
         /// <summary>A random NPC line from a generic range of the gd_npc tables (engine
         /// <c>dialog_copy_npc_generic_msg</c> — refusals 6200–6399, order-ok 2100–2199, …). Null ⇒ table
         /// not loaded; the caller falls back to a literal. Default: none.</summary>
-        string GeneratedNpcLine(int lo, int hi) => null;
+        SpokenLine GeneratedNpcLine(int lo, int hi) => null;
 
         /// <summary>A random PC line from a generic range of the gd_pc tables (engine
         /// <c>dialog_copy_pc_generic_msg</c> — e.g. the 600–699 "continue" option). Default: none.</summary>
@@ -194,19 +194,20 @@ namespace Arcanum.Formats.Dialog
 
         // ---- Generated dialog + sub-dialogs (dialog.c sub_416C10 / sub_414810 / sub_419260) ----
         // The members below feed the option tokens and the engine-generated sub-dialogs. A null generated
-        // line means "tables not loaded": the conversation drops the option that needed it.
+        // line means "tables not loaded": the conversation drops the option that needed it. An NPC line from
+        // the tables has no recording; one from the NPC's override dialog may have.
 
         /// <summary>A random PC line from the NPC's social-class block (engine
         /// <c>dialog_copy_pc_class_specific_msg</c> — 1000 thanks, 2000 rumor request, 3000 insult).</summary>
         string GeneratedPcClassLine(int num) => null;
         /// <summary>A random NPC line from its social-class block (engine
         /// <c>dialog_copy_npc_class_specific_msg</c>), the override dialog included.</summary>
-        string GeneratedNpcClassLine(int num) => null;
+        SpokenLine GeneratedNpcClassLine(int num) => null;
         /// <summary>A random NPC line addressed to the PC's race (engine
         /// <c>dialog_copy_npc_race_specific_msg</c>), the override dialog included.</summary>
-        string GeneratedNpcRaceLine(int num) => null;
+        SpokenLine GeneratedNpcRaceLine(int num) => null;
         /// <summary>The NPC's remark on the current story state (engine <c>dialog_copy_npc_story_msg</c>).</summary>
-        string GeneratedNpcStoryLine() => null;
+        SpokenLine GeneratedNpcStoryLine() => null;
 
         /// <summary>Engine <c>critter_is_dumb</c> on the PC (INT ≤ 4 or an idiot background): option IQ gates
         /// then see an intelligence of 1.</summary>

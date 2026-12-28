@@ -25,6 +25,10 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private TMP_Text SecondRight;
         [Tooltip("One more row, {290,546,291,18}.")]
         [SerializeField] private TMP_Text Third;
+        [SerializeField] private TMP_Text ThirdRight;
+        [Tooltip("The last row, {290,564,291,18}, red: an item's weight and its condition.")]
+        [SerializeField] private TMP_Text Fourth;
+        [SerializeField] private TMP_Text FourthRight;
         [Tooltip("The wrapped text over the whole window, {290,504,291,78}.")]
         [SerializeField] private TMP_Text BodyWhole;
         [Tooltip("The wrapped text under the header, {290,528,291,54}.")]
@@ -38,6 +42,8 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button NewerButton;
 
         private static readonly Color Red = Color.red; // intgame_flare12_red_font, (255, 0, 0)
+        private static readonly Color Blue = new Color32(100, 100, 255, 255);  // intgame_morph15_blue_font
+        private static readonly Color Orange = new Color32(255, 114, 0, 255);  // intgame_morph15_orange_font
 
         private UiSpriteProvider _sprites;
 
@@ -87,6 +93,9 @@ namespace Arcanum.Runtime.UI
             Set(Second, null);
             Set(SecondRight, null);
             Set(Third, null);
+            Set(ThirdRight, null);
+            Set(Fourth, null);
+            Set(FourthRight, null);
             Set(BodyWhole, null);
             Set(BodyUnderHeader, null);
             Set(BodyUnderSecond, null);
@@ -117,7 +126,7 @@ namespace Arcanum.Runtime.UI
         {
             Clear();
             if (message == null) return;
-            ShownText = string.Join("\n", Rows(message));
+            ShownText = string.Join("\n", message.Rows());
 
             // A text too long for its rect is cut after its last whole line. The engine has a second
             // layout, without the picture and over the whole width (intgame.c:5667-5689), but it is
@@ -127,27 +136,15 @@ namespace Arcanum.Runtime.UI
                 : message.BodyPlace == HudMessageBody.UnderSecondLine ? BodyUnderSecond : BodyUnderHeader;
             DrawIcon(message.IconArt != 0 ? message.IconArt : HudMessage.IconOf(message.Kind));
             Set(Header, message.Header);
+            if (Header) Header.color = message.HeaderTint switch { HudTint.Blue => Blue, HudTint.Orange => Orange, _ => Color.white };
             Set(HeaderRight, message.HeaderRight, message.IsHeaderRightRed);
             Set(Second, message.Second, message.IsSecondRed);
             Set(SecondRight, message.SecondRight);
             Set(Third, message.Third);
+            Set(ThirdRight, message.ThirdRight);
+            Set(Fourth, message.Fourth, true);
+            Set(FourthRight, message.FourthRight, true);
             Set(body, message.Body);
-        }
-
-        private static string[] Rows(HudMessage message)
-        {
-            var rows = new System.Collections.Generic.List<string>(6);
-            void Add(string row)
-            {
-                if (!string.IsNullOrEmpty(row)) rows.Add(row);
-            }
-            Add(message.Header);
-            Add(message.HeaderRight);
-            Add(message.Second);
-            Add(message.SecondRight);
-            Add(message.Third);
-            Add(message.Body);
-            return rows.ToArray();
         }
 
         private void DrawIcon(int artNum)

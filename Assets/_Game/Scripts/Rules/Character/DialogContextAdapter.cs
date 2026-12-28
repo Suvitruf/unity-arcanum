@@ -15,14 +15,16 @@ namespace Arcanum.Runtime.Character
         private readonly PlayerCharacter _pc;
         private readonly NpcCharacter _npc;
         private readonly GameState _game;
+        private readonly WorldObject _speaker;
         private readonly IDialogHost _host; // world-side consequences (combat / xp / kill / recruit)
         private readonly GeneratedDialogText _generated; // gd_*.mes canned lines for e:/y:/n:… tokens
 
         public DialogContextAdapter(PlayerCharacter pc, NpcCharacter npc, GameState game, IDialogHost host = null,
-            GeneratedDialogText generated = null)
+            GeneratedDialogText generated = null, WorldObject speaker = null)
         {
             _pc = pc;
             _npc = npc;
+            _speaker = speaker ? speaker : npc?.Body;
             _game = game;
             _host = host;
             _generated = generated;
@@ -72,10 +74,7 @@ namespace Arcanum.Runtime.Character
             if (_npc?.Body) _npc.Body.NpcFlags &= ~World.WorldObject.OnfAiSpreadOut;
         }
 
-        public void NpcSpreadOut()
-        {
-            if (_npc?.Body) _npc.Body.NpcFlags |= World.WorldObject.OnfAiSpreadOut;
-        }
+        public void NpcSpreadOut() => _host?.SpreadOutNpc(_npc);
 
         /// <summary>The <c>np</c> effect — engine <c>newspaper_enqueue</c> into the global queue.</summary>
         public void EnqueueNewspaper(int num, bool priority) => _game?.Newspapers.Enqueue(num, priority);
@@ -89,7 +88,7 @@ namespace Arcanum.Runtime.Character
         {
             get
             {
-                WorldObject body = _npc?.Body;
+                WorldObject body = _speaker;
                 if (!body) return true;
                 // STAT_GENDER base stat when the object carries stats (GENDER_MALE = 1); otherwise the
                 // critter art's gender bit.
@@ -102,7 +101,7 @@ namespace Arcanum.Runtime.Character
         {
             get
             {
-                WorldObject body = _npc?.Body;
+                WorldObject body = _speaker;
                 return body && body.StatBase != null && body.StatBase.Length > StatRace ? body.StatBase[StatRace] : 0;
             }
         }
@@ -114,14 +113,17 @@ namespace Arcanum.Runtime.Character
 
         private static string NullIfEmpty(string text) => string.IsNullOrEmpty(text) ? null : text;
 
+        // Only generated table entries substitute names. Override records are already final, including blanks.
+        private SpokenLine FromTable(string text) => DialogText.Expand(NullIfEmpty(text), this);
+
         /// <summary>NPC generic lines (gd_npc tables — service acknowledgements, directions, refusals), the
         /// NPC's override dialog first.</summary>
-        public string GeneratedNpcLine(int lo, int hi)
+        public SpokenLine GeneratedNpcLine(int lo, int hi)
         {
             GeneratedDialog gd = _host?.GeneratedDialog;
             if (gd == null) return _host?.NpcGenericLine(_npc, lo, hi);
             return _host.NpcOverrideLine(_npc, GeneratedDialog.GenericOverrideLine(lo))
-                   ?? NullIfEmpty(gd.NpcGeneric(Speakers, lo, hi));
+                   ?? FromTable(gd.NpcGeneric(Speakers, lo, hi));
         }
 
         /// <summary>PC generic lines (the token texts, "[continue]", "Forget it." …).</summary>
@@ -134,28 +136,28 @@ namespace Arcanum.Runtime.Character
         public string GeneratedPcClassLine(int num)
             => NullIfEmpty(_host?.GeneratedDialog?.PcClassSpecific(Speakers, num));
 
-        public string GeneratedNpcClassLine(int num)
+        public SpokenLine GeneratedNpcClassLine(int num)
         {
             GeneratedDialog gd = _host?.GeneratedDialog;
             if (gd == null) return null;
             return _host.NpcOverrideLine(_npc, GeneratedDialog.ClassOverrideLine(num))
-                   ?? NullIfEmpty(gd.NpcClassSpecific(Speakers, num));
+                   ?? FromTable(gd.NpcClassSpecific(Speakers, num));
         }
 
-        public string GeneratedNpcRaceLine(int num)
+        public SpokenLine GeneratedNpcRaceLine(int num)
         {
             GeneratedDialog gd = _host?.GeneratedDialog;
             if (gd == null) return null;
             return _host.NpcOverrideLine(_npc, GeneratedDialog.RaceOverrideLine(num))
-                   ?? NullIfEmpty(gd.NpcRaceSpecific(Speakers, num));
+                   ?? FromTable(gd.NpcRaceSpecific(Speakers, num));
         }
 
-        public string GeneratedNpcStoryLine()
+        public SpokenLine GeneratedNpcStoryLine()
         {
             GeneratedDialog gd = _host?.GeneratedDialog;
             if (gd == null) return null;
             return _host.NpcOverrideLine(_npc, GeneratedDialog.StoryOverrideLine(StoryState))
-                   ?? NullIfEmpty(gd.NpcStory(Speakers, StoryState));
+                   ?? FromTable(gd.NpcStory(Speakers, StoryState));
         }
 
         // ---- Sub-dialog services (dialog.c sub_414810 handlers) ----
@@ -300,11 +302,11 @@ namespace Arcanum.Runtime.Character
                 Advancement.TrySetTraining(_pc, (TechSkill)(skill - CritterSkills.BasicCount), (SkillTraining)tier);
         }
 
-        // Gender lives in the critter art-id (bit 27: 0 = female, 1 = male); the PC body carries it.
-        public bool PcIsMale => _pc?.Body != null && ((_pc.Body.ArtId >> 27) & 1) == 1;
+        // Polymorph can replace the art while the character's gender stays the same.
+        public bool PcIsMale => _host?.PlayerIsMale ?? (_pc?.Body && ((_pc.Body.ArtId >> 27) & 1) == 1);
 
         public string PcName => _pc?.Body?.DisplayName ?? "You";
-        public string NpcName => _npc?.Body?.DisplayName ?? "";
+        public string NpcName => _speaker ? _speaker.DisplayName : "";
 
         // Race can't be recovered from the art-id (many races share one body type), so it's stored on the
         // critter; the chargen UI sets it. The dialog `ra` gate reads it here.

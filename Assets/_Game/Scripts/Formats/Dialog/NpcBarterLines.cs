@@ -20,13 +20,18 @@ namespace Arcanum.Formats.Dialog
         private readonly DialogScript _override; // the NPC's SAP_DIALOG_OVERRIDE dlg (null = none)
         private readonly bool _pcIsMale;         // picks the override line's gender text variant
         private readonly Random _rng;
+        private readonly string _listener;
+        private readonly string _speaker;
 
-        public NpcBarterLines(MesFile mes, DialogScript overrideDlg = null, bool pcIsMale = true, Random rng = null)
+        public NpcBarterLines(MesFile mes, DialogScript overrideDlg = null, bool pcIsMale = true, Random rng = null,
+            string listener = null, string speaker = null)
         {
             _mes = mes;
             _override = overrideDlg;
             _pcIsMale = pcIsMale;
             _rng = rng ?? new Random();
+            _listener = listener;
+            _speaker = speaker;
         }
 
         // The engine ranges (inven_ui.c:3808–3865 callers → dialog.c wrappers 0x413490..0x413880).
@@ -47,9 +52,8 @@ namespace Arcanum.Formats.Dialog
         // from the gd_npc table's range. Null when neither source has one (caller falls back).
         private string Line(int lo, int hi)
         {
-            if (_override != null && _override.TryGet(lo / 100 + 11999, out DialogLine l)
-                && !string.IsNullOrWhiteSpace(l.NpcSpeech(_pcIsMale)))
-                return l.NpcSpeech(_pcIsMale).Trim();
+            if (_override != null && _override.TryGet(lo / 100 + 11999, out DialogLine line))
+                return (_pcIsMale ? line.Text : line.Text2) ?? "";
 
             if (_mes == null) return null;
             var present = new List<int>();
@@ -57,7 +61,7 @@ namespace Arcanum.Formats.Dialog
                 if (!string.IsNullOrEmpty(_mes.Get(k)))
                     present.Add(k);
             if (present.Count == 0) return null;
-            return _mes.Get(present[_rng.Next(present.Count)]).Trim();
+            return DialogText.Expand(_mes.Get(present[_rng.Next(present.Count)]).Trim(), _listener, _speaker);
         }
 
         /// <summary>Fills a template's printf placeholders with prices, in order (the engine snprintf-formats

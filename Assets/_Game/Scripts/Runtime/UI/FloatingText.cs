@@ -3,29 +3,41 @@ using UnityEngine;
 
 namespace Arcanum.Runtime.UI
 {
-    /// <summary>
-    /// A short-lived world-space line of text that rises and fades over a point — the display side of the
-    /// script VM's <c>FLOAT_LINE</c>/<c>PRINT_LINE</c> (there's no message log yet). Spawn via
-    /// <see cref="Spawn"/>; it billboards to the camera, auto-scales so it stays ~constant on-screen as you
-    /// zoom, and destroys itself when it fades out.
-    /// <para>The look is tunable via the constants below — bump <see cref="ScreenScale"/> if text is too
-    /// small/large for your camera.</para>
-    /// </summary>
+    /// <summary>Rising world feedback and screen-space speech attached to a moving speaker.</summary>
     public sealed class FloatingText : MonoBehaviour
     {
         private const float Life = 3.5f;        // seconds visible before it's destroyed
         private const float RiseSpeed = 0.5f;   // world units/sec it drifts upward
         private const float ScreenScale = 0.012f; // on-screen size as a fraction of the camera's ortho size
 
-        private TextMeshPro _tmp;
+        private TMP_Text _tmp;
         private Camera _cam;
         private float _age;
         private Color _color;
 
-        // Persistent (dialog-bubble) mode: no rise/fade; tracks the speaker's head until the caller destroys it.
-        private bool _persistent;
+        private ClientSettings _settings;
         private Transform _anchor;
-        private float _anchorHeight;
+        private RectTransform _viewport;
+        private Vector2 _viewportSize;
+        private Vector2 _offset;
+        private double _started;
+
+        internal bool Permanent { get; private set; }
+        internal long Sequence { get; set; }
+
+        // tb_calc_rect. Each row orders the eight positions clockwise from the top for one screen cell.
+        private static readonly byte[,] Positions =
+        {
+            { 0, 7, 6, 5, 4, 1, 2, 3 },
+            { 0, 1, 7, 2, 6, 3, 5, 4 },
+            { 0, 1, 2, 3, 4, 7, 6, 5 },
+            { 7, 6, 5, 0, 4, 1, 3, 2 },
+            { 0, 1, 2, 3, 4, 5, 6, 7 },
+            { 1, 2, 3, 0, 4, 7, 5, 6 },
+            { 7, 6, 5, 4, 3, 2, 1, 0 },
+            { 4, 3, 5, 2, 6, 1, 7, 0 },
+            { 1, 2, 3, 4, 5, 6, 7, 0 }
+        };
 
         internal event System.Action<FloatingText> Destroyed;
 
@@ -43,19 +55,96 @@ namespace Arcanum.Runtime.UI
             return ft;
         }
 
-        /// <summary>A persistent speech bubble above a critter's head — the engine's dialog text bubble
-        /// (<c>tb_add</c>, <c>TB_TYPE_WHITE</c>): NPC/PC conversation lines float over the speaker rather than
-        /// filling a panel. It tracks <paramref name="anchor"/> and stays until the caller <see cref="Dismiss"/>es
-        /// it (or the anchor dies). Returns the instance so the dialog UI can update its text / tear it down.</summary>
-        public static FloatingText SpawnBubble(Transform anchor, float heightUnits, string text, Color color)
+        /// <summary>The outlined letters of speech. One material serves every line and belongs to the caller: an outline
+        /// set on the text itself makes a copy with each line, and nobody destroys those.</summary>
+        internal static Material CreateBubbleMaterial()
         {
-            var go = new GameObject("DialogBubble");
+            TMP_FontAsset font = TMP_Settings.defaultFontAsset;
+            if (!font) return null;
+            var letters = new Material(font.material) { name = "Speech" };
+            letters.SetFloat("_OutlineWidth", 0.2f);
+            return letters;
+        }
+
+        /// <param name="letters">Of <see cref="CreateBubbleMaterial"/>.</param>
+        internal static FloatingText SpawnBubble(Transform anchor, RectTransform viewport, string text, Color color, bool permanent,
+            Material letters, ClientSettings settings)
+        {
+            var go = new GameObject("DialogBubble", typeof(RectTransform));
+            go.transform.SetParent(viewport, false);
+            go.transform.SetAsFirstSibling();
             var ft = go.AddComponent<FloatingText>();
-            ft._persistent = true; ft._anchor = anchor; ft._anchorHeight = heightUnits;
-            ft._color = color; ft._cam = Camera.main;
-            ft.MakeText(text, color, new Vector2(32f, 72f), 18f); // narrower + larger than a transient float
-            if (anchor != null) go.transform.position = anchor.position + Vector3.up * heightUnits;
+            ft._settings = settings;
+            ft._anchor = anchor;
+            ft._viewport = viewport;
+            ft._started = Time.realtimeSinceStartupAsDouble;
+            ft.Permanent = permanent;
+            ft._cam = Camera.main;
+            var tmp = go.AddComponent<TextMeshProUGUI>();
+            ft._tmp = tmp;
+            tmp.raycastTarget = false;
+            tmp.richText = false;
+            tmp.fontSize = 12f;
+            tmp.color = color;
+            tmp.alignment = TextAlignmentOptions.Center;
+            tmp.textWrappingMode = TextWrappingModes.Normal;
+            tmp.overflowMode = TextOverflowModes.Truncate;
+            tmp.text = text;
+            if (letters) tmp.fontSharedMaterial = letters;
+            RectTransform rect = tmp.rectTransform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.up;
+            Vector2 size = tmp.GetPreferredValues(text, 200f, Mathf.Infinity);
+            rect.sizeDelta = new Vector2(Mathf.Min(200f, Mathf.Ceil(size.x)), Mathf.Min(200f, Mathf.Ceil(size.y)));
             return ft;
+        }
+
+        private static Vector2 ChooseOffset(Vector2 anchor, Vector2 screen, Vector2 size)
+        {
+            float x = anchor.x - screen.x / 2f;
+            float y = anchor.y - (screen.y / 2f - 60f);
+            int cell = (x < -20 ? 0 : x < 20 ? 1 : 2) + (y < -50 ? 0 : y < 50 ? 3 : 6);
+            float w = size.x;
+            float h = size.y;
+            var top = new Vector2(-w / 2, -h - 100);
+            for (int i = 0; i < 8; i++)
+            {
+                Vector2 offset = Positions[cell, i] switch
+                {
+                    1 => new Vector2(40, -h / 2 - 55),
+                    2 => new Vector2(80, -h / 2),
+                    3 => new Vector2(40, h / 2 + 20),
+                    4 => new Vector2(-w / 2, 10),
+                    5 => new Vector2(-w - 40, h / 2 + 20),
+                    6 => new Vector2(-w - 80, -h / 2),
+                    7 => new Vector2(-w - 40, -h / 2 - 55),
+                    _ => top
+                };
+                Vector2 p = anchor + offset;
+                if (p.x >= 0 && p.y >= 41 && p.x + w <= screen.x && p.y + h <= screen.y - 159) return offset;
+            }
+            return top;
+        }
+
+        private void LateUpdate()
+        {
+            if (!_viewport) return;
+            if (!_anchor || !_anchor.gameObject.activeInHierarchy || !_cam ||
+                (!Permanent && Time.realtimeSinceStartupAsDouble - _started > _settings.SpeechSeconds))
+            {
+                Dismiss();
+                return;
+            }
+
+            Vector2 size = _viewport.rect.size;
+            Vector3 point = _cam.WorldToViewportPoint(_anchor.position);
+            Vector2 anchor = new Vector2(point.x * size.x, (1 - point.y) * size.y);
+            if (_viewportSize != size)
+            {
+                _viewportSize = size;
+                _offset = ChooseOffset(anchor, size, _tmp.rectTransform.sizeDelta);
+            }
+            Vector2 at = anchor + _offset;
+            _tmp.rectTransform.anchoredPosition = new Vector2(at.x, -at.y);
         }
 
         private void MakeText(string text, Color color, Vector2 size, float fontSize)
@@ -68,37 +157,30 @@ namespace Arcanum.Runtime.UI
             tmp.textWrappingMode = TextWrappingModes.Normal; // (replaces obsolete enableWordWrapping)
             tmp.rectTransform.sizeDelta = size;
             var mr = tmp.GetComponent<MeshRenderer>();
-            if (mr != null) mr.sortingOrder = 6000; // above world sprites
+            if (mr) mr.sortingOrder = 6000; // above world sprites
             _tmp = tmp;
         }
 
         /// <summary>What the text says.</summary>
         public string Text => _tmp ? _tmp.text : null;
 
-        /// <summary>Retarget/retext the bubble when the conversation advances or the speaker changes.</summary>
-        public void SetLine(Transform anchor, string text)
+        public void Dismiss()
         {
-            _anchor = anchor;
-            if (_tmp != null) _tmp.text = text;
+            if (!this || !gameObject.activeSelf) return;
+            gameObject.SetActive(false);
+            Destroyed?.Invoke(this);
+            Destroyed = null;
+            Destroy(gameObject);
         }
-
-        /// <summary>Remove the bubble (dialog ended / this speaker stopped talking).</summary>
-        public void Dismiss() { if (this) Destroy(gameObject); }
 
         private void Update()
         {
-            if (_persistent)
-            {
-                if (_anchor) transform.position = _anchor.position + Vector3.up * _anchorHeight;
-                Billboard();
-                return;
-            }
-
+            if (_viewport) return;
             _age += Time.deltaTime;
             transform.position += Vector3.up * (RiseSpeed * Time.deltaTime);
             Billboard();
 
-            if (_tmp != null)
+            if (_tmp)
             {
                 Color c = _color;
                 c.a = Mathf.Clamp01(1f - _age / Life);
@@ -110,7 +192,7 @@ namespace Arcanum.Runtime.UI
 
         private void Billboard()
         {
-            if (_cam == null) return;
+            if (!_cam) return;
             transform.rotation = _cam.transform.rotation;
             float s = _cam.orthographic ? _cam.orthographicSize * ScreenScale : 0.1f;
             transform.localScale = new Vector3(s, s, s);

@@ -27,6 +27,20 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void OnlyTheGeneratedTableExpandsNames()
+        {
+            var dlg = new DialogScript(new SortedDictionary<int, DialogLine>
+            {
+                { 12010, new DialogLine(12010, " @pcname@ ", "", 0, "", 0, "") },
+            });
+            MesFile mes = Mes((800, "Hello @pcname@"), (1100, "table"));
+            var male = new NpcBarterLines(mes, dlg, listener: "Henry");
+            Assert.AreEqual("Hello Henry", male.SellMsg());
+            Assert.AreEqual(" @pcname@ ", male.BuyMsg());
+            Assert.AreEqual("", new NpcBarterLines(mes, dlg, pcIsMale: false).BuyMsg());
+        }
+
+        [Test]
         public void OverrideDlgLine_WinsOverTheTable()
         {
             // dialog_copy_npc_override_msg: buy range 1100 → override line 1100/100 + 11999 = 12010.

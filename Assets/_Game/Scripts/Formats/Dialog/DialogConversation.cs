@@ -58,6 +58,7 @@ namespace Arcanum.Formats.Dialog
         private readonly IDialogContext _ctx;
         private readonly List<Option> _options = new List<Option>();
         private string _reply;
+        private SpeechId _speech;
         private bool _ended;
         private int _syntheticNum = -100;
 
@@ -67,7 +68,11 @@ namespace Arcanum.Formats.Dialog
         private int _directionsCost;
 
         public int CurrentLine { get; private set; }
-        public int PlayerIq { get; }
+        private readonly int? _fixedIq;
+        public int PlayerIq => _fixedIq ?? _ctx?.Intelligence ?? 20;
+
+        /// <summary>Whom the NPC speaks to: some lines are worded, and some recorded, otherwise for a woman.</summary>
+        public bool PcIsMale => _ctx?.PcIsMale ?? true;
 
         /// <summary>The conversation ended on the NPC's last word (engine end reason 4: an <c>fl</c>
         /// effect, a hostile NPC, an insult taken badly, a greeting that refuses to talk). The line is in
@@ -92,12 +97,12 @@ namespace Arcanum.Formats.Dialog
 
         /// <summary>With a <see cref="PostAction"/>: the NPC's generated "as you wish" acknowledgement, to
         /// float as the closing speech.</summary>
-        public string ClosingReply { get; private set; }
+        public SpokenLine ClosingReply { get; private set; }
 
-        public DialogConversation(DialogScript script, int startLine = 1, int playerIq = 20, IDialogContext ctx = null)
+        public DialogConversation(DialogScript script, int startLine = 1, int? playerIq = null, IDialogContext ctx = null)
         {
             _script = script;
-            PlayerIq = playerIq;
+            _fixedIq = playerIq;
             _ctx = ctx;
 
             // sub_412FD0: a hostile NPC answers with its race-specific insult and the dialog is over.
@@ -117,7 +122,6 @@ namespace Arcanum.Formats.Dialog
         {
             _ctx = ctx;
             _script = script;
-            PlayerIq = 20;
         }
 
         // What the generic greeting is told to leave out for a follower of the one who speaks to it
@@ -140,18 +144,23 @@ namespace Arcanum.Formats.Dialog
         /// the line's own effect string runs, the <c>g:</c> / <c>i:</c> tokens give their generated lines,
         /// the text is the one for the PC's gender and its <c>@name@</c> codes are replaced. A line that
         /// is not in the file gives a single blank, as in the engine.</summary>
-        public static string SayLine(DialogScript script, int line, IDialogContext ctx)
+        public static SpokenLine SayLine(DialogScript script, int line, IDialogContext ctx)
         {
             var state = new DialogConversation(ctx, script);
             state.ShowNode(line, true, false);
-            return state._reply ?? "";
+            return new SpokenLine(state._reply, state._speech);
         }
 
         /// <summary>What the NPC is saying now (<c>@name@</c> codes expanded), or null.</summary>
-        public string NpcText => _reply;
+        public string NpcText => DialogText.ForDisplay(_reply);
+
+        /// <summary>The recording of <see cref="NpcText"/>. A line of the dialog names its own; one made up
+        /// from the generated tables, a rumor or the greeting of a reputation has none, unless the NPC's
+        /// override dialog put its own line in place of the table's (retail 0x416840, 0x418870).</summary>
+        public SpeechId Speech => _speech;
 
         /// <summary>A player option's display text with <c>@name@</c> codes expanded.</summary>
-        public string OptionText(DialogLine option) => DialogText.Expand(option.Text, _ctx);
+        public string OptionText(DialogLine option) => DialogText.ForDisplay(DialogText.Expand(option.Text, _ctx));
 
         /// <summary>The player options available now. Never empty while the conversation goes on: when
         /// every authored option is filtered out a generated goodbye is offered, as the engine does
@@ -378,7 +387,7 @@ namespace Arcanum.Formats.Dialog
             }
             else
             {
-                SetReply(entry.NpcSpeech(_ctx?.PcIsMale ?? true));
+                SetReply(new SpokenLine(DialogText.Expand(entry.NpcSpeech(PcIsMale), _ctx), _script.SpeechOf(entry)));
             }
 
             if (!buildOptions) return;
@@ -608,9 +617,9 @@ namespace Arcanum.Formats.Dialog
                 return Say(_ctx.GeneratedNpcClassLine(num));
             }
 
-            bool Say(string text)
+            bool Say(SpokenLine line)
             {
-                SetReply(text);
+                SetReply(line);
                 return true;
             }
         }
@@ -672,7 +681,7 @@ namespace Arcanum.Formats.Dialog
         }
 
         // The NPC is done; the PC thanks it and carries on.
-        private void Thank(string reply, int action, int value)
+        private void Thank(SpokenLine reply, int action, int value)
         {
             SetReply(reply);
             _options.Clear();
@@ -869,7 +878,7 @@ namespace Arcanum.Formats.Dialog
         {
             _ctx.TryAreaBearing(area, out int rotation, out long leagues);
             int range = (leagues < 2 ? 600 : 700) + 10 * rotation;
-            string text = NpcGeneric(range, range + 9);
+            SpokenLine text = NpcGeneric(range, range + 9);
             Thank(leagues < 2 ? text : Format(text, leagues.ToString()), action, value);
             _ctx.MarkAreaKnown(area);
         }
@@ -908,7 +917,8 @@ namespace Arcanum.Formats.Dialog
                 headline += " ";
             }
 
-            SetReply(headline + NpcGeneric(4300, 4399)); // "Do you want to buy this newspaper?"
+            SpokenLine question = NpcGeneric(4300, 4399) ?? "";
+            SetReply(question.WithText(headline + question.Text)); // "Do you want to buy this newspaper?"
             _options.Clear();
             AddOption(PcGeneric(1, 99) ?? "Yes.", ActAskNewspaperMoney, newspaper, response);
             Response(response, out int a, out int v);
@@ -953,13 +963,17 @@ namespace Arcanum.Formats.Dialog
 
         private string PcGeneric(int lo, int hi) => _ctx?.GeneratedPcLine(lo, hi);
 
-        private string NpcGeneric(int lo, int hi) => _ctx?.GeneratedNpcLine(lo, hi);
+        private SpokenLine NpcGeneric(int lo, int hi) => _ctx?.GeneratedNpcLine(lo, hi);
 
         private int Roll(int lo, int hi) => lo + _random.Next(hi - lo + 1);
 
         private readonly Random _random = new Random();
 
-        private void SetReply(string raw) => _reply = DialogText.Expand(raw ?? "", _ctx);
+        private void SetReply(SpokenLine line)
+        {
+            _reply = line?.Text ?? "";
+            _speech = line?.Speech ?? default;
+        }
 
         private Option AddOption(string text, int action, int value, int extra, DialogLine? source = null)
         {
@@ -973,7 +987,7 @@ namespace Arcanum.Formats.Dialog
         }
 
         // End reason 4: the NPC has the last word, and the conversation is over. Always false, for Pick.
-        private bool EndWithFinalSay(string reply)
+        private bool EndWithFinalSay(SpokenLine reply)
         {
             SetReply(reply);
             return EndOnCurrentReply();
@@ -999,6 +1013,8 @@ namespace Arcanum.Formats.Dialog
 
         private static bool StartsWithToken(string text, char token)
             => text.Length >= 2 && char.ToLowerInvariant(text[0]) == token && text[1] == ':';
+
+        private static SpokenLine Format(SpokenLine line, string arg) => line?.WithText(Format(line.Text, arg));
 
         // C printf with a single %d / %s argument.
         private static string Format(string format, string arg)

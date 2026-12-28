@@ -19,9 +19,6 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public sealed partial class ArcanumSectorDemo
     {
-        /// <summary><c>ai_max_dialog_distance</c> (ai.c:4335): a player speaks from under five tiles.</summary>
-        public const int TalkRange = 5;
-
         private const uint ScriptDeathSpeech = 0x8;       // SF_DEATH_SPEECH
         private const uint ScriptSurrenderSpeech = 0x10;  // SF_SURRENDER_SPEECH
         private const int MindControlDialogScript = 2188; // script.c:334
@@ -51,7 +48,7 @@ namespace Arcanum.Runtime.World
             if (!npc) return;
 
             // ai_surrendered + critter_party_same: the one it gave up to is of the speaker's party.
-            WorldObject danger = HasSurrendered(npc) ? FindSpellObject(npc.FleeingFromOid) : null;
+            WorldObject danger = npc.HasSurrendered ? FindSpellObject(npc.FleeingFromOid) : null;
             if (danger && (danger == _playerObject || FollowerRules.PcLeader(danger, FindNpcLeader) == _playerObject))
             {
                 FleeFrom(npc, _playerObject);
@@ -68,7 +65,7 @@ namespace Arcanum.Runtime.World
         private bool DialogScriptStandsAside(ScriptFile file, WorldObject npc, ref ScriptFile run, ref int scriptNum)
         {
             if (npc.IsDead && (file.Flags & ScriptDeathSpeech) == 0) return true;
-            if (HasSurrendered(npc) && (file.Flags & ScriptSurrenderSpeech) == 0) return true;
+            if (npc.HasSurrendered && (file.Flags & ScriptSurrenderSpeech) == 0) return true;
             if ((npc.SpellFlags & FollowerRules.MindControlled) == 0) return false;
             run = _scriptDb?.Get(MindControlDialogScript);
             scriptNum = MindControlDialogScript;
@@ -78,7 +75,7 @@ namespace Arcanum.Runtime.World
         // ai_flee (ai.c:3953): the danger source becomes the speaker, and the NPC runs.
         private void FleeFrom(WorldObject npc, WorldObject danger)
         {
-            if (npc.TryGetComponent(out NpcCombatant brain)) brain.Flee(danger);
+            if (NpcCombatant.TryGet(npc, out NpcCombatant brain)) brain.Flee(danger);
             else MakeFlee(npc, danger);
         }
 
@@ -100,35 +97,25 @@ namespace Arcanum.Runtime.World
         private void SayGreeting(WorldObject npc)
         {
             string text = GenericGreeting(npc);
-            if (CanTurnToSpeaker(npc))
-            {
-                Vector2Int delta = PlayerTile - npc.Tile;
-                if (delta != Vector2Int.zero) SetRotation(npc, IsoProjection.LocationRot(delta.x, delta.y));
-            }
-
+            TurnToPlayer(npc);
             SayOverHead(npc, text, Color.white);
             LastGreeting = text;
         }
 
-        // dialog_ui_npc_say's own tests (not dead, sub_423300) and the ones anim_goal_rotate adds
-        // (anim.c:13231): the creature is active — critter_is_active, critter.c:569, which a sleeper
-        // passes — and, in a turn-based fight, it is the one whose turn it is.
-        private bool CanTurnToSpeaker(WorldObject npc)
+        // A creature turns to a tile (anim_goal_rotate, anim.c:13231): not one that lies senseless, that waits for its turn
+        // or that has something under way (sub_423300).
+        private void TurnTo(WorldObject npc, Vector2Int tile)
         {
-            if (npc.IsDead || npc.Off || (npc.ObjectFlags & 1u) != 0) return false;
-            if ((npc.SpellFlags & OsfStoned) != 0 || (npc.CritterFlags & (OcfParalyzed | OcfStunned)) != 0) return false;
+            if (!npc || HasGoalUnderWay(npc)) return;
             Critter critter = npc.EnsureCritter();
-            if (critter == null || CombatStats.IsDead(critter) || CombatStats.IsUnconscious(critter)) return false;
-            if (Combat.TurnBasedActive && Combat.Current != critter) return false;
-            return !HasGoalUnderWay(npc);
+            if (!CombatStats.IsActive(critter) || !Combat.IsTurn(critter)) return;
+            Vector2Int delta = tile - LiveTileOf(npc);
+            if (delta != Vector2Int.zero) SetRotation(npc, IsoProjection.LocationRot(delta.x, delta.y));
         }
 
         /// <summary>The last generic greeting an NPC gave ("" when it had nothing to say) — for the
         /// developer's probe.</summary>
-        public string LastGreeting { get; private set; }
-
-        /// <summary>For the developer's probe: forgets the last greeting.</summary>
-        public void ForgetLastGreeting() => LastGreeting = null;
+        public string LastGreeting { get; internal set; }
 
         /// <summary>For the developer's probe: an NPC as the talk goal sees it.</summary>
         public string DescribeGreeting(WorldObject npc)
@@ -146,7 +133,7 @@ namespace Arcanum.Runtime.World
         // sub_423300: a goal that is not a background one is running for the creature.
         private static bool HasGoalUnderWay(WorldObject npc)
         {
-            if (npc.TryGetComponent(out NpcCombatant brain) && brain.isActiveAndEnabled) return true;
+            if (NpcCombatant.TryGet(npc, out NpcCombatant brain) && brain.isActiveAndEnabled) return true;
             if (npc.TryGetComponent(out ScriptedMoveController walk) && walk.IsMoving) return true;
             if (npc.TryGetComponent(out FollowerController follower) && follower.IsMoving) return true;
             return npc.TryGetComponent(out SpriteFrameAnimator animator) && animator.IsPlayingOnce;
@@ -156,9 +143,7 @@ namespace Arcanum.Runtime.World
         /// or has something under way (<c>dialog_ui_npc_say</c>, retail 0x568617).</summary>
         public void TurnToPlayer(WorldObject npc)
         {
-            if (!npc || !_playerObject || !CanTurnToSpeaker(npc)) return;
-            Vector2Int delta = PlayerTile - npc.Tile;
-            if (delta != Vector2Int.zero) SetRotation(npc, IsoProjection.LocationRot(delta.x, delta.y));
+            if (_playerObject) TurnTo(npc, PlayerTile);
         }
 
         /// <summary>The player turns to the one it answers (<c>dialog_ui_pc_say</c>, retail 0x5686C0).</summary>
@@ -175,21 +160,76 @@ namespace Arcanum.Runtime.World
             if (speaker) SayOverHead(speaker, text, Color.white);
         }
 
-        // tb_remove + tb_add: the speaker's earlier line goes, the new one is put up. Nothing is put up
-        // for an empty line.
-        private void SayOverHead(WorldObject speaker, string text, Color color)
+        /// <summary>A line is said aloud, if it has a recording (<c>dialog_ui_speech_start</c>, retail
+        /// 0x5688D0). The recording is chosen by the one it is said to.</summary>
+        private void Speak(SpokenLine line, WorldObject listener)
         {
-            if (_spokenLines.TryGetValue(speaker, out UI.FloatingText earlier) && earlier) earlier.Dismiss();
-            _spokenLines.Remove(speaker);
-            if (string.IsNullOrWhiteSpace(text)) return;
-            UI.FloatingText line = UI.FloatingText.Spawn(speaker.transform.position + Vector3.up * FloatTextHeight, text, color);
+            if (line == null || line.Speech.IsNone) return;
+            _events?.Speech.RaiseSpoken(line.Speech, listener == _playerObject ? PcIsMaleForDialog : NpcIsMaleForDialog(listener));
+        }
+
+        private long _speechSequence;
+
+        private void RemoveSpeech(WorldObject speaker)
+        {
+            if (speaker && _spokenLines.Remove(speaker, out UI.FloatingText line) && line) line.Dismiss();
+        }
+
+        private Material _speechLetters; // destroyed with the world
+
+        private Material SpeechLetters()
+        {
+            if (!_speechLetters) _speechLetters = UI.FloatingText.CreateBubbleMaterial();
+            return _speechLetters;
+        }
+
+        private void ClearSpeech()
+        {
+            foreach (UI.FloatingText line in new List<UI.FloatingText>(_spokenLines.Values))
+            {
+                if (line) line.Dismiss();
+            }
+            _spokenLines.Clear();
+        }
+
+        // tb_remove + tb_add. The eight slots include the permanent conversation line.
+        // Reads the lines of the street and draws one of them behind the loading screen. The first cry of a
+        // paperboy would otherwise do it in the middle of a walk (7-9 ms of one frame).
+        private void WarmSpeech()
+        {
+            if (!_playerObject || !_hud || _gameState == null) return;
+            string text = NewspaperHeadline(_gameState.Newspapers.Current);
+            bool listenerIsMale = NpcIsMaleForDialog(_playerObject);
+            GeneratedDialog lines = ((IDialogHost)this).GeneratedDialog;
+            foreach (bool speakerIsMale in new[] { true, false })
+                text += " " + lines.NpcGeneric(new DialogSpeakers(listenerIsMale, speakerIsMale), 4100, 4199);
+            UI.FloatingText.SpawnBubble(_playerObject.transform, (RectTransform)_hud.transform, DialogText.ForDisplay(text), Color.white, false, SpeechLetters(), _settings).Dismiss();
+        }
+
+        internal UI.FloatingText SayOverHead(WorldObject speaker, string text, Color color, bool permanent = false)
+        {
+            RemoveSpeech(speaker);
+            if (!speaker || string.IsNullOrWhiteSpace(text) || !_hud) return null;
+            if (_spokenLines.Count >= 8)
+            {
+                UI.FloatingText oldest = null;
+                foreach (UI.FloatingText candidate in _spokenLines.Values)
+                {
+                    if (candidate && !candidate.Permanent && (!oldest || candidate.Sequence < oldest.Sequence)) oldest = candidate;
+                }
+                if (!oldest) return null;
+                oldest.Dismiss();
+            }
+
+            var line = UI.FloatingText.SpawnBubble(speaker.transform, (RectTransform)_hud.transform, DialogText.ForDisplay(text), color, permanent, SpeechLetters(), _settings);
+            line.Sequence = ++_speechSequence;
             _spokenLines[speaker] = line;
             line.Destroyed += expired =>
             {
-                // Dismiss destroys at the end of the frame. A replacement may already be visible.
                 if (_spokenLines.TryGetValue(speaker, out UI.FloatingText current) && ReferenceEquals(current, expired))
                     _spokenLines.Remove(speaker);
             };
+            return line;
         }
     }
 }

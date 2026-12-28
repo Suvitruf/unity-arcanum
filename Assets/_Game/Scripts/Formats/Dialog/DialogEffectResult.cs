@@ -33,7 +33,7 @@ namespace Arcanum.Formats.Dialog
 
         /// <summary>A generated NPC reply replacing the current node's speech (an <c>et</c> refusal, or the
         /// "as you wish" acknowledging a service order). Null = none.</summary>
-        public string NpcReply;
+        public SpokenLine NpcReply;
 
         /// <summary>With a refusal <see cref="NpcReply"/>: the text of the single generated PC option shown
         /// under it (gd 600–699); it leads to the refused option's authored target (engine copies

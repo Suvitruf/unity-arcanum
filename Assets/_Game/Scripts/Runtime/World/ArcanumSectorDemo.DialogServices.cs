@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Arcanum.Formats.Dialog;
 using Arcanum.Formats.Objects;
 using Arcanum.Formats.Text;
@@ -15,32 +14,22 @@ namespace Arcanum.Runtime.World
     {
         private const int LeagueTiles = 3168; // dialog.c: location_dist / 3168
 
-        private GeneratedDialog _generatedDialog;
-        private MesFile _skillNamesMes;                 // mes/skill.mes — names at 0..15 (basic, then tech)
-        private bool _skillNamesLoaded;
-        private readonly Dictionary<string, MesFile> _rumorTables = new Dictionary<string, MesFile>();
-        private readonly Dictionary<int, DialogScript> _overrideDialogs = new Dictionary<int, DialogScript>();
+        GeneratedDialog IDialogHost.GeneratedDialog => _texts.Generated;
 
-        GeneratedDialog IDialogHost.GeneratedDialog
-            => _generatedDialog ??= new GeneratedDialog(name => LoadMesIfExists(GeneratedDialog.TablePath(name)));
-
-        private bool PcIsMaleForDialog => !_playerObject || ((_playerObject.ArtId >> 27) & 1) == 1;
+        private bool PcIsMaleForDialog => !_hero.IsFemale;
+        bool? IDialogHost.PlayerIsMale => PcIsMaleForDialog;
 
         // dialog_copy_npc_override_msg (0x418870): the male text for a male PC, else the female text as-is.
-        string IDialogHost.NpcOverrideLine(NpcCharacter npc, int line)
+        SpokenLine IDialogHost.NpcOverrideLine(NpcCharacter npc, int line)
             => NpcOverrideLine(npc?.Body, line, PcIsMaleForDialog);
 
-        private string NpcOverrideLine(WorldObject body, int line, bool listenerIsMale)
+        private SpokenLine NpcOverrideLine(WorldObject body, int line, bool listenerIsMale)
         {
             if (!body || body.DialogOverrideNum <= 0) return null;
-            if (!_overrideDialogs.TryGetValue(body.DialogOverrideNum, out DialogScript dlg))
-            {
-                dlg = DialogLocator.Load(_vfs, body.DialogOverrideNum);
-                _overrideDialogs[body.DialogOverrideNum] = dlg;
-            }
+            DialogScript dlg = DialogLocator.Load(_vfs, body.DialogOverrideNum);
 
             if (dlg == null || !dlg.TryGet(line, out DialogLine entry)) return null;
-            return (listenerIsMale ? entry.Text : entry.Text2) ?? "";
+            return new SpokenLine(listenerIsMale ? entry.Text : entry.Text2, dlg.SpeechOf(entry));
         }
 
         // Sub-dialogs with a runtime system behind them.
@@ -68,28 +57,18 @@ namespace Arcanum.Runtime.World
         {
             Critter pc = _playerObject ? _playerObject.EnsureCritter() : null;
             if (pc == null || npc == null || !npc.Body || amount <= 0) return false;
-            WorldObject source = EnsureGoldPurse(pc);
-            return source && TransferSkillGold(pc, npc, source, amount);
+            WorldObject source = _packs.PurseOf(pc);
+            return source && _packs.TransferGold(npc, source, amount);
         }
 
         bool IDialogHost.IsNpcHostileToPc(NpcCharacter npc)
             => npc?.Body && _playerObject && AiKos.Check(npc.Body, _playerObject, this) != KosReason.No;
 
-        bool IDialogHost.HasNpcSurrendered(NpcCharacter npc) => npc?.Body && HasSurrendered(npc.Body);
+        bool IDialogHost.HasNpcSurrendered(NpcCharacter npc) => npc?.Body && npc.Body.HasSurrendered;
 
         bool IDialogHost.PcHasBadAssociates() => _playerObject && HasBadAssociates(_playerObject);
 
-        // skill.c: basic skill names at mes/skill.mes keys 0–11, tech skill names at 12–15.
-        string IDialogHost.SkillName(int skill)
-        {
-            if (!_skillNamesLoaded)
-            {
-                _skillNamesMes = LoadMesIfExists("mes/skill.mes");
-                _skillNamesLoaded = true;
-            }
-
-            return _skillNamesMes?.Get(skill);
-        }
+        string IDialogHost.SkillName(int skill) => _texts.File(GameTexts.SkillFile)?.Get(skill);
 
         // rumor_copy_interaction_str (0x4C5700): mes/game_rd_npc_<npc>2<pc>.mes, the NPC's social-class
         // variant (class + 20 × rumor + 1) first, then the default (20 × rumor + 1).
@@ -100,21 +79,15 @@ namespace Arcanum.Runtime.World
                 ? body.StatBase[26] == 1
                 : ((body.ArtId >> 27) & 1) == 1);
             string name = "game_rd_npc_" + (npcMale ? "m" : "f") + "2" + (PcIsMaleForDialog ? "m" : "f");
-            if (!_rumorTables.TryGetValue(name, out MesFile mes))
-            {
-                mes = LoadMesIfExists("mes/" + name + ".mes");
-                _rumorTables[name] = mes;
-            }
-
-            if (mes == null) return "";
+            if (!(_texts.File("mes/" + name + ".mes") is MesFile mes)) return "";
             int socialClass = body ? body.SocialClass : 0;
             return mes.Get(socialClass + 20 * rumor + 1) ?? mes.Get(20 * rumor + 1) ?? "";
         }
 
-        Formats.Quest.QuestLog IDialogHost.QuestLog => _questLog;
+        Formats.Quest.QuestLog IDialogHost.QuestLog => _tables.Quests;
 
         string IDialogHost.AreaName(int area)
-            => EnsureGameAreas() != null && _gameAreas.TryGet(area, out Area a) ? a.Name : null;
+            => _areas.TryGet(area, out Area a) ? a.Name : null;
 
         // dialog_give_directions / dialog_mark_area: location_rot + location_dist / 3168 from the NPC's own
         // location to the area's.
@@ -122,44 +95,11 @@ namespace Arcanum.Runtime.World
         {
             rotation = 0;
             leagues = 0;
-            if (!(npc?.Body) || EnsureGameAreas() == null || !_gameAreas.TryGet(area, out Area a)) return false;
-            (int x, int y) = GetLocation(npc.Body);
-            rotation = LocationMath.Rotation(x, y, a.TileX, a.TileY);
-            leagues = LocationMath.Distance(x, y, a.TileX, a.TileY) / LeagueTiles;
+            if (!(npc?.Body) || !_areas.TryGet(area, out Area a)) return false;
+            UnityEngine.Vector2Int here = GlobalTileOf(npc.Body);
+            rotation = LocationMath.Rotation(here.x, here.y, a.TileX, a.TileY);
+            leagues = LocationMath.Distance(here.x, here.y, a.TileX, a.TileY) / LeagueTiles;
             return true;
-        }
-
-        // ---- NPC item services (dialog `ii` / `ri` → inven_ui modes 5 / 6) ----
-
-        /// <summary>Engine <c>item_perform_identify_service</c> (0x467440): the item becomes identified and
-        /// the PC pays the NPC. Nothing is rolled — the NPC needs no spell or skill.</summary>
-        public void NpcIdentifyItem(WorldObject npc, WorldObject item, int cost)
-        {
-            if (!npc || !item) return;
-            item.ItemFlags |= 0x1; // OIF_IDENTIFIED
-            PayNpcForService(npc, cost);
-            RefreshSkillItem(item);
-        }
-
-        /// <summary>Engine <c>skill_perform_repair_service</c> (0x4C8E60): a FORCED Repair invocation by the
-        /// NPC on the item — it always works, by <c>effectiveness × max hp / 100</c> (so a poor
-        /// repairer may need several paid passes), and still costs the item maximum hit points unless
-        /// the NPC is a Master (10 / 5 / 1 % by training; 5 % for mending a broken item) — then the PC
-        /// pays.</summary>
-        public void NpcRepairItem(WorldObject npc, WorldObject item, int cost)
-        {
-            if (!npc || !item) return;
-            SkillActions.Invoke(npc.EnsureCritter(), item, null, SkillRepair, 0, CreateSkillEnvironment(),
-                _skillRandom, forced: true);
-            PayNpcForService(npc, cost);
-            RefreshSkillItem(item);
-        }
-
-        private void PayNpcForService(WorldObject npc, int cost)
-        {
-            Critter pc = _playerObject ? _playerObject.EnsureCritter() : null;
-            if (pc == null || cost <= 0 || !(npc.EnsureCritter() is NpcCharacter payee)) return;
-            if (PayGold(pc, payee, cost) == 0) pc.Gold -= cost;
         }
 
         // ---- newspapers (newspaper.c + the dialog `p:` sub-dialog) ----
@@ -177,7 +117,7 @@ namespace Arcanum.Runtime.World
             if (!paper) return;
             paper.WrittenStartLine = newspaper;
             // Made where the player stands and handed over: one the pack has no room for lies there.
-            if (!InsertCreatedItem(paper, _playerObject) && paper && (paper.ObjectFlags & 1u) == 0)
+            if (!_packs.Insert(paper, _playerObject) && paper && (paper.ObjectFlags & 1u) == 0)
                 NotifyItemDropped(paper, LiveTileOf(_playerObject));
         }
 
@@ -213,7 +153,7 @@ namespace Arcanum.Runtime.World
             if (flag == 0 || !user) return null;
             WorldObject item = FirstGenericItem(user, flag);
             if (!item && user.SubstituteInventoryOid != null)
-                item = FirstGenericItem(_worldState?.ByOid(user.SubstituteInventoryOid), flag);
+                item = FirstGenericItem(_map.State?.ByOid(user.SubstituteInventoryOid), flag);
             return item;
         }
 
@@ -241,7 +181,7 @@ namespace Arcanum.Runtime.World
                     if (source && (source.CritterFlags & (WorldObject.OcfMechanical | OcfUndead)) != 0) return UseSkillBadTarget;
                     return UseSkillOk;
                 case SkillRepair:
-                    return target && IsItem(target.Type) ? UseSkillOk : UseSkillBadTarget;
+                    return target && Interaction.IsItemType(target.Type) ? UseSkillOk : UseSkillBadTarget;
                 case SkillPickLocks:
                     if (item)
                     {
@@ -301,17 +241,10 @@ namespace Arcanum.Runtime.World
             int reputation = ReputationRules.PickGreeting(ReputationRules.Table, pc.Story.Reputations,
                 body.Origin, body.Faction, ReputationRules.EffectiveReaction(npc, pc), _skillRandom);
             if (reputation == 0) return null;
-            string path = ReputationRules.GreetingTable(NpcIsMaleForDialog(body), PcIsMaleForDialog);
-            if (!_rumorTables.TryGetValue(path, out MesFile mes))
-            {
-                mes = LoadMesIfExists(path);
-                _rumorTables[path] = mes;
-            }
-
-            return mes?.Get(reputation);
+            return _texts.File(ReputationRules.GreetingTable(NpcIsMaleForDialog(body), PcIsMaleForDialog))?.Get(reputation);
         }
 
-        int IDialogHost.PcBackground => _playerBackground != null ? _playerBackground.Index : 0;
+        int IDialogHost.PcBackground => _hero.BackgroundNumber;
 
         // ---- party gold (dialog.c `$$` test 0x415335 / action 0x415CC6) ----
 
@@ -333,39 +266,30 @@ namespace Arcanum.Runtime.World
         {
             Critter pc = _playerObject ? _playerObject.EnsureCritter() : null;
             if (pc == null || npc == null || !npc.Body || amount <= 0) return false;
-            int remaining = amount - PayGold(pc, npc, amount);
+            int remaining = amount - _packs.Pay(pc, npc, amount);
             if (remaining > 0)
                 foreach (WorldObject follower in DirectFollowersOf(_playerObject))
                 {
                     if (remaining <= 0) break;
-                    if (follower && follower.EnsureCritter() is Critter payer) remaining -= PayGold(payer, npc, remaining);
+                    if (follower && follower.EnsureCritter() is Critter payer) remaining -= _packs.Pay(payer, npc, remaining);
                 }
 
             return true;
         }
 
-        // Moves up to `amount` gold from one critter to another; returns what was moved.
-        private int PayGold(Critter from, Critter to, int amount)
-        {
-            int pay = System.Math.Min(from.Gold, amount);
-            if (pay <= 0) return 0;
-            WorldObject source = EnsureGoldPurse(from);
-            return source && TransferSkillGold(from, to, source, pay) ? pay : 0;
-        }
-
         // ---- ai_can_speak (ai.c 0x4AD800) ----
 
-        private const int SpeakOk = 0, SpeakDead = 1, SpeakCombat = 2, SpeakCannot = 5, SpeakSleepUnconscious = 6;
-        private const int OcfStunned = 0x20, OcfParalyzed = 0x40, OcfSleeping = 0x1000, OcfMute = 0x2000;
+        private const int SpeakOk = 0, SpeakDead = 1, SpeakCombat = 2, SpeakEngaged = 3, SpeakCannot = 5, SpeakSleepUnconscious = 6;
+        private const int OcfStunned = 0x20, OcfParalyzed = 0x40, OcfMute = 0x2000;
+        internal const int OcfSleeping = 0x1000;
         private const uint OsfStoned = 0x10000, OsfSpokenWithDead = 0x02000000;
         private const int SpellCreateUndead = 58;
 
         /// <summary>Engine <c>ai_can_speak</c>: 0 = the NPC can talk; otherwise why not (1 dead, 2 fighting
-        /// or fleeing, 5 cannot — off, mute, paralyzed, stunned, stoned, a raised corpse — 6 asleep or
+        /// or fleeing, 3 busy with a blow, a fall or a spell, 5 cannot — off, mute, paralyzed, stunned, stoned, a raised corpse — 6 asleep or
         /// unconscious). No caller tells the reasons apart: a refused NPC simply says nothing. The
         /// order matters — a dead NPC that was spoken-with-dead skips every later check.
-        /// <para>Not modelled: the animation-interrupt refusal (3) and the "talking to another PC"
-        /// refusal (4, multiplayer).</para></summary>
+        /// <para>Not modelled: the "talking to another PC" refusal (4, multiplayer).</para></summary>
         public int AiCanSpeak(WorldObject npc, bool skipBusyChecks)
         {
             if (!npc || npc.Off || (npc.ObjectFlags & 1u) != 0) return SpeakCannot;
@@ -380,9 +304,11 @@ namespace Arcanum.Runtime.World
 
             Critter critter = npc.EnsureCritter();
             if (critter != null && (flags & OcfUndead) == 0 && critter.Stats.Fatigue <= 0) return SpeakSleepUnconscious;
-            // ai_danger_source: a combat focus or a flee target.
-            if (!skipBusyChecks && npc.GetComponent<NpcCombatant>()) return SpeakCombat;
-            return SpeakOk;
+            if (skipBusyChecks) return SpeakOk;
+            if (AiKos.IsAtOdds(npc)) return SpeakCombat;
+            // A talk that has begun goes on: whether a reply given meanwhile ends it in the original is not known.
+            bool isEngaged = npc != _dialogWith && (_casts.IsCasting(critter) || (npc.TryGetComponent(out SpriteFrameAnimator animator) && animator.IsEngaged));
+            return isEngaged ? SpeakEngaged : SpeakOk;
         }
 
         // magictech_is_under_influence_of: a maintained run of that spell holds the object as a target.
@@ -403,7 +329,7 @@ namespace Arcanum.Runtime.World
         bool IDialogHost.CanNpcSpeak(NpcCharacter npc, bool skipBusyChecks)
             => npc?.Body && AiCanSpeak(npc.Body, skipBusyChecks) == SpeakOk;
 
-        string IDialogHost.SpellName(int spell) => FindSpell(spell)?.Name;
+        string IDialogHost.SpellName(int spell) => _tables.FindSpell(spell)?.Name;
 
         // dialog_use_spell: a magictech invocation from the NPC at the PC; MAGICTECH_INVOCATION_FREE when the
         // NPC is not in a party.

@@ -10,6 +10,24 @@ namespace Arcanum.Formats.Dialog
     /// </summary>
     public static class DialogText
     {
+        // Keep byte-valued strings for script matching and bitmap glyph indices. Convert only
+        // display text, including generated .mes strings, for Unicode renderers.
+        private const string WindowsPunctuation = "\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f"
+            + "\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178";
+
+        public static string ForDisplay(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            char[] chars = null;
+            for (int i = 0; i < text.Length; ++i)
+            {
+                int index = text[i] - 0x80;
+                if ((uint)index >= WindowsPunctuation.Length) continue;
+                (chars ??= text.ToCharArray())[i] = WindowsPunctuation[index];
+            }
+            return chars == null ? text : new string(chars);
+        }
+
         public static string Expand(string raw, IDialogContext ctx) => Expand(raw, ctx?.PcName, ctx?.NpcName);
 
         public static string Expand(string raw, string listener, string speaker)

@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.IO;
+using Arcanum.Formats.Database;
 using Arcanum.Formats.Dialog;
 using Arcanum.Formats.Text;
 using NUnit.Framework;
@@ -24,6 +26,58 @@ namespace Arcanum.Formats.Tests
             "{6}{Goodbye.}{}{1}{}{0}{}\n";
 
         private static DialogScript Parse() => DlgReader.Read(Latin1(Dlg));
+
+        [Test]
+        public void NewNodesUseCurrentIntelligenceAndGender()
+        {
+            var ctx = new Ctx { Male = true };
+            DialogScript script = DlgReader.Read(Latin1("{1}{Hi}{}{}{}{0}{}{2}{Next}{}{5}{}{3}{}"
+                + "{3}{Sir}{Madam}{}{}{0}{}{4}{Smart}{}{5}{}{0}{}{5}{Dull}{0}{-4}{}{0}{}"));
+            var conversation = new DialogConversation(script, ctx: ctx);
+            ctx.Intelligence = 3;
+            ctx.Male = false;
+            conversation.Pick(conversation.Options()[0]);
+            Assert.AreEqual("Madam", conversation.NpcText);
+            Assert.AreEqual(5, conversation.Options()[0].Num);
+        }
+
+        [Test]
+        public void WindowsPunctuationOnlyChangesAtDisplayTime()
+        {
+            var script = DlgReader.Read(Latin1("{1}{Don\u0092t\u0085}{}{}{}{0}{}{2}{\u0093Yes\u0094}{}{1}{}{0}{}"));
+            var conversation = new DialogConversation(script);
+            Assert.AreEqual("Don\u2019t\u2026", conversation.NpcText);
+            Assert.AreEqual("\u201cYes\u201d", conversation.OptionText(conversation.Options()[0]));
+            Assert.AreEqual("\u0093Yes\u0094", conversation.Options()[0].Text);
+        }
+
+        [Test]
+        public void DialogCacheEvictsLeastRecentAndResetsOnMount()
+        {
+            string root = Path.Combine(Path.GetTempPath(), System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                string folder = Directory.CreateDirectory(Path.Combine(root, "dlg")).FullName;
+                for (int i = 1; i <= 12; ++i)
+                    File.WriteAllBytes(Path.Combine(folder, $"{i:D5}sample.dlg"), Latin1(i == 12 ? "// empty" : Dlg));
+                using var vfs = new DatVirtualFileSystem();
+                vfs.MountDirectory(root);
+                var first = DialogLocator.Load(vfs, 1);
+                var second = DialogLocator.Load(vfs, 2);
+                for (int i = 3; i <= 10; ++i) Assert.NotNull(DialogLocator.Load(vfs, i));
+                Assert.AreSame(first, DialogLocator.Load(vfs, 1));
+                Assert.NotNull(DialogLocator.Load(vfs, 11));
+                Assert.AreSame(first, DialogLocator.Load(vfs, 1));
+                Assert.AreNotSame(second, DialogLocator.Load(vfs, 2));
+                Assert.IsNull(DialogLocator.Load(vfs, 12));
+                vfs.MountDirectory(root);
+                Assert.AreNotSame(first, DialogLocator.Load(vfs, 1));
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
 
         [Test]
         public void IqDecidesNpcVsOption()
@@ -324,9 +378,9 @@ namespace Arcanum.Formats.Tests
             DialogScript script = DlgReader.Read(Latin1(
                 "{5}{Well met, sir @pcname@.}{Well met, madam @pcname@.}{}{}{}{$$ 3}\n"));
             var ctx = new Ctx { Male = false };
-            Assert.That(DialogConversation.SayLine(script, 5, ctx), Is.EqualTo("Well met, madam Hero."));
+            Assert.That(DialogConversation.SayLine(script, 5, ctx).Text, Is.EqualTo("Well met, madam Hero."));
             Assert.That(ctx.Gold, Is.EqualTo(3));
-            Assert.That(DialogConversation.SayLine(script, 77, ctx), Is.EqualTo(" ")); // a missing line
+            Assert.That(DialogConversation.SayLine(script, 77, ctx).Text, Is.EqualTo(" ")); // a missing line
         }
 
         [Test]
@@ -507,7 +561,7 @@ namespace Arcanum.Formats.Tests
             foreach (string code in new[] { "jo", "uw" })
             {
                 DialogEffectResult result = DialogScriptEvaluator.RunEffect($"{code} 1 30", ctx);
-                Assert.AreEqual($"npc {range}-{range + 99}", result.NpcReply);
+                Assert.AreEqual($"npc {range}-{range + 99}", result.NpcReply.Text);
                 Assert.AreEqual("pc 600-699", result.ReturnOptionText);
                 Assert.AreEqual(-1, result.ContinueAtLine);
             }
@@ -661,7 +715,7 @@ namespace Arcanum.Formats.Tests
             public bool IsNpcWaiting => Waiting;
             public bool RumorQuelled(int id) => Quelled;
 
-            public int Intelligence => 20;
+            public int Intelligence { get; set; } = 20;
             public int Charisma => 10;
             public int Perception => 10;
             public int Level => 1;
@@ -757,7 +811,7 @@ namespace Arcanum.Formats.Tests
             public void SetNpcOrigin(int origin) => Origin = origin;
             public void EnqueueNewspaper(int num, bool priority) => Papers.Add((num, priority));
             public int SkillTraining(int skill) => Training;
-            public string GeneratedNpcLine(int lo, int hi) => $"npc {lo}-{hi}";
+            public SpokenLine GeneratedNpcLine(int lo, int hi) => $"npc {lo}-{hi}";
             public string GeneratedPcLine(int lo, int hi) => lo == 400 ? "Bye now." : $"pc {lo}-{hi}";
         }
     }

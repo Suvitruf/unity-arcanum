@@ -13,7 +13,7 @@ namespace Arcanum.Formats.Dialog
         public readonly string Text;   // text1: NPC speech (male-PC variant) OR the player-option text
         public readonly string Text2;  // text2: NPC speech female-PC variant, OR a player-option gender gate
         public readonly int Iq;        // intelligence gate: >0 = minimum, <0 = maximum |iq|, 0 = an NPC line
-        public readonly string Test;   // script condition (empty = always available)
+        public readonly string Test;   // an option's script condition (empty = always available), or the number of an NPC line's recording (SpeechId)
         public readonly int Target;    // line to go to when chosen (0 = end of conversation)
         public readonly string Effect; // script action run when chosen (empty = none)
         /// <summary>The response token this line's display text was generated from (<c>b:</c> barter, …), or

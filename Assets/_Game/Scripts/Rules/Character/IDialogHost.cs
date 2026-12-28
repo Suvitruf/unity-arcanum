@@ -69,6 +69,12 @@ namespace Arcanum.Runtime.Character
         /// <c>critter_follow</c>): clears wait/jilted and re-follows.</summary>
         void UnwaitNpc(NpcCharacter npc, bool force);
 
+        /// <summary>The NPC follows at wider ranges (engine <c>critter_spread_out</c>).</summary>
+        void SpreadOutNpc(NpcCharacter npc)
+        {
+            if (npc?.Body) npc.Body.NpcFlags |= WorldObject.OnfAiSpreadOut;
+        }
+
         /// <summary>A random NPC line from a gd_npc generic range (engine
         /// <c>dialog_copy_npc_generic_msg</c>), or null when no table is loaded.</summary>
         string NpcGenericLine(NpcCharacter npc, int lo, int hi);
@@ -76,11 +82,12 @@ namespace Arcanum.Runtime.Character
         // ---- Generated dialog + sub-dialogs (see IDialogContext) ----
 
         /// <summary>The engine's 32 generated-dialog tables, or null when the host has none loaded.</summary>
+        bool? PlayerIsMale => null;
         Formats.Dialog.GeneratedDialog GeneratedDialog => null;
         /// <summary>A line of the NPC's <c>SAP_DIALOG_OVERRIDE</c> dialog (engine
         /// <c>dialog_copy_npc_override_msg</c>), gender variant already chosen; null when the NPC has no
         /// override dialog or it lacks that line.</summary>
-        string NpcOverrideLine(NpcCharacter npc, int line) => null;
+        Formats.Dialog.SpokenLine NpcOverrideLine(NpcCharacter npc, int line) => null;
         /// <summary>Which engine sub-dialogs have a runtime system behind them.</summary>
         bool SupportsDialogService(Formats.Dialog.DialogService service) => false;
         /// <summary>Move gold from the PC to the NPC (engine <c>item_gold_transfer</c>). False when the

@@ -17,6 +17,9 @@ namespace Arcanum.Runtime.UI
     /// and one more line.</summary>
     public enum HudMessageBody { Whole, UnderHeader, UnderSecondLine }
 
+    /// <summary>The inks of the large line: Morph15 in white, blue, orange (intgame.c:985-998).</summary>
+    public enum HudTint { White, Blue, Orange }
+
     /// <summary>One message for the message window, already put into words: the engine keeps the kind,
     /// a string and two numbers and looks the names up as it draws (<c>intgame_message_draw</c>,
     /// 0x5529C0); here the sender does the looking up, since the tables are the world's.</summary>
@@ -33,12 +36,16 @@ namespace Arcanum.Runtime.UI
         public int IconArt;
 
         public string Header;       // the large line (Morph15, white)
+        public HudTint HeaderTint;
         public string HeaderRight;  // small, at the right end of the header's row
         public bool IsHeaderRightRed;
         public string Second;       // the row under the header, left
         public string SecondRight;  // … and right
         public bool IsSecondRed;
         public string Third;        // one more row (the level message's character points)
+        public string ThirdRight;   // … and right (an item's charges)
+        public string Fourth;       // the last row, red: an item's weight
+        public string FourthRight;  // … and its condition
         public string Body;         // the wrapped text
         public HudMessageBody BodyPlace = HudMessageBody.UnderHeader;
 
@@ -62,6 +69,11 @@ namespace Arcanum.Runtime.UI
         /// schematic.</summary>
         public static HudMessage Titled(UiMessageKind kind, string header, string body, int iconArt = 0)
             => new HudMessage { Kind = kind, Text = body ?? "", Header = header, Body = body, IconArt = iconArt };
+
+        /// <summary>What the message says, row by row, without the empty ones.</summary>
+        public string[] Rows()
+            => Array.FindAll(new[] { Header, HeaderRight, Second, SecondRight, Third, ThirdRight, Fourth, FourthRight, Body },
+                row => !string.IsNullOrEmpty(row));
 
         /// <summary>Cuts the text as the history does (<c>strncpy</c> into 200 bytes, intgame.c:5466)
         /// and lays it out again.</summary>

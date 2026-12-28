@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Arcanum.Formats.Database;
 
 namespace Arcanum.Formats.Dialog
@@ -10,11 +12,43 @@ namespace Arcanum.Formats.Dialog
     /// </summary>
     public static class DialogLocator
     {
+        // dialog_load keeps ten files. A mounted module owns its cache for the lifetime of the VFS.
+        private const int Capacity = 10;
+        private static readonly ConditionalWeakTable<DatVirtualFileSystem, Cache> Caches = new ConditionalWeakTable<DatVirtualFileSystem, Cache>();
+
+        private sealed class Cache
+        {
+            internal int Version;
+            internal readonly List<(int Number, DialogScript Script)> Recent = new List<(int, DialogScript)>(Capacity);
+        }
+
         /// <summary>Loads and parses the dialog for a number (e.g. 19 → <c>dlg/00019*.dlg</c>), or null if absent.</summary>
         public static DialogScript Load(DatVirtualFileSystem vfs, int dialogNum)
         {
+            if (vfs == null || dialogNum <= 0) return null;
+            var cache = Caches.GetOrCreateValue(vfs);
+            if (cache.Version != vfs.MountVersion)
+            {
+                cache.Recent.Clear();
+                cache.Version = vfs.MountVersion;
+            }
+            for (int i = 0; i < cache.Recent.Count; i++)
+            {
+                var hit = cache.Recent[i];
+                if (hit.Number != dialogNum) continue;
+                cache.Recent.RemoveAt(i);
+                cache.Recent.Add(hit);
+                return hit.Script;
+            }
+
             string path = FindPath(vfs, dialogNum);
-            return path == null ? null : RetailDialogCorrections.Read(dialogNum, vfs.ReadAllBytes(path));
+            if (path == null) return null;
+            DialogScript script = RetailDialogCorrections.Read(dialogNum, vfs.ReadAllBytes(path));
+            if (script.LineNumbers.Count == 0) return null;
+            script.Number = dialogNum;
+            if (cache.Recent.Count == Capacity) cache.Recent.RemoveAt(0);
+            cache.Recent.Add((dialogNum, script));
+            return script;
         }
 
         /// <summary>The <c>.dlg</c> path whose filename begins with the 5-digit dialog number, or null.</summary>
