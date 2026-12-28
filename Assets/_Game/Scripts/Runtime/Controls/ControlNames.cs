@@ -22,6 +22,8 @@ namespace Arcanum.Runtime.Controls
             GameAction.ToggleCombatMode,
             GameAction.EndTurn,
             GameAction.RecenterCamera,
+            GameAction.ZoomIn,
+            GameAction.ZoomOut,
             GameAction.QuickSave,
             GameAction.QuickLoad,
             GameAction.Rest,
@@ -55,6 +57,8 @@ namespace Arcanum.Runtime.Controls
                 case GameAction.ToggleCombatMode: return "Turn-based mode";
                 case GameAction.EndTurn: return "End turn";
                 case GameAction.RecenterCamera: return "Centre on party";
+                case GameAction.ZoomIn: return "Zoom in";
+                case GameAction.ZoomOut: return "Zoom out";
                 case GameAction.QuickSave: return "Quick save";
                 case GameAction.QuickLoad: return "Quick load";
                 case GameAction.Rest: return "Sleep / wait";
