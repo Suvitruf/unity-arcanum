@@ -141,6 +141,16 @@ namespace Arcanum.Runtime.Controls
             }
         }
 
+        /// <summary>The steps come from a swipe on a trackpad, not from a wheel (<see cref="ScrollNotches.IsSwipe"/>).</summary>
+        public bool IsSwipe
+        {
+            get
+            {
+                Sync();
+                return _notches.IsSwipe;
+            }
+        }
+
         /// <summary>The view-panning direction held this frame, each axis in [-1, 1], y up: the arrow
         /// keys and W A S D on a keyboard.</summary>
         public Vector2 Pan

@@ -35,6 +35,19 @@ namespace Arcanum.Formats.Tests
             => Assert.AreEqual(4, Turn(new ScrollNotches(), 0f, 0.2f, 0.1f, 0.1f, 0.1f, 0.1f));
 
         [Test]
+        public void ASwipeStaysOneWhereItTurnsByAWholeNotch()
+        {
+            var notches = new ScrollNotches();
+            foreach (float turned in new[] { 0.25f, 0.6f, 1f, 2f, 1f, 3f })
+            {
+                notches.Take(turned, 0f);
+                Assert.IsTrue(notches.IsSwipe, $"{turned}");
+            }
+            notches.Take(1f, 1f);
+            Assert.IsFalse(notches.IsSwipe, "a notch of a wheel after a pause");
+        }
+
+        [Test]
         public void TheOtherDirectionBeginsAnew()
         {
             var notches = new ScrollNotches();

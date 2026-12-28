@@ -112,7 +112,7 @@ namespace Arcanum.Runtime.World
             {
                 int steps = _input.ScrollSteps;
                 if (steps != 0 && Controls.PointerUi.IsOverUi(_input)) steps = 0; // there the wheel is for the interface
-                if (steps != 0 && _input.Scroll != Mathf.Round(_input.Scroll)) steps = StepOfSwipe(steps);
+                if (steps != 0 && _input.IsSwipe) steps = StepOfSwipe(steps);
                 if (_keys.Down(Controls.GameAction.ZoomIn)) steps++;
                 if (_keys.Down(Controls.GameAction.ZoomOut)) steps--;
                 if (steps != 0 && IsZoomEnabled) Zoom(steps);

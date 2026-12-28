@@ -160,6 +160,7 @@ if (_input.Down(PointerButton.Primary) && !PointerUi.IsOverUi(_input))
 | Is the pointer over the interface? | `PointerUi.IsOverUi(input)` | what the UI event system reports |
 | How far did the wheel turn? | `Scroll` | notches this frame; positive is away from the player |
 | How many whole steps is that? | `ScrollSteps` | for what moves in steps (a zoom level, a row): one per notch of a wheel, and as many for a swipe on a trackpad, which arrives as small fractions over many frames |
+| Was it a swipe or a wheel? | `IsSwipe` | true for the whole movement once something in it was not a whole notch; the world view zoom goes one level at a time then |
 | Which way is the view being pushed? | `Pan` | the arrow keys and W A S D, each axis from -1 to 1 |
 | A key that is not an action | `KeyDown` / `KeyHeld` / `KeyUp`, `KeyDownOrRepeat` | the key, named by `KeyCode` |
 | What was typed? | `Text` | printable characters only; Backspace and Enter are keys |

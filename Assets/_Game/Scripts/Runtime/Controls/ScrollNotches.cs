@@ -25,6 +25,10 @@ namespace Arcanum.Runtime.Controls
         private int _given;
         private float _last = float.NegativeInfinity;
 
+        /// <summary>The movement is a swipe on a trackpad and no wheel: something in it was not a whole notch. A swipe
+        /// turns by a whole one as well now and then (20 points in a frame on a Mac), so one frame does not tell.</summary>
+        public bool IsSwipe { get; private set; }
+
         /// <summary>The steps due for what the wheel turned in this frame, positive away from the player.</summary>
         public int Take(float notches, float time)
         {
@@ -33,7 +37,9 @@ namespace Arcanum.Runtime.Controls
             {
                 _turned = 0f;
                 _given = 0;
+                IsSwipe = false;
             }
+            IsSwipe |= notches != Mathf.Round(notches);
             _last = time;
             _turned += notches;
             int due = Mathf.Max(_given, Mathf.CeilToInt(Mathf.Abs(_turned) - Tremble));
