@@ -13,7 +13,7 @@ namespace Arcanum.Runtime.UI
     /// Title, Single Player, character picker and in-game menus share the five button positions
     /// in mainmenu_ui.c. Labels and backing art change with the active menu.
     /// Options swaps to a settings page (audio volumes in PlayerPrefs, the gameplay toggles of the save
-    /// profile), and its Controls button to the key list (<see cref="ControlsPage"/>). Opened by ESC through
+    /// profile), its Controls button to the key list (<see cref="ControlsPage"/>) and its Display button to the window size (<see cref="DisplayPage"/>). Opened by ESC through
     /// the <see cref="WindowsManager"/> when no other window is up. See <c>MainMenuBuilder</c>.
     /// </summary>
     public sealed class MainMenuWindow : BaseWindow
@@ -46,6 +46,10 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private ControlsPage _controlsPage;
         [SerializeField] private Button _controlsBtn;
         [SerializeField] private Button _controlsBackBtn;
+        [Tooltip("The window size and fullscreen choice, reached from the Options page.")]
+        [SerializeField] private DisplayPage _displayPage;
+        [SerializeField] private Button _displayBtn;
+        [SerializeField] private Button _displayBackBtn;
         [SerializeField] private TMP_Text _statusText;              // "Game saved." feedback line
 
         [Inject(true)] private DatVirtualFileSystem _vfs;
@@ -76,6 +80,12 @@ namespace Arcanum.Runtime.UI
             if (_optionsBackBtn != null) _optionsBackBtn.onClick.AddListener(() => ShowPage(Page.Main));
             if (_controlsBtn != null) _controlsBtn.onClick.AddListener(() => ShowPage(Page.Controls));
             if (_controlsBackBtn != null) _controlsBackBtn.onClick.AddListener(() => ShowPage(Page.Options));
+            if (_displayBtn != null)
+            {
+                _displayBtn.gameObject.SetActive(DisplaySettings.Supported);
+                _displayBtn.onClick.AddListener(() => ShowPage(Page.Display));
+            }
+            if (_displayBackBtn != null) _displayBackBtn.onClick.AddListener(() => ShowPage(Page.Options));
 
             if (_effectsSlider != null)
             {
@@ -462,6 +472,7 @@ namespace Arcanum.Runtime.UI
             Load,
             Options,
             Controls,
+            Display,
         }
 
         private void ShowPage(Page page)
@@ -474,6 +485,7 @@ namespace Arcanum.Runtime.UI
             if (_mainPage) _mainPage.SetActive(buttons);
             if (_optionsPage != null) _optionsPage.SetActive(page == Page.Options);
             if (_controlsPage) _controlsPage.gameObject.SetActive(page == Page.Controls);
+            if (_displayPage) _displayPage.gameObject.SetActive(page == Page.Display);
         }
 
         private void SetStatus(string text)

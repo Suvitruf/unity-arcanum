@@ -1,6 +1,6 @@
 # Gameplay options and compatibility
 
-The title screen uses the selected options for a new character. Loading an existing character restores `CharacterSaveData.Gameplay`. The fields below are in `Runtime/Saves/GameplaySettings.cs`. Key bindings, volume and the [interface skin](ui-skins.md) are separate preferences.
+The title screen uses the selected options for a new character. Loading an existing character restores `CharacterSaveData.Gameplay`. The fields below are in `Runtime/Saves/GameplaySettings.cs`. Key bindings, volume, the [interface skin](ui-skins.md) and the window size are separate preferences. Options → Display chooses the resolution and fullscreen on desktop players. `DisplaySettings` keeps the choice in `PlayerPrefs` and applies it at startup.
 
 | Field | Default | Effect when enabled |
 |---|---|---|

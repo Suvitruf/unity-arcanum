@@ -15,7 +15,7 @@ namespace Arcanum.Runtime.World
         private const int ItemNoDisplay = 0x10;       // OIF_NO_DISPLAY
         private const long BodyDecayMs = 86400000;    // critter.c:1580, retail 0x45EC3A
         private const long ObjectDecayMs = 172800000; // … anything that is not a critter, 0x45EC46
-        private const int PoolOfBloodPrototype = 4048; // BP_POOL_OF_BLOOD 4028
+        internal const int PoolOfBloodPrototype = 4048; // BP_POOL_OF_BLOOD 4028
 
         // magictech.c:6684. Loose possessions survive the summoned body's delayed dismissal.
         private void OnCritterLifeChange(WorldObject body, Character.MaintainedSpell current)

@@ -146,7 +146,7 @@ namespace Arcanum.Runtime.World
             _position = Vector2.MoveTowards(_position, next, speed * _animator.RateMultiplier * Time.deltaTime);
             _actor.transform.localPosition = IsoProjection.TileToWorld(_position.x, _position.y, _pixelsPerUnit);
             _actor.Tile = new Vector2Int(Mathf.RoundToInt(_position.x), Mathf.RoundToInt(_position.y));
-            if (_actor.View) _actor.View.sortingOrder = (_actor.Tile.x + _actor.Tile.y) * 2 + 1;
+            _actor.SortAt((_actor.Tile.x + _actor.Tile.y) * 2 + 1);
             if ((_position - (Vector2)next).sqrMagnitude < 0.000001f)
             {
                 _path.RemoveAt(0);

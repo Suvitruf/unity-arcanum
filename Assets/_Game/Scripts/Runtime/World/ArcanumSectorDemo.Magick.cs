@@ -508,6 +508,7 @@ namespace Arcanum.Runtime.World
                 case "obj_f_flags":
                     uint previous = obj.ObjectFlags;
                     obj.ObjectFlags = flags;
+                    obj.RefreshSortBand();
                     obj.Off = (flags & OF_Off) != 0;
                     obj.Invulnerable = (flags & OF_Invulnerable) != 0;
                     obj.ClickThrough = (flags & OF_ClickThrough) != 0;
@@ -755,6 +756,7 @@ namespace Arcanum.Runtime.World
                 else NotifyItemDropped(obj, tile);
             }
             if (obj.View) obj.View.enabled = !obj.Off && (obj.ObjectFlags & 0x100) == 0;
+            obj.RefreshSortBand();
         }
     }
 }

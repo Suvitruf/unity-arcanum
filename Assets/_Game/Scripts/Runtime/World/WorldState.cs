@@ -313,7 +313,7 @@ namespace Arcanum.Runtime.World
                         if (passesThrough != null && passesThrough(o)) continue;
                         Bounds b = o.View.bounds;
                         if (world.x < b.min.x || world.x > b.max.x || world.y < b.min.y || world.y > b.max.y) continue;
-                        int order = o.View.sortingOrder;
+                        int order = o.PickDepth;
                         if (order < bestOrder || (order == bestOrder && best && best.PickOrder > o.PickOrder)) continue;
                         bestOrder = order;
                         best = o;
