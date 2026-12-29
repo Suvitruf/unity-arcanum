@@ -77,7 +77,7 @@ reputation. Three things differ from a greeting inside a conversation:
 
 The game keeps eight speech bubbles. A speaker's new words replace the previous line. A conversation holds the current line until the player answers. Ordinary speech uses the Text Duration setting, initially six seconds of real time. Changing the setting also affects temporary lines already on screen.
 
-The text buffer is 200 by 200 pixels. The speaker's position divides the view into nine regions, each with a preferred order for the eight possible placements around the speaker. The game takes the first placement that fits inside the world view and keeps that side as the speaker moves. Player speech appears in green and ordinary NPC speech in white.
+The text buffer is 200 by 200 pixels. The speaker's position divides the view into nine regions, each with a preferred order for the eight possible placements around the speaker. The game takes the first placement that fits inside the world view and keeps that side as the speaker moves. It does not ask about the box of the replies, which lies in the same view. Player speech appears in green and ordinary NPC speech in white.
 
 Enter opens the text editor in the lower interface. A message without an address is ordinary speech. A leading `#` addresses every direct follower within ten tiles. A name addresses the first nearby follower whose known name matches the start of the message. Matching ignores case and skips spaces before the command. The rest of the text must match a complete entry in `mes/broadcast.mes`. The corresponding row of `rules/broadcastrules.mes` selects the operation.
 

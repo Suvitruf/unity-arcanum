@@ -10,6 +10,9 @@ namespace Arcanum.Runtime.UI
         private const float RiseSpeed = 0.5f;   // world units/sec it drifts upward
         private const float ScreenScale = 0.012f; // on-screen size as a fraction of the camera's ortho size
 
+        // Heights on the 600 of the interface: its two bars, and the box of the replies over the lower one.
+        private const float TopBar = 41f, BottomBar = 159f, Replies = 100f;
+
         private TMP_Text _tmp;
         private Camera _cam;
         private float _age;
@@ -98,13 +101,18 @@ namespace Arcanum.Runtime.UI
             return ft;
         }
 
-        private static Vector2 ChooseOffset(Vector2 anchor, Vector2 screen, Vector2 size)
+        /// <summary>Where a bubble stands from its speaker, y down: the first of the eight places it fits in.</summary>
+        /// <param name="isConversation">The line of a conversation, with the replies under it.</param>
+        internal static Vector2 ChooseOffset(Vector2 anchor, Vector2 screen, Vector2 size, bool isConversation)
         {
             float x = anchor.x - screen.x / 2f;
             float y = anchor.y - (screen.y / 2f - 60f);
             int cell = (x < -20 ? 0 : x < 20 ? 1 : 2) + (y < -50 ? 0 : y < 50 ? 3 : 6);
             float w = size.x;
             float h = size.y;
+            // The engine asks only for the view above the bottom bar (tb_calc_rect) and lets a line lie on the
+            // replies. A line of a conversation keeps off them as well.
+            float bottom = screen.y - (isConversation ? BottomBar + Replies : BottomBar);
             var top = new Vector2(-w / 2, -h - 100);
             for (int i = 0; i < 8; i++)
             {
@@ -120,12 +128,10 @@ namespace Arcanum.Runtime.UI
                     _ => top
                 };
                 Vector2 p = anchor + offset;
-                // CE's tb_calc_rect only clips to the full iso window and trusts the camera to keep speakers clear
-                // of the chrome. 259 is the gap above the reply options box's top edge (y=341 of 600) rather than
-                // just the bottom bar's 159, so a bubble never lands on the options list regardless of framing.
-                if (p.x >= 0 && p.y >= 41 && p.x + w <= screen.x && p.y + h <= screen.y - 259) return offset;
+                if (p.x >= 0 && p.y >= TopBar && p.x + w <= screen.x && p.y + h <= bottom) return offset;
             }
-            return top;
+            // Nowhere. The longest lines of a conversation still have room over the replies, under the top bar.
+            return isConversation ? new Vector2(top.x, Mathf.Max(top.y, TopBar - anchor.y)) : top;
         }
 
         private void LateUpdate()
@@ -144,7 +150,7 @@ namespace Arcanum.Runtime.UI
             if (_viewportSize != size)
             {
                 _viewportSize = size;
-                _offset = ChooseOffset(anchor, size, _tmp.rectTransform.sizeDelta);
+                _offset = ChooseOffset(anchor, size, _tmp.rectTransform.sizeDelta, Permanent);
             }
             Vector2 at = anchor + _offset;
             _tmp.rectTransform.anchoredPosition = new Vector2(at.x, -at.y);
