@@ -3,19 +3,18 @@ using UnityEngine.InputSystem;
 
 namespace Arcanum.Runtime.Controls
 {
-    /// <summary>Holds the system pointer inside the player's window, so that the art the game gives it is
-    /// the art drawn: the system only draws ours over our own window, and over anything else — the strip
-    /// macOS keeps above a full-screen window on a Mac — it draws its own arrow instead.
-    /// <para><see cref="CursorLockMode.Confined"/> is what this would be, and macOS does not do it, so the
-    /// pointer is put back by hand. Not onto the outermost row: a pointer fetched back once it is already
-    /// outside has been drawn out there already, and pushing at the edge the two arrows alternate. The wall
-    /// stands a couple of pixels inside instead, where the pointer never leaves at all.</para></summary>
+    /// <summary>Holds the system pointer inside the player's window, so the arrow the game hands the system
+    /// is the one drawn. Anywhere outside our window the system draws its own instead.
+    /// <para><see cref="CursorLockMode.Confined"/> would do this and macOS ignores it, so the pointer is put
+    /// back by hand. The wall stands a little inside the window rather than on its outermost row. A pointer
+    /// fetched back only once it is already outside has been drawn out there for a frame, so pushing at the
+    /// edge the two arrows alternate.</para></summary>
     internal static class PointerConfine
     {
-        // How far inside the window the pointer is held: the most the system can move it in one frame and
-        // still not carry it out. Six is as far as it may stand — the pointer rests at Band - 2 from the
-        // edge, and a seventh pixel would park it on the band's own boundary, where the view would no
-        // longer scroll at all. A single frame's movement wider than this still shows through.
+        // How far inside the window the pointer is held, and so the most the system can move it in one
+        // frame without carrying it out. Six is the limit. The pointer rests Band - 2 from the edge, and a
+        // seventh pixel would park it on the band's boundary, where the view stops scrolling. Movement
+        // wider than this in one frame still shows through.
         private const int Margin = 6;
 
         /// <summary>Holds the pointer within the window, a little inside its edges. Costs nothing while it
