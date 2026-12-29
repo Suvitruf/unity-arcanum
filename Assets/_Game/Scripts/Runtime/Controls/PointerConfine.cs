@@ -6,7 +6,8 @@ namespace Arcanum.Runtime.Controls
     /// <summary>Holds the system pointer inside the player's window, so the arrow the game hands the system
     /// is the one drawn. Anywhere outside our window the system draws its own instead.
     /// <para>Windows and Linux do this themselves when asked with <see cref="CursorLockMode.Confined"/>. macOS
-    /// ignores it, so there the pointer is put back by hand. The wall stands a little inside the window rather
+    /// ignores it and is asked in its own way (<see cref="UI.MacWindow.KeepPointer"/>). This is for a macOS that
+    /// does not know that: the pointer is put back by hand. The wall stands a little inside the window rather
     /// than on its outermost row. A pointer fetched back only once it is already outside has been drawn out
     /// there for a frame, so pushing at the edge the two arrows alternate.</para></summary>
     internal static class PointerConfine
@@ -24,11 +25,11 @@ namespace Arcanum.Runtime.Controls
         /// <summary>How wide the edge of the screen is where the pointer is held off it, in pixels.</summary>
         public const int Band = Margin + 2;
 
-        /// <summary>The pointer has to be held here: a full-screen window on a Mac. A window the pointer may not
+        /// <summary>The pointer has to be held here: a full-screen window on a Mac that does not do it. A window the pointer may not
         /// leave is no way to treat a desktop, and in the editor the pointer is the editor's own.</summary>
         public static bool IsNeeded
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
-            => Screen.fullScreen;
+            => Screen.fullScreen && !UI.MacWindow.CanKeepPointer;
 #else
             => false;
 #endif

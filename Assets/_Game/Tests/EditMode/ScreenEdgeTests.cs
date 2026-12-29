@@ -48,6 +48,25 @@ namespace Arcanum.Formats.Tests
         public void WhereThePointerIsHeldInsideTheBandReachesIt(float x, float y, int right, int down)
             => Assert.AreEqual(new Vector2Int(right, down), At(x, y, true, PointerConfine.Band));
 
+        [TestCase(800, 600, 2)]
+        [TestCase(1920, 1080, 2)]
+        [TestCase(2560, 1440, 2)]
+        [TestCase(3840, 2160, 4)]
+        [TestCase(3456, 2168, 4)]
+        public void TheEdgeIsAPixelOfTheOriginalsScreen(int width, int height, int band)
+            => Assert.AreEqual(band, ScreenEdge.BandOf(width, height));
+
+        // As a MacBook reports a pointer the system keeps at the edges, in pixels, at its full resolution and at half of it.
+        [TestCase(3456, 2168, 1728, 2168, 0, -1)]
+        [TestCase(3456, 2168, 1728, 2, 0, 1)]
+        [TestCase(3456, 2168, 0, 1302, -1, 0)]
+        [TestCase(3456, 2168, 3454, 1302, 1, 0)]
+        [TestCase(1728, 1084, 864, 1084, 0, -1)]
+        [TestCase(1728, 1084, 864, 1, 0, 1)]
+        [TestCase(1728, 1084, 1727, 651, 1, 0)]
+        public void APointerTheSystemKeepsOnAMacReachesEveryEdge(int width, int height, float x, float y, int right, int down)
+            => Assert.AreEqual(new Vector2Int(right, down), ScreenEdge.At(new Vector2(x, y), width, height, true, ScreenEdge.BandOf(width, height)));
+
         [TestCase(1728, 2186, 1728, 2161)] // pushed past the top of a MacBook's screen
         [TestCase(3456, 1000, 3449, 1000)]
         [TestCase(0, 0, 6, 6)]

@@ -6,7 +6,7 @@ namespace Arcanum.Runtime.Controls
     /// its 800×600 screen (retail 0x401F50; arcanum-ce a band of eight).</summary>
     internal static class ScreenEdge
     {
-        private const int Band = 2; // about one pixel of the original's 800×600
+        private const int LeastBand = 2;
 
         /// <summary>-1, 0 or 1 on each axis, x to the right and y down; zero away from the edges and with no
         /// pointer of our own (a finger lifted, a controller, another window holding it).</summary>
@@ -14,8 +14,13 @@ namespace Arcanum.Runtime.Controls
         {
             if (!input.PointerPresent || !Application.isFocused) return Vector2Int.zero;
             return At(input.PointerPosition, Screen.width, Screen.height, Screen.fullScreen,
-                PointerConfine.IsNeeded ? PointerConfine.Band : Band);
+                PointerConfine.IsNeeded ? PointerConfine.Band : BandOf(Screen.width, Screen.height));
         }
+
+        /// <summary>How wide the edge is: that one pixel of 800×600 in the size it has here. On a Retina display a
+        /// pointer at the very bottom is reported two pixels above it, so less would not do.</summary>
+        internal static int BandOf(int width, int height)
+            => Mathf.Max(LeastBand, Mathf.RoundToInt(Mathf.Min(width / 800f, height / 600f)));
 
         /// <summary>The edge a position touches.
         /// <para>A pointer outside the window has left for the desktop and the view stands still. In full

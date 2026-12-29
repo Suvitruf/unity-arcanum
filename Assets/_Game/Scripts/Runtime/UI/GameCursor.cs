@@ -67,7 +67,7 @@ namespace Arcanum.Runtime.UI
         private int _animatedArt = -1;
         private float _frameAt;
         private float _pixelsPerUnit = 1f; // of the size the system takes a pointer in
-        private float _nextMeasure;
+        private float _nextMeasure, _nextConfine;
         private int _measuredWidth;
 
         /// <summary>The interface art shown as the pointer, or -1 while the system's pointer is.</summary>
@@ -323,13 +323,19 @@ namespace Arcanum.Runtime.UI
             Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
         }
 
-        // Windows and Linux keep the pointer in the window when asked, for macOS PointerConfine does it.
-        // Cursor.lockState is the whole application's, so it is let go
-        // whenever our own art is not the one drawn.
+        // Windows and Linux keep the pointer in the window when asked for this lock, macOS when MacWindow asks: again
+        // and again, for that goes by the size of the window, which is still growing when the full screen begins.
+        // Cursor.lockState is the whole application's, so it is let go whenever our own art is not the one drawn.
         private void Confine(bool confine)
         {
             CursorLockMode wanted = confine ? CursorLockMode.Confined : CursorLockMode.None;
-            if (Cursor.lockState != wanted) Cursor.lockState = wanted;
+            bool isNew = Cursor.lockState != wanted;
+            if (isNew) Cursor.lockState = wanted;
+            if (isNew || Time.unscaledTime >= _nextConfine)
+            {
+                _nextConfine = Time.unscaledTime + MeasurePause;
+                MacWindow.KeepPointer(confine);
+            }
             if (confine) Controls.PointerConfine.ToWindow(_input);
         }
 
