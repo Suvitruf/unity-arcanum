@@ -72,13 +72,12 @@ namespace Arcanum.Runtime.Character
         public int ProgressPermille(int level, int xp, bool isUnlimited = false)
         {
             if (level >= (isUnlimited ? LastLevel : _lastRetailRow)) return 0;
-            if (level != 0)
-            {
-                int span = Threshold(level + 1) - Threshold(level);
-                int remaining = Threshold(level + 1) - xp;
-                if (span > 0 && remaining >= 0) return 1000 - 1000 * remaining / span;
-            }
-            return 999; // retail's "something's wrong" fallback
+            if (level == 0) return 999; // retail's "something's wrong" fallback
+            int span = Threshold(level + 1) - Threshold(level);
+            int remaining = Threshold(level + 1) - xp;
+            if (span <= 0 || remaining < 0) return 999;
+            // Long: NoLevelLimit's extended rows can push a span (and so 1000*remaining) past Int32.
+            return (int)(1000 - 1000L * remaining / span);
         }
 
         /// <summary>Character points granted advancing from <paramref name="oldLevel"/> to

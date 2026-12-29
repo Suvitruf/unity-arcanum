@@ -124,7 +124,7 @@ namespace Arcanum.Editor.UI
             SkillTray skillBar = AddSkillBar(col);
             QuantityTray quantityBar = AddQuantityBar(col);
             AddHotkeyBar(col);
-            AddExperienceGauge(col);
+            ExperienceGaugeBar experienceGauge = AddExperienceGauge(col);
 
             // HUD spell tray (engine intgame.c spells tab, toggled by BtnSpells): the 16 college icons
             // in a row at y=497 (intgame_college_buttons — the engine's exact x drift kept) with the
@@ -302,6 +302,7 @@ namespace Arcanum.Editor.UI
             so.FindProperty("_optionTemplate").objectReferenceValue = tmplGo.GetComponent<Button>();
             so.FindProperty("HealthVial").objectReferenceValue = health;
             so.FindProperty("FatigueVial").objectReferenceValue = fatigue;
+            so.FindProperty("ExperienceGauge").objectReferenceValue = experienceGauge;
             so.FindProperty("_healthText").objectReferenceValue = healthText;
             so.FindProperty("_fatigueText").objectReferenceValue = fatigueText;
             so.FindProperty("_moneyText").objectReferenceValue = moneyText;
@@ -558,15 +559,7 @@ namespace Arcanum.Editor.UI
 
         // A bar of a follower slot: the art's own 34x3, filled from the left.
         private static Image AddFollowerBar(string name, RectTransform slot, int y, int art)
-        {
-            var bar = Place(name, slot, 3, y, 34, 3, false).gameObject.AddComponent<Image>();
-            bar.type = Image.Type.Filled;
-            bar.fillMethod = Image.FillMethod.Horizontal;
-            bar.fillOrigin = (int)Image.OriginHorizontal.Left;
-            bar.raycastTarget = false;
-            bar.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(art);
-            return bar;
-        }
+            => AddFillBar(name, slot, 3, y, 34, 3, art, false, 1f);
 
         // x, y from the holder's bottom-left corner.
         private static Button AddFollowerButton(string name, RectTransform holder, int x, int y, int w, int h, int art)
@@ -761,7 +754,7 @@ namespace Arcanum.Editor.UI
         // ten lit pips (interface arts 773-782, 38x10, screen y 478) and the thin "mag" fill underneath them
         // (772, a 372x3 strip at 216,488) are drawn over it. The engine redraws the strip by cropping its
         // source rect to <c>width * (cnt % 100) / 100</c> — a fillAmount bar, not an on/off glow.
-        private static void AddExperienceGauge(Transform col)
+        private static ExperienceGaugeBar AddExperienceGauge(Transform col)
         {
             int[] segmentX = { 211, 249, 287, 327, 365, 403, 439, 478, 516, 555 };
             RectTransform root = Place("ExperienceGauge", col, 0, 0, 800, 600, false);
@@ -776,19 +769,28 @@ namespace Arcanum.Editor.UI
                 seg.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(773 + i);
                 segments.GetArrayElementAtIndex(i).objectReferenceValue = seg.gameObject;
             }
-            // Filled/Horizontal, left-anchored, cropping from the right as retail's src_rect.width does;
-            // the type is set AFTER UiSpriteRef for the same reason as CharacterSheetBuilder.Gauge.
-            RectTransform partial = Place("Partial", root, 216, 488, 372, 3, true);
-            var partialImg = partial.gameObject.AddComponent<Image>();
-            partialImg.raycastTarget = false;
-            partial.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(772);
-            partialImg.type = Image.Type.Filled;
-            partialImg.fillMethod = Image.FillMethod.Horizontal;
-            partialImg.fillOrigin = (int)Image.OriginHorizontal.Left;
-            partialImg.fillAmount = 0f;
-            so.FindProperty("Partial").objectReferenceValue = partialImg;
+            Image partial = AddFillBar("Partial", root, 216, 488, 372, 3, 772, true, 0f);
+            so.FindProperty("Partial").objectReferenceValue = partial;
 
             so.ApplyModifiedPropertiesWithoutUndo();
+            return gauge;
+        }
+
+        // A horizontal-filled bar, left-anchored: the sprite's own strip, cropped from the right as
+        // fillAmount shrinks. The type is set AFTER UiSpriteRef — its editor preview applies the sprite
+        // immediately and must not get a chance to reset a not-yet-Filled image back to Simple before the
+        // prefab is saved (see CharacterSheetBuilder.Gauge, which shares the same quirk).
+        private static Image AddFillBar(string name, Transform parent, int x, int y, int w, int h, int art,
+            bool fromBottom, float initialFill)
+        {
+            var bar = Place(name, parent, x, y, w, h, fromBottom).gameObject.AddComponent<Image>();
+            bar.raycastTarget = false;
+            bar.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(art);
+            bar.type = Image.Type.Filled;
+            bar.fillMethod = Image.FillMethod.Horizontal;
+            bar.fillOrigin = (int)Image.OriginHorizontal.Left;
+            bar.fillAmount = initialFill;
+            return bar;
         }
 
         private static RestMenu AddRestPanel(Transform parent)
