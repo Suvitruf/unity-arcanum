@@ -12,6 +12,10 @@ namespace Arcanum.Runtime.World
         internal int RemainingExperience(Critter subject)
             => _tables.Levels?.Remaining(subject.Level, StatLevels.Of(subject.Body, 18), Gameplay.NoLevelLimit) ?? 0;
 
+        /// <summary>Progress toward the next level, 0-1000, for the bottom bar's experience gauge.</summary>
+        internal int ExperienceProgressPermille(Critter subject)
+            => _tables.Levels?.ProgressPermille(subject.Level, StatLevels.Of(subject.Body, 18), Gameplay.NoLevelLimit) ?? 0;
+
         public int AlignmentArt(WorldObject obj)
         {
             if (!obj || !_playerObject || (_playerObject.SpellFlags & 0x80) == 0

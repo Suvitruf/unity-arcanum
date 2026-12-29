@@ -124,6 +124,7 @@ namespace Arcanum.Editor.UI
             SkillTray skillBar = AddSkillBar(col);
             QuantityTray quantityBar = AddQuantityBar(col);
             AddHotkeyBar(col);
+            AddExperienceGauge(col);
 
             // HUD spell tray (engine intgame.c spells tab, toggled by BtnSpells): the 16 college icons
             // in a row at y=497 (intgame_college_buttons — the engine's exact x drift kept) with the
@@ -751,6 +752,41 @@ namespace Arcanum.Editor.UI
                 count.text = "";
                 counts.GetArrayElementAtIndex(i).objectReferenceValue = count;
             }
+
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        // The bottom bar's ten-segment XP gauge (intgame_refresh_experience_gauges, retail 0x556C20): the
+        // track is already part of the bottom bar's own art, same as the hotkey slot frames above — only the
+        // ten lit pips (interface arts 773-782, 38x10, screen y 478) and the thin "mag" fill underneath them
+        // (772, a 372x3 strip at 216,488) are drawn over it. The engine redraws the strip by cropping its
+        // source rect to <c>width * (cnt % 100) / 100</c> — a fillAmount bar, not an on/off glow.
+        private static void AddExperienceGauge(Transform col)
+        {
+            int[] segmentX = { 211, 249, 287, 327, 365, 403, 439, 478, 516, 555 };
+            RectTransform root = Place("ExperienceGauge", col, 0, 0, 800, 600, false);
+            var gauge = root.gameObject.AddComponent<ExperienceGaugeBar>();
+            var so = new SerializedObject(gauge);
+            SerializedProperty segments = so.FindProperty("Segments");
+            segments.arraySize = segmentX.Length;
+            for (int i = 0; i < segmentX.Length; i++)
+            {
+                RectTransform seg = Place("Segment" + i, root, segmentX[i], 478, 38, 10, true);
+                seg.gameObject.AddComponent<Image>().raycastTarget = false;
+                seg.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(773 + i);
+                segments.GetArrayElementAtIndex(i).objectReferenceValue = seg.gameObject;
+            }
+            // Filled/Horizontal, left-anchored, cropping from the right as retail's src_rect.width does;
+            // the type is set AFTER UiSpriteRef for the same reason as CharacterSheetBuilder.Gauge.
+            RectTransform partial = Place("Partial", root, 216, 488, 372, 3, true);
+            var partialImg = partial.gameObject.AddComponent<Image>();
+            partialImg.raycastTarget = false;
+            partial.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(772);
+            partialImg.type = Image.Type.Filled;
+            partialImg.fillMethod = Image.FillMethod.Horizontal;
+            partialImg.fillOrigin = (int)Image.OriginHorizontal.Left;
+            partialImg.fillAmount = 0f;
+            so.FindProperty("Partial").objectReferenceValue = partialImg;
 
             so.ApplyModifiedPropertiesWithoutUndo();
         }
