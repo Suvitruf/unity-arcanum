@@ -14,7 +14,8 @@ namespace Arcanum.Runtime.World
     /// <item>WASD / arrow keys — pan</item>
     /// <item>Pointer against the edge of the screen — the engine's scrolling (<see cref="ViewScroll"/>)</item>
     /// </list>
-    /// Uses the legacy Input API (project's active input handler is "Both").
+    /// What the view is centred on stands over the middle of the screen, as in the engine (<see cref="ViewFrame"/>):
+    /// the follow, the zoom and the limits go by <see cref="Middle"/>, not by the position of the camera.
     /// </summary>
     [RequireComponent(typeof(Camera))]
     public sealed class IsoCameraController : MonoBehaviour
@@ -57,6 +58,9 @@ namespace Arcanum.Runtime.World
         /// <summary>The view stands where the edge of the screen has moved it.</summary>
         public bool IsMovedByEdge => _isMovedByEdge && !Follow;
 
+        /// <summary>The point of the world the view is centred on.</summary>
+        public Vector3 Middle => transform.position + Vector3.up * ViewFrame.Rise(_cam.orthographicSize);
+
         private bool HasWorld => World != null && World.IsThere;
 
         private bool _isMovedByEdge, _isZoomed;
@@ -76,14 +80,14 @@ namespace Arcanum.Runtime.World
 
         /// <summary>The player took a step of a town-map route (engine animation flag 0x80000, set by the
         /// travel button — wmap_ui.c:2201, tested in anim.c:11592-11610): when the walker is more than
-        /// 360 of the screen's 800 pixels to the side of its centre, or 180 of its 600 above or below,
-        /// the view comes back to it. The engine jumps there; this camera follows, so it is told to
+        /// 360 of the screen's 800 pixels to the side of the middle of the view, or 180 of its 600 above or
+        /// below, the view comes back to it. The engine jumps there; this camera follows, so it is told to
         /// follow again. The same brings back a view that was scrolled at the edge of the screen: the
         /// engine's view never follows a walk, ours does, and a touch of the edge must not lose the character.</summary>
         internal void KeepInView(Transform walker)
         {
             Vector3 at = _cam.WorldToViewportPoint(walker.position);
-            if (Mathf.Abs(at.x - 0.5f) > 360f / 800f || Mathf.Abs(at.y - 0.5f) > 180f / 600f) Follow = true;
+            if (Mathf.Abs(at.x - 0.5f) > 360f / 800f || Mathf.Abs(at.y - ViewFrame.Middle) > 180f / 600f) Follow = true;
         }
 
         /// <summary>Immediately centre on the follow target (no lerp) — used after a map transition warps the
@@ -92,11 +96,26 @@ namespace Arcanum.Runtime.World
         {
             if (!FollowTarget) return;
             Follow = true;
-            Vector3 p = transform.position;
-            p.x = FollowTarget.position.x; p.y = FollowTarget.position.y;
-            transform.position = p;
+            CentreOn(FollowTarget.position);
+        }
+
+        /// <summary>Puts a point of the world in the middle of the view.</summary>
+        public void CentreOn(Vector3 point)
+        {
+            MoveMiddle(point);
             ClampToBounds();
             EnforcePixelPerfect();
+        }
+
+        private void MoveMiddle(Vector3 point)
+            => transform.position = new Vector3(point.x, point.y - ViewFrame.Rise(_cam.orthographicSize), transform.position.z);
+
+        // Another size leaves the middle of the view where it is, or the character would glide across the screen.
+        private void SetSize(float size)
+        {
+            Vector3 middle = Middle;
+            _cam.orthographicSize = size;
+            MoveMiddle(middle);
         }
 
         private void Update()
@@ -150,10 +169,7 @@ namespace Arcanum.Runtime.World
             if (Follow && FollowTarget != null)
             {
                 float k = 1f - Mathf.Exp(-FollowLerp * Time.deltaTime);
-                Vector3 p = transform.position;
-                p.x = Mathf.Lerp(p.x, FollowTarget.position.x, k);
-                p.y = Mathf.Lerp(p.y, FollowTarget.position.y, k);
-                transform.position = p;
+                MoveMiddle(Vector3.Lerp(Middle, FollowTarget.position, k));
             }
 
             ClampToBounds();
@@ -170,9 +186,9 @@ namespace Arcanum.Runtime.World
 
         private bool IsZoomEnabled => HasWorld && World.Gameplay.WorldViewZoom;
 
-        // Centre-anchored: only the size changes, never the position, so the view cannot drift sideways to a
-        // different area. (Zooming about the cursor was unreliable in the editor — the Game view's fixed
-        // render resolution vs the smaller window makes the cursor's world position drift.)
+        // Anchored on the middle of the view, so that it cannot drift to a different area. (Zooming about the
+        // cursor was unreliable in the editor — the Game view's fixed render resolution vs the smaller window
+        // makes the cursor's world position drift.)
         private void Zoom(int steps)
         {
             int level = ViewZoom.LevelOf(ScaleOf(_cam.orthographicSize)), step = steps > 0 ? 1 : -1;
@@ -181,7 +197,7 @@ namespace Arcanum.Runtime.World
                 float size = SizeAt(ViewZoom.Scale(level + step));
                 if (step > 0 ? size < MinOrthoSize : IsTooWide(size)) break;
                 level += step;
-                _cam.orthographicSize = size;
+                SetSize(size);
                 _isZoomed = true;
             }
         }
@@ -190,8 +206,8 @@ namespace Arcanum.Runtime.World
         // what is loaded around the character is the void.
         private bool IsTooWide(float size)
         {
-            float halfHeight = size * PixelsPerUnit;
-            float reach = (halfHeight * _cam.aspect / IsoProjection.HalfWidth + halfHeight / IsoProjection.HalfHeight) / 2f;
+            float halfWidth = size * _cam.aspect * PixelsPerUnit, below = (size + ViewFrame.Rise(size)) * PixelsPerUnit;
+            float reach = (halfWidth / IsoProjection.HalfWidth + below / IsoProjection.HalfHeight) / 2f;
             return size > MaxOrthoSize || (HasWorld && reach > World.SectorRadius * SectorTerrain.Size);
         }
 
@@ -201,7 +217,7 @@ namespace Arcanum.Runtime.World
         {
             int height = Screen.height;
             if (height == _screenHeight || height <= 0) return;
-            if (_screenHeight > 0) _cam.orthographicSize *= height / (float)_screenHeight;
+            if (_screenHeight > 0) SetSize(_cam.orthographicSize * height / _screenHeight);
             _screenHeight = height;
             if (_isZoomed && ScaleOf(_cam.orthographicSize) < 0.99f && IsTooWide(_cam.orthographicSize)) ShowActualSize();
         }
@@ -209,7 +225,7 @@ namespace Arcanum.Runtime.World
         private void ShowActualSize()
         {
             _isZoomed = false;
-            _cam.orthographicSize = SizeAt(1f);
+            SetSize(SizeAt(1f));
         }
 
         // Screen pixels for one pixel of the art at a camera size, and the size for a scale.
@@ -229,9 +245,9 @@ namespace Arcanum.Runtime.World
             if (Time.unscaledTime < _nextEdgeStep) return;
             _nextEdgeStep = Time.unscaledTime + ViewScroll.Interval;
 
-            Vector3 offset = (transform.position - World.Player.transform.position) * PixelsPerUnit;
+            Vector3 offset = (Middle - World.Player.transform.position) * PixelsPerUnit;
             ViewScroll.Step step = ViewScroll.Take(ViewScroll.DirectionOf(edge.x, edge.y),
-                Mathf.RoundToInt(offset.x), Mathf.RoundToInt(-offset.y), World.GetScrollDistance());
+                Mathf.RoundToInt(offset.x), Mathf.RoundToInt(-offset.y) - ViewFrame.ScrollRise, World.GetScrollDistance());
             EdgeDirection = step.Direction;
             IsEdgeBlocked = step.IsBlocked;
             if (step.IsBlocked) return;
@@ -240,16 +256,16 @@ namespace Arcanum.Runtime.World
             transform.position += IsoProjection.ScreenOffset(step.X, step.Y, PixelsPerUnit);
         }
 
-        // Keep the camera centre over the map so panning can't fly off into the void. Deliberately
-        // simple — just clamps the centre to the map's bounds, never repositions on zoom — so zoom
-        // stays purely centre-anchored and never snaps.
+        // Keep the middle of the view over the map so panning can't fly off into the void. Deliberately
+        // simple — just clamps the middle to the map's bounds, never repositions on zoom — so zoom
+        // stays anchored and never snaps.
         private void ClampToBounds()
         {
             if (!ConstrainToBounds) return;
-            Vector3 p = transform.position;
-            p.x = Mathf.Clamp(p.x, BoundsMin.x, BoundsMax.x);
-            p.y = Mathf.Clamp(p.y, BoundsMin.y, BoundsMax.y);
-            transform.position = p;
+            Vector3 middle = Middle;
+            middle.x = Mathf.Clamp(middle.x, BoundsMin.x, BoundsMax.x);
+            middle.y = Mathf.Clamp(middle.y, BoundsMin.y, BoundsMax.y);
+            MoveMiddle(middle);
         }
 
         // Pixel-perfect rendering needs BOTH:
@@ -268,7 +284,8 @@ namespace Arcanum.Runtime.World
             scale = scale >= 1f
                 ? Mathf.Round(scale)                          // integer up-scale
                 : 1f / Mathf.Max(1f, Mathf.Round(1f / scale)); // integer down-scale
-            _cam.orthographicSize = h / (2f * scale * PixelsPerUnit);
+            float size = h / (2f * scale * PixelsPerUnit);
+            if (size != _cam.orthographicSize) SetSize(size);
 
             float worldPerPixel = 1f / (scale * PixelsPerUnit);
             Vector3 p = transform.position;

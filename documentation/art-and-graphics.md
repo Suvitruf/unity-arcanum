@@ -417,6 +417,14 @@ screen_y = origin_y + 20 * (y + x)
 Each tile spans **78 px wide × 40 px tall**, with the cell centre at the tile's mid-point (`+40, +20`).
 The inverse maps a screen click back to a cell by dividing the rotated coordinates by 40.
 
+### Where the character stands on the screen
+
+The view is not centred on the middle of the screen. Between the bars of the normal interface the world has an area 400 pixels high, from row 41 to row 441. The engine takes the middle of that height but counts it from the top of the screen, so the view is centred on the point (400, 200). There it puts the top corner of the tile it is centred on. The character's feet are in the middle of the tile, at row 220 of 600, a little above the middle of the world that can be seen. A speaker therefore has room for the speech bubble above the head, and the replies at the bottom of the view cover the ground in front of the character.
+
+With the full-screen interface (F10) the area is the whole screen, and the view is centred on row 300.
+
+The round lens in the corner of the big windows shows the 178×178 pixels from (311, 96). Its middle is at row 185, so the character stands a little below it.
+
 ### Tiles — the ground layer
 
 Terrain tiles are drawn first, in the iso pass (`tile_draw_iso`, `tile.c:628`). Each tile is an **78×40** frame laid one pixel to the right of the cell's screen position, so that its middle is the middle of the cell. The hotspot stored in the frame, (39,39) in most of them, is not used. Tiles are single-rotation art (no facing). A sector's ground is a grid of tile art-ids; **facade** tiles (large buildings) live in this same grid but carry a FACADE art-id, so a building cell renders a 78×40 *facade* frame instead of a ground tile — which is why a building has no terrain beneath it and sits behind every object as a flat backdrop.

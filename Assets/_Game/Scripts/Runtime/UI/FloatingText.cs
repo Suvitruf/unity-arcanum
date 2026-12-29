@@ -130,8 +130,9 @@ namespace Arcanum.Runtime.UI
                 Vector2 p = anchor + offset;
                 if (p.x >= 0 && p.y >= TopBar && p.x + w <= screen.x && p.y + h <= bottom) return offset;
             }
-            // Nowhere. The longest lines of a conversation still have room over the replies, under the top bar.
-            return isConversation ? new Vector2(top.x, Mathf.Max(top.y, TopBar - anchor.y)) : top;
+            if (!isConversation) return top;
+            // Nowhere. A long line of a conversation has room beside its speaker, moved between the top bar and the replies.
+            return new Vector2(anchor.x + 80 + w <= screen.x ? 80 : -w - 80, Mathf.Clamp(anchor.y - h / 2, TopBar, bottom - h) - anchor.y);
         }
 
         private void LateUpdate()

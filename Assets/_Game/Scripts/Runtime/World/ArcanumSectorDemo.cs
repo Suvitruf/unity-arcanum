@@ -4860,6 +4860,7 @@ namespace Arcanum.Runtime.World
             controller.MinOrthoSize = 2f;
             controller.MaxOrthoSize = fit + 2f;
             controller.SetBounds(new Vector2(min.x, min.y), new Vector2(max.x, max.y));
+            controller.CentreOn(center);
             controller.FollowTarget = _playerObject ? _playerObject.transform : null; // track the avatar
             controller.Follow = true;
 

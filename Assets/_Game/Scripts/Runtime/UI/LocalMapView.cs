@@ -17,7 +17,8 @@ namespace Arcanum.Runtime.UI
         [Tooltip("How much wider than the main camera to show (1 = same, 3 = zoomed out 3×).")]
         public float ZoomOut = 3f;
 
-        /// <summary>A lens follows its subject without moving the world camera. Maps follow the camera.</summary>
+        /// <summary>A lens follows its subject without moving the world camera, and without one it shows the middle of
+        /// the view. Who the view is on stands under the middle of the lens (<see cref="World.ViewFrame"/>).</summary>
         public Transform Focus { get; set; }
 
         internal void SetMapLens(Transform subject, bool wide)
@@ -82,9 +83,10 @@ namespace Arcanum.Runtime.UI
         {
             Camera main = _main;
             if (!_cam || !main) return;
-            Vector3 p = Focus ? Focus.position : main.transform.position;
-            _cam.transform.position = new Vector3(p.x, p.y, _cam.transform.position.z); // follow the world view
-            _cam.orthographicSize = main.orthographicSize * Mathf.Max(0.2f, ZoomOut);
+            float size = main.orthographicSize;
+            Vector3 p = Focus ? Focus.position : main.transform.position + Vector3.up * World.ViewFrame.Rise(size);
+            _cam.transform.position = new Vector3(p.x, p.y + World.ViewFrame.LensRise(size), _cam.transform.position.z);
+            _cam.orthographicSize = size * Mathf.Max(0.2f, ZoomOut);
         }
     }
 }
