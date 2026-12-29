@@ -10,11 +10,10 @@ namespace Arcanum.Runtime.Controls
 
         /// <summary>-1, 0 or 1 on each axis, x to the right and y down; zero away from the edges and with no
         /// pointer of our own (a finger lifted, a controller, another window holding it).
-        /// <para>A pointer the system reports past the edge of the window is pushed against that edge, not
-        /// away from it, so the position is clamped into the window instead of being thrown away. Only the
-        /// left, right and bottom edges are hard stops on a desktop — the mouse pushed off the top goes on
-        /// into the menu bar above a full-screen window, and reported past <see cref="Screen.height"/> it
-        /// used to read as "no edge": the one edge the view never scrolled at.</para></summary>
+        /// <para>A pointer outside the window has left for the desktop and the view stands still. In full
+        /// screen it is held inside (<see cref="PointerConfine"/>), so a position past an edge is one
+        /// frame's overshoot and the clamp reads it as that edge — the top especially, where the pointer
+        /// pushed off it carries on into the strip macOS keeps above a full-screen window.</para></summary>
         public static Vector2Int UnderPointer(GameInput input)
         {
             int width = Screen.width, height = Screen.height;
@@ -22,6 +21,9 @@ namespace Arcanum.Runtime.Controls
                 return Vector2Int.zero;
 
             Vector2 mouse = input.PointerPosition;
+            bool isOutside = mouse.x < 0f || mouse.y < 0f || mouse.x > width || mouse.y > height;
+            if (isOutside && !Screen.fullScreen) return Vector2Int.zero;
+
             float x = Mathf.Clamp(mouse.x, 0f, width), y = Mathf.Clamp(mouse.y, 0f, height);
             return new Vector2Int(x < Band ? -1 : x > width - Band ? 1 : 0,
                 y < Band ? 1 : y > height - Band ? -1 : 0);
