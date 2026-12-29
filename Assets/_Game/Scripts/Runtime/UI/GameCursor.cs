@@ -89,8 +89,14 @@ namespace Arcanum.Runtime.UI
             if (device == Controls.InputDeviceKind.Touch || device == Controls.InputDeviceKind.Gamepad)
             {
                 Release();
+                Confine(false);
                 return;
             }
+            // The art is a hardware pointer, and off the top of a full-screen window on a Mac it reaches
+            // the strip macOS keeps above it, where the system draws its own arrow instead and the view
+            // scrolls with no arrow to show for it. Held inside it rests on the top row, the edge all the same.
+            // Only full screen: a window the pointer may not leave is no way to treat a desktop.
+            Confine(Screen.fullScreen);
 
             // The slide show plays with no pointer (slide_ui.c:129-144), and a film draws over it.
             bool hide = _cutscenes.IsScreenTaken;
@@ -309,11 +315,26 @@ namespace Arcanum.Runtime.UI
             Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
         }
 
-        private void OnDisable() => Release();
+        // The lock asks the system to keep the pointer in the window — Windows and Linux do it and macOS
+        // does not, where the warp stands in. Cursor.lockState is the whole application's, so it is let go
+        // whenever our own art is not the one drawn.
+        private void Confine(bool confine)
+        {
+            CursorLockMode wanted = confine ? CursorLockMode.Confined : CursorLockMode.None;
+            if (Cursor.lockState != wanted) Cursor.lockState = wanted;
+            if (confine) Controls.PointerConfine.ToWindow(_input);
+        }
+
+        private void OnDisable()
+        {
+            Release();
+            Confine(false);
+        }
 
         private void OnDestroy()
         {
             Release();
+            Confine(false);
             foreach ((Texture2D texture, Vector2 _) in _built.Values)
                 if (texture) Destroy(texture);
             _built.Clear();
