@@ -21,16 +21,26 @@ namespace Arcanum.Runtime.UI
 
         private int _lastCnt = -1;
 
+        /// <summary>The engine's own split of 0-1000 permille progress into the eleven draws of
+        /// <c>intgame_refresh_experience_gauges</c>: how many of the ten segments are fully lit, and the
+        /// strip's fractional fill (0-1) for whatever progress remains toward the next one.</summary>
+        public static (int Lit, float PartialFill) Split(int progressPermille)
+        {
+            int cnt = 11 * progressPermille / 10;
+            return (cnt / 100, (cnt % 100) / 100f);
+        }
+
         private void Update()
         {
             Character.Critter pc = _localPlayer?.Character;
-            int cnt = pc != null && _demo != null ? 11 * _demo.ExperienceProgressPermille(pc) / 10 : 0;
+            int permille = pc != null && _demo != null ? _demo.ExperienceProgressPermille(pc) : 0;
+            int cnt = 11 * permille / 10;
             if (cnt == _lastCnt) return;
             _lastCnt = cnt;
-            int lit = cnt / 100;
+            (int lit, float partialFill) = Split(permille);
             for (int i = 0; i < Segments.Length; i++)
                 if (Segments[i]) Segments[i].SetActive(i < lit);
-            if (Partial) Partial.fillAmount = (cnt % 100) / 100f;
+            if (Partial) Partial.fillAmount = partialFill;
         }
     }
 }
