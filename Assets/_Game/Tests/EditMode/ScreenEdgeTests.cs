@@ -48,6 +48,25 @@ namespace Arcanum.Formats.Tests
         public void WhereThePointerIsHeldInsideTheBandReachesIt(float x, float y, int right, int down)
             => Assert.AreEqual(new Vector2Int(right, down), At(x, y, true, PointerConfine.Band));
 
+        [TestCase(1728, 2186, 1728, 2161)] // pushed past the top of a MacBook's screen
+        [TestCase(3456, 1000, 3449, 1000)]
+        [TestCase(0, 0, 6, 6)]
+        public void APointerAtTheEdgeIsPutBackInside(float x, float y, float toX, float toY)
+        {
+            Assert.IsTrue(PointerConfine.MustMove(new Vector2(x, y), 3456, 2168, out Vector2 place));
+            Assert.AreEqual(new Vector2(toX, toY), place);
+            Assert.AreNotEqual(Vector2Int.zero, ScreenEdge.At(place, 3456, 2168, true, PointerConfine.Band), "where the view still scrolls");
+        }
+
+        // The system rounds the place to whole points: 2161 was asked for and 2162 came back.
+        [TestCase(1728, 2162)]
+        [TestCase(1728, 2161)]
+        [TestCase(3448, 1000)]
+        [TestCase(6, 6)]
+        [TestCase(1728, 1000)]
+        public void APointerThatWasPutBackIsLeftAlone(float x, float y)
+            => Assert.IsFalse(PointerConfine.MustMove(new Vector2(x, y), 3456, 2168, out _));
+
         [Test]
         public void AWindowWithoutASizeHasNoEdge() => Assert.AreEqual(Vector2Int.zero, ScreenEdge.At(Vector2.zero, 0, 0, true, 2));
 

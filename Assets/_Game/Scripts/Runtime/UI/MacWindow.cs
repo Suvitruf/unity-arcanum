@@ -46,6 +46,22 @@ namespace Arcanum.Runtime.UI
 #endif
         }
 
+        /// <summary>The system's arrow stands in the place of the game's pointer. AppKit puts it there by itself
+        /// when the pointer comes down from the upper 45 points of a full-screen window, where the title bar would
+        /// be, and Unity does not hear of it. Always false on another system.</summary>
+        public static bool IsSystemArrowShown
+        {
+            get
+            {
+#if UNITY_STANDALONE_OSX && !UNITY_EDITOR
+                IntPtr cursors = GetClass("NSCursor");
+                return Send(cursors, Selector("currentCursor")) == Send(cursors, Selector("arrowCursor"));
+#else
+                return false;
+#endif
+            }
+        }
+
 #if UNITY_STANDALONE_OSX && !UNITY_EDITOR
         private const string Runtime = "/usr/lib/libobjc.A.dylib";
 

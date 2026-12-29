@@ -107,7 +107,7 @@ namespace Arcanum.Runtime.UI
             }
 
             Key key = Wanted();
-            if (_isSet && key.Equals(_shown)) return;
+            if (_isSet && key.Equals(_shown) && !IsReplaced()) return;
             if (!_built.TryGetValue(key, out (Texture2D Texture, Vector2 Hot) built))
             {
                 built = Build(key);
@@ -124,6 +124,14 @@ namespace Arcanum.Runtime.UI
             _shownHot = built.Hot;
             _shownSize = new Vector2Int(built.Texture.width, built.Texture.height);
             _isSet = true;
+        }
+
+        // On a Mac the system's arrow takes the place of ours without a word (MacWindow). Outside the window it is right.
+        private bool IsReplaced()
+        {
+            if (_isHidden || !Application.isFocused || !MacWindow.IsSystemArrowShown) return false;
+            Vector2 at = _input.PointerPosition;
+            return at.x >= 0f && at.y >= 0f && at.x < Screen.width && at.y < Screen.height;
         }
 
         private Key Wanted()

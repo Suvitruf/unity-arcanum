@@ -17,6 +17,10 @@ namespace Arcanum.Runtime.Controls
         // wider than this in one frame still shows through.
         private const int Margin = 6;
 
+        // The system puts the pointer on a whole point, up to two pixels from where it was asked to. Without the
+        // slack a pointer at rest by the upper edge was put back in every frame.
+        private const int Slack = 2;
+
         /// <summary>How wide the edge of the screen is where the pointer is held off it, in pixels.</summary>
         public const int Band = Margin + 2;
 
@@ -34,21 +38,24 @@ namespace Arcanum.Runtime.Controls
         public static void ToWindow(GameInput input)
         {
             if (!IsNeeded || !input.PointerPresent || !Application.isFocused) return;
-            int width = Screen.width, height = Screen.height;
-            if (width <= 2 * Margin || height <= 2 * Margin) return;
             // A drag of the view measures how far the pointer itself went (IsoCameraController), so putting
             // it back in the middle of one would slide the world out from under the hand.
             if (input.Held(PointerButton.Tertiary) || input.Held(PointerButton.Secondary)) return;
 
-            Vector2 at = input.PointerPosition;
-            float x = Mathf.Clamp(at.x, Margin, width - 1f - Margin);
-            float y = Mathf.Clamp(at.y, Margin, height - 1f - Margin);
-            if (x == at.x && y == at.y) return;
-
+            if (!MustMove(input.PointerPosition, Screen.width, Screen.height, out Vector2 place)) return;
             Mouse mouse = Mouse.current;
             if (mouse == null || !mouse.enabled) return;
-            mouse.WarpCursorPosition(new Vector2(x, y));
+            mouse.WarpCursorPosition(place);
             MacPointer.Reassociate(); // or the pointer, put back every frame, would stop moving at all
+        }
+
+        /// <summary>Whether a pointer is too near an edge of the window or past it, and the place it goes to.</summary>
+        internal static bool MustMove(Vector2 pointer, int width, int height, out Vector2 place)
+        {
+            place = pointer;
+            if (width <= 2 * Margin || height <= 2 * Margin) return false;
+            place = new Vector2(Mathf.Clamp(pointer.x, Margin, width - 1f - Margin), Mathf.Clamp(pointer.y, Margin, height - 1f - Margin));
+            return Mathf.Abs(place.x - pointer.x) > Slack || Mathf.Abs(place.y - pointer.y) > Slack;
         }
     }
 }
