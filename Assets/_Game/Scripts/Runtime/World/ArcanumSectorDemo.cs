@@ -2076,7 +2076,10 @@ namespace Arcanum.Runtime.World
             Formats.Dialog.SpokenLine line = ScriptLine(dlg, lineNum, obj);
             string text = Formats.Dialog.DialogText.ForDisplay(line.Text);
             Debug.Log($"[Script] {tag} '{(obj != null ? obj.DisplayName : "?")}': {text}", this);
-            if (toHud)
+            // A packed item has no map position to float the line over, so it goes to the message window
+            // like a printed line — inven_ui.c's examine always lands there, never as a bubble over a
+            // holder's head.
+            if (toHud || (obj && obj.IsInInventory))
             {
                 // A printed line belongs to the message window and never takes a spoken line's place:
                 // an empty one shows nothing.

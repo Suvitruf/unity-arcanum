@@ -31,7 +31,7 @@ namespace Arcanum.Runtime.World
         void NoticePickedPocket();
         bool BeginTheft(WorldObject target, WorldObject item, bool plant);
 
-        bool ExamineItem(WorldObject item);
+        void ExamineItem(WorldObject item);
         string LoadSummary(WorldObject holder, string separator, bool showSpeed = true);
 
         void UseOwnItem(WorldObject item, bool onSelf);
