@@ -120,7 +120,10 @@ namespace Arcanum.Runtime.UI
                     _ => top
                 };
                 Vector2 p = anchor + offset;
-                if (p.x >= 0 && p.y >= 41 && p.x + w <= screen.x && p.y + h <= screen.y - 159) return offset;
+                // CE's tb_calc_rect only clips to the full iso window and trusts the camera to keep speakers clear
+                // of the chrome. 259 is the gap above the reply options box's top edge (y=341 of 600) rather than
+                // just the bottom bar's 159, so a bubble never lands on the options list regardless of framing.
+                if (p.x >= 0 && p.y >= 41 && p.x + w <= screen.x && p.y + h <= screen.y - 259) return offset;
             }
             return top;
         }
