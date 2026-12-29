@@ -89,8 +89,16 @@ namespace Arcanum.Runtime.UI
             if (device == Controls.InputDeviceKind.Touch || device == Controls.InputDeviceKind.Gamepad)
             {
                 Release();
+                Confine(false);
                 return;
             }
+            // The art is a hardware pointer: the system only draws it over our own window. A full-screen
+            // window on a Mac leaves the menu bar's strip above itself, and the pointer pushed off the top
+            // carries on into it, where the system's own arrow stands in for the scroll one — the view
+            // scrolls with no arrow to show for it. Held inside the window it rests on the top row
+            // instead, which is the edge all the same.
+            // Only full screen: a window the pointer may not leave is no way to treat a desktop.
+            Confine(Screen.fullScreen);
 
             // The slide show plays with no pointer (slide_ui.c:129-144), and a film draws over it.
             bool hide = _cutscenes.IsScreenTaken;
@@ -309,11 +317,26 @@ namespace Arcanum.Runtime.UI
             Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
         }
 
-        private void OnDisable() => Release();
+        // The pointer is kept inside the window (Cursor.lockState is the whole application's, so it is
+        // put back whenever this pointer is not the one being drawn). The lock is what asks the system to
+        // do it — which Windows and Linux do and macOS does not — and the warp is what does it there.
+        private void Confine(bool confine)
+        {
+            CursorLockMode wanted = confine ? CursorLockMode.Confined : CursorLockMode.None;
+            if (Cursor.lockState != wanted) Cursor.lockState = wanted;
+            if (confine) Controls.PointerConfine.ToWindow(_input);
+        }
+
+        private void OnDisable()
+        {
+            Release();
+            Confine(false);
+        }
 
         private void OnDestroy()
         {
             Release();
+            Confine(false);
             foreach ((Texture2D texture, Vector2 _) in _built.Values)
                 if (texture) Destroy(texture);
             _built.Clear();
