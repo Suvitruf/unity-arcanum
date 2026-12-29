@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using ApanasikDI;
 using Arcanum.Runtime.Character;
-using Arcanum.Runtime.Controls;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -47,13 +46,11 @@ namespace Arcanum.Runtime.UI
         [Inject] private HudMessages _messages;
         [Inject] private UiSpriteProvider _sprites;
         [Inject] private GameEvents _events;
-        [Inject] private InputMap _keys;
 
         private readonly List<int> _portraits = new List<int>();
         private int _portraitIdx;
         private Description _description;
         private string _previousName;
-        private bool _hasTextEntry;
         private string NameHint => _texts.Menu(500).Trim();
 
         protected override void OnInit()
@@ -71,16 +68,11 @@ namespace Arcanum.Runtime.UI
             if (_backBtn != null) _backBtn.onClick.AddListener(Back);    // engine BackBut
             if (_nameInput)
             {
-                // WindowModal alone doesn't mute hotkeys: A still presses the recent hotkey bar slot,
-                // 1-9/0 still press its numbered slots.
                 _nameInput.onSelect.AddListener(value =>
                 {
                     _previousName = value;
                     _nameInput.text = "";
-                    _keys.PushContext(InputContext.TextEntry);
-                    _hasTextEntry = true;
                 });
-                _nameInput.onDeselect.AddListener(_ => ReleaseTextEntry());
                 _nameInput.onEndEdit.AddListener(value =>
                 {
                     if (_nameInput.wasCanceled) _nameInput.text = _previousName;
@@ -140,16 +132,6 @@ namespace Arcanum.Runtime.UI
         protected override void OnHide()
         {
             Preview = false;
-            ReleaseTextEntry();
-        }
-
-        private void OnDisable() => ReleaseTextEntry(); // Unity calls this before OnDestroy, covering teardown without Hide.
-
-        private void ReleaseTextEntry()
-        {
-            if (!_hasTextEntry) return;
-            _hasTextEntry = false;
-            _keys.PopContext(InputContext.TextEntry);
         }
 
         private void ShowPregen(int index)
