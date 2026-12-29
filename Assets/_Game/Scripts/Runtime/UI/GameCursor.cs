@@ -92,9 +92,9 @@ namespace Arcanum.Runtime.UI
                 Confine(false);
                 return;
             }
-            // The art is a hardware pointer, and off the top of a full-screen window on a Mac it reaches
-            // the strip macOS keeps above it, where the system draws its own arrow instead and the view
-            // scrolls with no arrow to show for it. Held inside it rests on the top row, the edge all the same.
+            // As in the original, whose screen is the whole of it: with a second display beside this one, the
+            // pointer would otherwise go past the edge that scrolls the view. On a Mac it also keeps to the
+            // game's own art, for the strip macOS has above a full-screen window belongs to the system's arrow.
             // Only full screen: a window the pointer may not leave is no way to treat a desktop.
             Confine(Screen.fullScreen);
 
@@ -315,8 +315,8 @@ namespace Arcanum.Runtime.UI
             Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
         }
 
-        // The lock asks the system to keep the pointer in the window — Windows and Linux do it and macOS
-        // does not, where the warp stands in. Cursor.lockState is the whole application's, so it is let go
+        // Windows and Linux keep the pointer in the window when asked, for macOS PointerConfine does it.
+        // Cursor.lockState is the whole application's, so it is let go
         // whenever our own art is not the one drawn.
         private void Confine(bool confine)
         {

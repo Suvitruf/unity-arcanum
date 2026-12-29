@@ -133,6 +133,8 @@ is the pointing device. Called shots use art 818 for the head, 820 for an arm an
 
 **Scrolling at the edge of the screen.** With the pointer against the edge of the window the view moves that way and the pointer turns into an arrow, as in the original: 20 pixels to the side or 10 up and down every 28 ms, and no farther from the character than Perception / 2 + 3 tiles. At the limit the arrow is crossed out. `ViewScroll` holds the rule, `ScreenEdge` finds the edge, `IsoCameraController` moves the view. It works in the world, while a target is picked and in a conversation, not under a window. When the character walks away from the middle, the view returns to it.
 
+In full screen the pointer stays inside the window, as on the original's own screen, so that a second display does not take it past the edge that scrolls (`GameCursor`, `Cursor.lockState`). macOS does not keep it there and draws its own arrow in the strip above a full-screen window. `PointerConfine` therefore puts the pointer back six pixels inside the window there, and the edge is eight pixels wide instead of two. In a window the pointer is free on every system.
+
 To add a cursor mode, add its state to `CursorArt.State`, map it in `CursorArt.OfMode` and set the state in `GameCursor.Wanted`. Check the hot spot and animation at each interface scale.
 
 ### The action-point bar
