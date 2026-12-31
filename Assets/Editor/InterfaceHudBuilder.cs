@@ -751,12 +751,13 @@ namespace Arcanum.Editor.UI
 
         // The bottom bar's ten-segment XP gauge (intgame_refresh_experience_gauges, retail 0x556C20): the
         // track is already part of the bottom bar's own art, same as the hotkey slot frames above — only the
-        // ten lit pips (interface arts 773-782, 38x10, screen y 478) and the thin "mag" fill underneath them
-        // (772, a 372x3 strip at 216,488) are drawn over it. The engine redraws the strip by cropping its
-        // source rect to <c>width * (cnt % 100) / 100</c> — a fillAmount bar, not an on/off glow.
+        // ten lit pips (interface arts 773-782, 36 to 40 wide and 10 high, screen y 478) and the thin "mag"
+        // fill underneath them (772, a 372x3 strip at 216,488) are drawn over it. The engine redraws the strip
+        // by cropping its source rect to <c>width * (cnt % 100) / 100</c> — a fillAmount bar, not an on/off glow.
         private static ExperienceGaugeBar AddExperienceGauge(Transform col)
         {
             int[] segmentX = { 211, 249, 287, 327, 365, 403, 439, 478, 516, 555 };
+            int[] segmentWidth = { 38, 38, 40, 38, 38, 36, 39, 38, 39, 39 }; // each picture's own
             RectTransform root = Place("ExperienceGauge", col, 0, 0, 800, 600, false);
             var gauge = root.gameObject.AddComponent<ExperienceGaugeBar>();
             var so = new SerializedObject(gauge);
@@ -764,7 +765,7 @@ namespace Arcanum.Editor.UI
             segments.arraySize = segmentX.Length;
             for (int i = 0; i < segmentX.Length; i++)
             {
-                RectTransform seg = Place("Segment" + i, root, segmentX[i], 478, 38, 10, true);
+                RectTransform seg = Place("Segment" + i, root, segmentX[i], 478, segmentWidth[i], 10, true);
                 seg.gameObject.AddComponent<Image>().raycastTarget = false;
                 seg.gameObject.AddComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(773 + i);
                 segments.GetArrayElementAtIndex(i).objectReferenceValue = seg.gameObject;

@@ -42,6 +42,8 @@ at its native 28×96 size, so its highlights and surface retain their shape.
 `InterfaceHud` supplies the levels and switches the red health sprite to yellow
 while the player is poisoned. Fatigue always uses the blue vial.
 
+The gauge of experience between the hotkeys and the message window is an `ExperienceGaugeBar`: ten lights and a thin strip under them, fed by `InterfaceHud` with the progress to the next level. The Modern skin has none.
+
 A custom HUD based on the old solid fills needs to bind `HealthVial` and
 `FatigueVial` in place of `_healthFill` and `_fatigueFill`. To regenerate the
 Classic HUD, use **Arcanum → UI → Create Main Interface HUD Prefab**.
