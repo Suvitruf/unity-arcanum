@@ -1064,14 +1064,13 @@ namespace Arcanum.Runtime.UI
             if (_mode == Mode.Barter && !_freeTrade && d.Item) Quote(d.Item, d.Holder == _pc);
         }
 
-        // inven_ui.c always shows the description, unlike the world pointer's sub_551910, which lets the
-        // script's run_default suppress it (ExamineUnderPointer). The rollover goes up first so a script's
-        // own kept message (PRINT_LINE/FLOAT_LINE) — which persists over the rollover by design, see
-        // InterfaceHud.DrawKept — is what's left showing, not immediately drawn over by it.
-        private void ShowItemDescription(WorldObject item)
+        // The same sub_57CCF0 (tb_ui.c:262) as for a thing in the world: the examine script runs first and
+        // may want no description to follow. The text it has printed is what the window shows then.
+        private bool ShowItemDescription(WorldObject item)
         {
-            if (_hud) _hud.SetPanelRolloverObject(item);
-            if (HasWorld) _world.ExamineItem(item);
+            bool described = !HasWorld || _world.ExamineItem(item);
+            if (_hud) _hud.SetPanelRolloverObject(item, described);
+            return described;
         }
 
         private void ClearHover()
@@ -1091,9 +1090,9 @@ namespace Arcanum.Runtime.UI
             ClearHover();
             if (!item) return "nothing";
             _hovered = item;
-            ShowItemDescription(item);
+            bool described = ShowItemDescription(item);
             if (_mode == Mode.Barter && !_freeTrade) Quote(item, holder == _pc);
-            return $"price={_quotedPrice} said='{_barterStatus}'";
+            return $"described={described} price={_quotedPrice} said='{_barterStatus}'";
         }
 
         // A chatter line ready for the status label: @name@ codes expanded, %d placeholders filled with

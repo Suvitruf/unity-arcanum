@@ -42,12 +42,8 @@ namespace Arcanum.Runtime.World
         Critter IInventoryWorld.AdjacentFollower(Critter subject, bool isNext) => AdjacentFollower(subject, isNext);
 
         /// <summary>The pointer rests on a thing of the inventory window (<c>sub_57CD60</c>, tb_ui.c:270): its
-        /// <c>SAP_EXAMINE</c> script runs for the player. Unlike the world pointer's examine (<see cref="ExamineUnderPointer"/>),
-        /// the returned <c>run_default</c> does not suppress the item's description — inven_ui.c always shows it after.</summary>
-        public void ExamineItem(WorldObject item)
-        {
-            if (item && _playerObject) RunExamineScript(item, _playerObject);
-        }
+        /// <c>SAP_EXAMINE</c> script runs for the player. False when it wants no description to follow.</summary>
+        public bool ExamineItem(WorldObject item) => item && _playerObject && RunExamineScript(item, _playerObject);
 
         private void RefreshEquipment(WorldObject holder)
         {

@@ -503,7 +503,7 @@ namespace Arcanum.Runtime.UI
         {
             WorldObject body = critter?.Body;
             bool describe = _demo && _demo.ExaminePortraitFollower(body);
-            if (_hud) _hud.SetPanelRolloverObject(describe ? body : null);
+            if (_hud) _hud.SetPanelRolloverObject(body, describe);
         }
     }
 

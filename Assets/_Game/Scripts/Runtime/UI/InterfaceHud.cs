@@ -641,10 +641,12 @@ namespace Arcanum.Runtime.UI
         /// <summary>The same block for an object the pointer is on in the interface itself (a follower's
         /// portrait). It wins over the world's object, which is shown again once this one is cleared —
         /// the world hover reports "nothing" the moment the pointer comes onto the interface, and would
-        /// otherwise wipe the description it has just been given.</summary>
-        public void SetPanelRolloverObject(World.WorldObject obj)
+        /// otherwise wipe the description it has just been given. An object whose examine script wants no
+        /// description leaves the window as it is, with the line the script has printed there.</summary>
+        public void SetPanelRolloverObject(World.WorldObject obj, bool isDescribed = true)
         {
             _panelRollover = obj;
+            if (obj && !isDescribed) return;
             ShowRolloverObject(obj ? obj : _worldRollover);
         }
 
