@@ -46,11 +46,12 @@ namespace Arcanum.Formats.Text
             _backup = _text.ToString();
         }
 
-        /// <summary>Types one character; false when it is refused — a control character, a character
-        /// outside the single-byte set, or no room left.</summary>
+        /// <summary>Types one character; false when it is refused — a control character, half of a pair, or no
+        /// room left. The engine takes the single bytes of its code page; here it is any letter, so that a
+        /// player can write in the language the game speaks.</summary>
         public bool Type(char ch)
         {
-            if (ch < ' ' || ch > 0xFF || Position >= _size - 1) return false;
+            if (ch < ' ' || char.IsSurrogate(ch) || Position >= _size - 1) return false;
             if (IsOverwriting && Position < _text.Length)
             {
                 _text[Position] = ch;

@@ -22,6 +22,7 @@ namespace Arcanum.Runtime.UI
         [Inject] private ClientSettings _settings;
         [Inject] private GameInput _input;
         [Inject] private InputMap _keys;
+        [Inject] private World.GameTexts _texts;
 
         private const string Waiting = "press a key";
 
@@ -112,7 +113,7 @@ namespace Arcanum.Runtime.UI
             _releaseFrame = -1;
             _keys.IsCapturing = true;
             Refresh();
-            SetStatus($"Press a key for {ControlNames.ActionName(action)}. Esc cancels.");
+            SetStatus(_texts.Own("Press a key for %1. Esc cancels.", Name(action)));
         }
 
         /// <summary>Gives a key to an action — what a captured key press does. False when the key is
@@ -122,13 +123,13 @@ namespace Arcanum.Runtime.UI
             EndCapture();
             if (!ControlNames.IsBindable(key))
             {
-                SetStatus($"{ControlNames.KeyName(key)} cannot be used.");
+                SetStatus(_texts.Own("%1 cannot be used.", ControlNames.KeyName(key)));
                 return false;
             }
             if (!_keys.Rebind(action, key))
             {
-                string owner = _keys.TryFindAction(key, out GameAction other) ? ControlNames.ActionName(other) : "another action";
-                SetStatus($"{ControlNames.KeyName(key)} is already used for {owner}.");
+                string owner = _keys.TryFindAction(key, out GameAction other) ? Name(other) : _texts.Own("another action");
+                SetStatus(_texts.Own("%1 is already used for %2.", ControlNames.KeyName(key), owner));
                 return false;
             }
             PlayerPrefs.Save();
@@ -144,7 +145,7 @@ namespace Arcanum.Runtime.UI
             _keys.ResetBindings();
             _settings.TouchSecondary = TouchSecondary.LongPress; // saves the preferences
             Refresh();
-            SetStatus("Default controls restored.");
+            SetStatus(_texts.Own("Default controls restored."));
         }
 
         /// <summary>The rows as shown, one "Action=Key" per line (probes).</summary>
@@ -180,7 +181,7 @@ namespace Arcanum.Runtime.UI
                 var rt = (RectTransform)row.transform;
                 rt.anchoredPosition = new Vector2(0f, -_actions.Count * RowHeight);
                 Transform name = row.transform.Find("Name"), key = row.transform.Find("Key");
-                if (name && name.TryGetComponent(out TMP_Text nameLabel)) nameLabel.text = ControlNames.ActionName(action);
+                if (name && name.TryGetComponent(out TMP_Text nameLabel)) nameLabel.text = Name(action);
                 TMP_Text keyLabel = key ? key.GetComponent<TMP_Text>() : null;
                 if (key && key.TryGetComponent(out Button button))
                 {
@@ -195,7 +196,7 @@ namespace Arcanum.Runtime.UI
             if (DefaultsButton) DefaultsButton.onClick.AddListener(RestoreDefaults);
             if (!TouchSecondaryChoice) return;
             var names = new List<string>();
-            foreach (TouchSecondary secondary in TouchChoices) names.Add(TouchName(secondary));
+            foreach (TouchSecondary secondary in TouchChoices) names.Add(_texts.Own(TouchName(secondary)));
             TouchSecondaryChoice.ClearOptions();
             TouchSecondaryChoice.AddOptions(names);
             TouchSecondaryChoice.onValueChanged.AddListener(row => ChooseTouchSecondary(TouchChoices[row]));
@@ -207,13 +208,15 @@ namespace Arcanum.Runtime.UI
                 TouchSecondaryChoice.SetValueWithoutNotify(System.Array.IndexOf(TouchChoices, _settings.TouchSecondary));
             for (int i = 0; i < _actions.Count; i++)
                 if (_keyLabels[i])
-                    _keyLabels[i].text = i == _capturing ? Waiting : ControlNames.BindingName(_keys, _actions[i]);
+                    _keyLabels[i].text = i == _capturing ? _texts.Own(Waiting) : ControlNames.BindingName(_keys, _actions[i]);
         }
 
         private void SetStatus(string text)
         {
             if (Status) Status.text = text;
         }
+
+        private string Name(GameAction action) => _texts.Own(ControlNames.ActionName(action));
 
         private static string TouchName(TouchSecondary secondary)
         {

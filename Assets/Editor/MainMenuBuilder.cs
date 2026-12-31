@@ -114,9 +114,9 @@ namespace Arcanum.Editor.UI
             Toggle extraCombatHud = LabeledToggle(optionsPage.transform, "Extra combat HUD", Row(15));
             // Interface choice (client-side, default OFF = the original interface — UiSkinSettings).
             Toggle modernUi = LabeledToggle(optionsPage.transform, "Modern interface (on next load)", Row(16));
-            (Button display, _) = TextButton("Display", optionsPage.transform, 326, 444, "Display", 20, 84);
-            (Button controls, _) = TextButton("Controls", optionsPage.transform, 416, 444, "Controls", 20, 92);
-            (Button back, _) = TextButton("Back", optionsPage.transform, 496, 444, "Back", 20, 62);
+            (Button display, _) = TextButton("Display", optionsPage.transform, 326, 444, "Display", 20, 80);
+            (Button controls, _) = TextButton("Controls", optionsPage.transform, 412, 444, "Controls", 20, 84);
+            (Button back, _) = TextButton("Back", optionsPage.transform, 494, 444, "Back", 20, 60);
             optionsPage.SetActive(false);
 
             ControlsPage controlsPage = BuildControlsPage(rt, out Button controlsBack);
@@ -385,9 +385,21 @@ namespace Arcanum.Editor.UI
             hint.text = "The world is drawn pixel for pixel: at a lower resolution it is larger, and you see less of it.";
 
             // Kept with the profile (GameplaySettings), off as in retail. The Options page has no row left.
-            projectedShadows = LabeledToggle(page.transform, "Shadows by the sun and lamps", rowY + 136);
-            smoothDaylight = LabeledToggle(page.transform, "Smooth change of daylight", rowY + 156);
-            smoothRoofs = LabeledToggle(page.transform, "Roofs and near walls fade", rowY + 176);
+            projectedShadows = LabeledToggle(page.transform, "Shadows by the sun and lamps", rowY + 126);
+            smoothDaylight = LabeledToggle(page.transform, "Smooth change of daylight", rowY + 146);
+            smoothRoofs = LabeledToggle(page.transform, "Roofs and near walls fade", rowY + 166);
+
+            // Client-side, like the interface: LanguageSettings and ClientSettings.
+            const int languageY = rowY + 192;
+            TMP_Text languageCaption = Label("LanguageLabel", page.transform, left + labelWidth / 2, languageY, labelWidth, rowHeight, 14);
+            languageCaption.alignment = TextAlignmentOptions.MidlineLeft;
+            languageCaption.textWrappingMode = TextWrappingModes.NoWrap;
+            languageCaption.text = "Language";
+            TMP_Dropdown language = Dropdown("Language", page.transform, left + labelWidth, languageY, width - labelWidth, rowHeight, LanguageSettings.Known.Length);
+            Toggle originalFonts = LabeledToggle(page.transform, "Fonts of the original", languageY + 31);
+            TMP_Text languageHint = Label("LanguageHint", page.transform, 410, languageY + 49, width, 18, 13);
+            languageHint.alignment = TextAlignmentOptions.TopLeft;
+            languageHint.text = "Both change with the next load.";
 
             (back, _) = TextButton("Back", page.transform, 410, 444, "Back", 22, 90);
             page.SetActive(false);
@@ -396,6 +408,8 @@ namespace Arcanum.Editor.UI
             var so = new SerializedObject(component);
             so.FindProperty("ResolutionChoice").objectReferenceValue = resolution;
             so.FindProperty("FullScreenToggle").objectReferenceValue = fullScreen;
+            so.FindProperty("LanguageChoice").objectReferenceValue = language;
+            so.FindProperty("OriginalFontsToggle").objectReferenceValue = originalFonts;
             GameObject[] screenModeParts = { caption.gameObject, resolution.gameObject, fullScreen.gameObject, hint.gameObject };
             SerializedProperty parts = so.FindProperty("ScreenModeParts");
             parts.arraySize = screenModeParts.Length;
@@ -418,8 +432,8 @@ namespace Arcanum.Editor.UI
 
             TMP_Text touchLabel = Label("TouchLabel", page.transform, listX + 4 + touchLabelWidth / 2, touchY, touchLabelWidth, touchHeight, 14);
             touchLabel.alignment = TextAlignmentOptions.MidlineLeft;
-            touchLabel.textWrappingMode = TextWrappingModes.NoWrap;
             touchLabel.text = "Touch attack";
+            Fit(touchLabel);
             TMP_Dropdown touch = Dropdown("TouchSecondary", page.transform, listX + 4 + touchLabelWidth, touchY,
                 listWidth - 4 - touchLabelWidth, touchHeight, 4);
 
@@ -454,7 +468,7 @@ namespace Arcanum.Editor.UI
             var nameText = nameGo.GetComponent<TextMeshProUGUI>();
             nameText.fontSize = 14;
             nameText.alignment = TextAlignmentOptions.MidlineLeft;
-            nameText.textWrappingMode = TextWrappingModes.NoWrap;
+            Fit(nameText);
             nameText.overflowMode = TextOverflowModes.Ellipsis;
             nameText.color = Parchment;
             nameText.raycastTarget = false;
@@ -538,6 +552,7 @@ namespace Arcanum.Editor.UI
             t.fontStyle = FontStyles.Bold;
             t.alignment = TextAlignmentOptions.Center;
             t.color = Parchment;
+            Fit(t);
 
             var btn = go.GetComponent<Button>();
             btn.targetGraphic = t;
@@ -581,6 +596,7 @@ namespace Arcanum.Editor.UI
             labelRt.anchoredPosition = new Vector2(28, 0);
             label.alignment = TextAlignmentOptions.MidlineLeft;
             label.text = caption;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
             label.raycastTarget = true; // Let a click on the caption reach the parent toggle.
 
             var toggle = go.GetComponent<Toggle>();
@@ -592,10 +608,10 @@ namespace Arcanum.Editor.UI
 
         private static Slider LabeledSlider(Transform parent, string caption, int y, int x, int width, out TMP_Text label)
         {
-            label = Label(caption.Replace(" ", ""), parent, x, y, width, 20, 16);
+            label = Label(caption.Replace(" ", ""), parent, x, y, width + 8, 20, 16); // a caption with its value is wider than a narrow slider
             label.alignment = TextAlignmentOptions.Center;
-            label.textWrappingMode = TextWrappingModes.NoWrap; // a caption with its value is wider than a narrow slider
             label.text = caption;
+            Fit(label);
 
             var go = Child(caption.Replace(" ", "") + "Slider", parent, typeof(RectTransform), typeof(Slider));
             Place((RectTransform)go.transform, x - width / 2, y + 20, width, 12);
@@ -718,6 +734,15 @@ namespace Arcanum.Editor.UI
             t.color = Parchment;
             t.raycastTarget = false;
             return t;
+        }
+
+        // On one line, and smaller when that is wider than its room: the words of another language are longer.
+        private static void Fit(TMP_Text text)
+        {
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            text.enableAutoSizing = true;
+            text.fontSizeMax = text.fontSize;
+            text.fontSizeMin = text.fontSize * 0.65f;
         }
 
         private static void Place(RectTransform rt, int x, int y, int w, int h)

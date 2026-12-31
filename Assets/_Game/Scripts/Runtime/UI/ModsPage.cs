@@ -59,6 +59,7 @@ namespace Arcanum.Runtime.UI
 
         [Inject] private Controls.GameInput _input;
         [Inject] private GameFiles _files;
+        [Inject] private World.GameTexts _texts;
 
         private readonly Dictionary<string, ModContents> _contents = new Dictionary<string, ModContents>(); // by the folder of the mod
         private ModLibrary _library;
@@ -121,12 +122,12 @@ namespace Arcanum.Runtime.UI
             if (_library == null)
             {
                 RefreshRows();
-                Details.text = "Mods cannot be used here.";
+                Details.text = _texts.Own("Mods cannot be used here.");
                 return;
             }
             Select(0);
             bool isFound = false;
-            Do("Looking for mods...", () => isFound = _library.Discover(_files.Catalog), () =>
+            Do(_texts.Own("Looking for mods..."), () => isFound = _library.Discover(_files.Catalog), () =>
             {
                 if (isFound) Write();
                 ReadContents();
@@ -187,7 +188,8 @@ namespace Arcanum.Runtime.UI
             _task = null;
             _progress = null;
             Exception error = done.Exception?.InnerException;
-            Message.text = done.IsCanceled || error is OperationCanceledException ? "Nothing was added." : error != null ? "It did not work: " + error.Message : "";
+            Message.text = done.IsCanceled || error is OperationCanceledException ? _texts.Own("Nothing was added.")
+                : error != null ? _texts.Own("It did not work: %1", error.Message) : "";
             if (error != null && !(error is OperationCanceledException)) Debug.LogException(error, this);
             if (error == null && !done.IsCanceled) next?.Invoke();
             Refresh();
@@ -308,8 +310,11 @@ namespace Arcanum.Runtime.UI
             Keep();
         }
 
-        private static string TellLetters(int? chosen, CodePage found)
-            => chosen.HasValue ? $"\nLetters of its texts: {CodePage.Find(chosen.Value)?.Name}, as you chose." : found == null || found == CodePage.Western ? "" : $"\nLetters of its texts: {found.Name}.";
+        private string TellLetters(int? chosen, CodePage found)
+        {
+            if (chosen.HasValue) return "\n" + _texts.Own("Letters of its texts: %1, as you chose.", _texts.Own(CodePage.Find(chosen.Value)?.Name ?? ""));
+            return found == null || found == CodePage.Western ? "" : "\n" + _texts.Own("Letters of its texts: %1.", _texts.Own(found.Name));
+        }
 
         // The list goes to the disk with every change, and a changed one is tried again.
         private void Keep()
@@ -323,7 +328,7 @@ namespace Arcanum.Runtime.UI
         private void Write()
         {
             try { _library.Save(); }
-            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Message.text = "The list cannot be kept: " + e.Message; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Message.text = _texts.Own("The list cannot be kept: %1", e.Message); }
         }
 
         private void Refresh()
@@ -364,8 +369,8 @@ namespace Arcanum.Runtime.UI
             Letters.interactable = _library != null;
             Switch.interactable = mod != null;
             Kind.interactable = _library != null && (mod == null ? _files.StoriesOf(_library).Count > 1 : known == null || known.Variants.Length > 1);
-            KindLabel.text = mod == null ? "Story" : known != null && known.Variants.Length > 1 ? "Language" : "Kind";
-            SwitchLabel.text = mod?.IsOn == true ? "Turn off" : "Turn on";
+            KindLabel.text = mod == null ? _texts.Own("Story") : known != null && known.Variants.Length > 1 ? _texts.Own("Language") : _texts.Own("Kind");
+            SwitchLabel.text = mod?.IsOn == true ? _texts.Own("Turn off") : _texts.Own("Turn on");
             Sooner.interactable = _selected > 1;
             Later.interactable = mod != null && _selected < _library.Mods.Count;
         }
@@ -374,14 +379,14 @@ namespace Arcanum.Runtime.UI
 
         private string TellGame()
         {
-            const string Order = "The mods are laid over the game from the top of the list to its end: a later one covers those before it. Your files of Arcanum are never changed.";
             if (_library == null) return "";
-            if (_files.IsSuspended) return $"The game did not start with these mods and runs without them. Change the list to try again.\n\n{Order}";
-            string text = _library.Mods.Count == 0
-                ? $"No mods yet. Press Add and choose the folder of a mod or its .zip. An installer (.exe) has to be unpacked first.\n\n{Order}" : Order;
+            string order = _texts.Own("The mods are laid over the game from the top of the list to its end: a later one covers those before it. Your files of Arcanum are never changed.");
+            if (_files.IsSuspended) return _texts.Own("The game did not start with these mods and runs without them. Change the list to try again.") + "\n\n" + order;
+            string text = _library.Mods.Count > 0 ? order
+                : _texts.Own("No mods yet. Press Add and choose the folder of a mod or its .zip. An installer (.exe) has to be unpacked first.") + "\n\n" + order;
             string story = _files.StoryOf(_library);
-            string played = story == null ? "" : $"\n\nThe story that is played: {story}. It has saves of its own.";
-            return $"{text}{played}\n\nA mod can also be laid into\n{_library.Folder}\n{TellLetters(_library.CodePage, _files.Letters)}";
+            string played = story == null ? "" : "\n\n" + _texts.Own("The story that is played: %1. It has saves of its own.", story);
+            return $"{text}{played}\n\n{_texts.Own("A mod can also be laid into")}\n{_library.Folder}\n{TellLetters(_library.CodePage, _files.Letters)}";
         }
 
         private string Tell(Mod mod)
@@ -389,28 +394,31 @@ namespace Arcanum.Runtime.UI
             string root = _library.RootOf(mod);
             string text = mod.Name + "\n" + (mod.Kind switch
             {
-                ModKind.WholeGame => "A whole game: what stands before it in the list is not used.",
+                ModKind.WholeGame => _texts.Own("A whole game: what stands before it in the list is not used."),
                 ModKind.Module => mod.IsOn && InstallLayers.ModulesOf(_library.RootOf(mod)).Contains(_files.StoryOf(_library), StringComparer.OrdinalIgnoreCase)
-                    ? "A story of its own. It is the one that is played." : "A story of its own beside that of Arcanum. Turn it on to play it.",
-                _ => "An addition to the game.",
+                    ? _texts.Own("A story of its own. It is the one that is played.") : _texts.Own("A story of its own beside that of Arcanum. Turn it on to play it."),
+                _ => _texts.Own("An addition to the game."),
             });
             ModDescription known = _files.Catalog.Find(mod.Known);
             if (known != null)
             {
                 if (known.Name != mod.Name) text = $"{mod.Name}: {known.Name}{text.Substring(mod.Name.Length)}";
-                if (known.Variants.Length > 1) text += $"\nLanguage: {_files.Catalog.VariantOf(mod).Name}.";
-                if (known.WantsNewGame) text += "\nBegin a new game with it. Saves made without it can break.";
-                if (known.Note != null) text += "\n" + known.Note;
+                if (known.Variants.Length > 1) text += "\n" + _texts.Own("Language: %1.", _texts.Own(_files.Catalog.VariantOf(mod).Name));
+                if (known.WantsNewGame) text += "\n" + _texts.Own("Begin a new game with it. Saves made without it can break.");
+                if (known.Note != null) text += "\n" + _texts.Own(known.Note);
             }
             foreach (string trouble in Troubles(mod)) text += "\n(!) " + trouble;
-            if (!Directory.Exists(root)) return $"{text}\nIts folder is gone: {root}";
-            if (!ModLibrary.IsOwn(mod)) text += $"\nRead from {root}";
+            if (!Directory.Exists(root)) return text + "\n" + _texts.Own("Its folder is gone: %1", root);
+            if (!ModLibrary.IsOwn(mod)) text += "\n" + _texts.Own("Read from %1", root);
             ModContents contents = ContentsOf(mod);
-            if (contents == null) return text + "\nReading...";
-            text += $"\n{contents.FileCount} {(contents.FileCount == 1 ? "file" : "files")}: {string.Join(", ", contents.Layers.Take(SharedTold))}{(contents.Layers.Count > SharedTold ? $" and {contents.Layers.Count - SharedTold} more" : "")}";
-            if (contents.Unreadable.Count > 0) text += $"\nCannot be read: {string.Join(", ", contents.Unreadable)}";
+            if (contents == null) return text + "\n" + _texts.Own("Reading...");
+            string layers = string.Join(", ", contents.Layers.Take(SharedTold));
+            if (contents.Layers.Count > SharedTold) layers = _texts.Own("%1 and %2 more", layers, contents.Layers.Count - SharedTold);
+            text += "\n" + (contents.FileCount == 1 ? _texts.Own("1 file: %1", layers) : _texts.Own("%1 files: %2", contents.FileCount, layers));
+            if (contents.Unreadable.Count > 0) text += "\n" + _texts.Own("Cannot be read: %1", string.Join(", ", contents.Unreadable));
             text += TellLetters(mod.CodePage, contents.CodePage);
-            if (contents.Kind != mod.Kind) text += $"\nIt looks like {(contents.Kind == ModKind.WholeGame ? "a whole game" : contents.Kind == ModKind.Module ? "a story of its own" : "an addition")}.";
+            if (contents.Kind != mod.Kind) text += "\n" + (contents.Kind == ModKind.WholeGame ? _texts.Own("It looks like a whole game.")
+                : contents.Kind == ModKind.Module ? _texts.Own("It looks like a story of its own.") : _texts.Own("It looks like an addition."));
             return mod.IsOn ? text + TellShared(mod, contents) : text;
         }
 
@@ -421,9 +429,9 @@ namespace Arcanum.Runtime.UI
             if (known == null) yield break;
             List<Mod> under = _library.Mods.TakeWhile(other => other != mod).Where(other => other.IsOn).ToList();
             foreach (string id in known.Needs)
-                if (under.All(other => other.Known != id)) yield return $"It needs {_files.Catalog.Find(id).Name} turned on before it in the list.";
+                if (under.All(other => other.Known != id)) yield return _texts.Own("It needs %1 turned on before it in the list.", _files.Catalog.Find(id).Name);
             foreach (string id in known.Excludes)
-                if (_library.Mods.Any(other => other != mod && other.IsOn && other.Known == id)) yield return $"It does not go with {_files.Catalog.Find(id).Name}.";
+                if (_library.Mods.Any(other => other != mod && other.IsOn && other.Known == id)) yield return _texts.Own("It does not go with %1.", _files.Catalog.Find(id).Name);
         }
 
         // Two mods that bring one file cannot both have it: the player is told which one counts.
@@ -437,10 +445,10 @@ namespace Arcanum.Runtime.UI
                 if (other == mod || !other.IsOn || !(ContentsOf(other) is ModContents others)) continue;
                 List<string> files = contents.SharedWith(others).ToList();
                 if (files.Count == 0) continue;
-                string number = files.Count == 1 ? files[0] : $"{files.Count} files";
-                shared.Add(i < own ? $"Covers {number} of {other.Name}." : $"{other.Name} covers {number} of it.");
+                string number = files.Count == 1 ? files[0] : _texts.Own("%1 files", files.Count);
+                shared.Add(i < own ? _texts.Own("Covers %1 of %2.", number, other.Name) : _texts.Own("%1 covers %2 of it.", other.Name, number));
             }
-            string rest = shared.Count > SharedTold ? $"\nAnd so with {shared.Count - SharedTold} more." : "";
+            string rest = shared.Count > SharedTold ? "\n" + _texts.Own("And so with %1 more.", shared.Count - SharedTold) : "";
             return shared.Count == 0 ? "" : "\n" + string.Join("\n", shared.Take(SharedTold)) + rest;
         }
 
@@ -451,7 +459,8 @@ namespace Arcanum.Runtime.UI
             if (_browser == null)
             {
                 IReadOnlyList<string> roots = GameDataProviders.ForCurrentPlatform(this).BrowseRoots;
-                _browser = new FolderBrowser(BrowserPanel, roots, BrowserRow, Look, () => { }, _ => "Step into the folder of the mod and choose it, or choose a .zip.", ".zip");
+                _browser = new FolderBrowser(BrowserPanel, roots, BrowserRow, Look, () => { },
+                    _ => _texts.Own("Step into the folder of the mod and choose it, or choose a .zip."), ".zip", _texts);
             }
             _browser.Open(start);
         }
@@ -462,25 +471,26 @@ namespace Arcanum.Runtime.UI
             if (IsBusy || _library == null) return;
             _lastFolder = Path.GetDirectoryName(path);
             ModSource source = null;
-            Do("Looking into it...", () => source = ModSource.Look(path, _files.Catalog, _cancel.Token), () => Offer(source));
+            Do(_texts.Own("Looking into it..."), () => source = ModSource.Look(path, _files.Catalog, _cancel.Token), () => Offer(source));
         }
 
         private void Offer(ModSource source)
         {
             if (source.Problem != null)
             {
-                Message.text = source.Problem;
+                Message.text = _texts.Own(source.Problem, _texts.Own(source.Reason ?? ""));
                 return;
             }
             if (GameDataLocator.Find("arcanum2.dat") is string own && Path.GetFullPath(source.Path).Equals(Path.GetDirectoryName(Path.GetFullPath(own)), StringComparison.OrdinalIgnoreCase))
             {
-                Message.text = "These are the files of your game itself.";
+                Message.text = _texts.Own("These are the files of your game itself.");
                 return;
             }
             long size = source.Parts.Sum(part => part.Size);
-            string what = source.Parts.Count == 1 ? $"\"{source.Parts[0].Name}\"" : $"{source.Parts.Count} mods of \"{Path.GetFileName(source.Path)}\"";
+            string what = source.Parts.Count == 1 ? $"\"{source.Parts[0].Name}\"" : _texts.Own("%1 mods of \"%2\"", source.Parts.Count, Path.GetFileName(source.Path));
             if (source.IsZip) Install(source, isCopied: true);
-            else Ask($"{what}, {Megabytes(size)}. A copy stays when the folder goes. A large mod can be read where it lies.", "Copy", () => Install(source, isCopied: true), "Read there", () => Install(source, isCopied: false));
+            else Ask(_texts.Own("%1, %2. A copy stays when the folder goes. A large mod can be read where it lies.", what, Megabytes(size)),
+                _texts.Own("Copy"), () => Install(source, isCopied: true), _texts.Own("Read there"), () => Install(source, isCopied: false));
         }
 
         private void Install(ModSource source, bool isCopied)
@@ -516,23 +526,27 @@ namespace Arcanum.Runtime.UI
                 _selected = _library.Mods.Count - added.Count + 1;
                 _top = Mathf.Max(0, _selected - Rows.Length + 1);
                 Keep();
-                string left = source.LeftOut.Count > 0 ? $" The game has no use for {string.Join(", ", source.LeftOut.Take(SharedTold))}." : "";
-                Message.text = (added.Count == 1 ? "Added." : $"Added {added.Count} mods. Turn on those you want.") + left;
+                string left = source.LeftOut.Count > 0 ? " " + _texts.Own("The game has no use for %1.", string.Join(", ", source.LeftOut.Take(SharedTold))) : "";
+                Message.text = (added.Count == 1 ? _texts.Own("Added.") : _texts.Own("Added %1 mods. Turn on those you want.", added.Count)) + left;
                 ReadContents();
-            }, () => $"{(isCopied ? "Copying" : "Reading")}: {Megabytes(Interlocked.Read(ref progress.Done))} of {Megabytes(progress.Total)}");
+            }, () =>
+            {
+                string done = Megabytes(Interlocked.Read(ref progress.Done)), total = Megabytes(progress.Total);
+                return isCopied ? _texts.Own("Copying: %1 of %2", done, total) : _texts.Own("Reading: %1 of %2", done, total);
+            });
         }
 
         private static string FolderNameOf(string name)
             => new string(name.Select(sign => Path.GetInvalidFileNameChars().Contains(sign) || sign == '/' || sign == '\\' || sign == ':' ? '_' : sign).ToArray()).Trim('.', ' ') is { Length: > 0 } clean ? clean : "Mod";
 
-        private static string Megabytes(long bytes) => bytes < Megabyte ? "under 1 MB" : $"{bytes / Megabyte} MB";
+        private string Megabytes(long bytes) => bytes < Megabyte ? _texts.Own("under 1 MB") : _texts.Own("%1 MB", bytes / Megabyte);
 
         private void AskToRemove()
         {
             Mod mod = Selected;
             if (mod == null || IsBusy) return;
-            Ask(ModLibrary.IsOwn(mod) ? $"Delete \"{mod.Name}\" from the mods of the game?" : $"Take \"{mod.Name}\" out of the list? Its folder stays.",
-                ModLibrary.IsOwn(mod) ? "Delete" : "Take out", () => Do("Deleting...", () => _library.Remove(mod), () =>
+            Ask(ModLibrary.IsOwn(mod) ? _texts.Own("Delete \"%1\" from the mods of the game?", mod.Name) : _texts.Own("Take \"%1\" out of the list? Its folder stays.", mod.Name),
+                ModLibrary.IsOwn(mod) ? _texts.Own("Delete") : _texts.Own("Take out"), () => Do(_texts.Own("Deleting..."), () => _library.Remove(mod), () =>
                 {
                     _selected = Mathf.Min(_selected, _library.Mods.Count);
                     Keep();

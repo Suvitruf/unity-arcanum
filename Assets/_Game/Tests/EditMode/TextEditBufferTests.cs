@@ -34,13 +34,14 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
-        public void ControlAndWideCharactersAreRefused()
+        public void ControlCharactersAreRefused()
         {
             TextEditBuffer buffer = Typed("a");
             Assert.IsFalse(buffer.Type('\t'));
-            Assert.IsFalse(buffer.Type('\u0416'));
+            Assert.IsFalse(buffer.Type("\U0001D11E"[0]), "half of a pair");
             Assert.IsTrue(buffer.Type('é'));
-            Assert.AreEqual("aé", buffer.Text);
+            Assert.IsTrue(buffer.Type('\u0416'));
+            Assert.AreEqual("aé\u0416", buffer.Text);
         }
 
         [Test]

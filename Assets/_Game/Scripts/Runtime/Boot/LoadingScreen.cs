@@ -18,6 +18,7 @@ namespace Arcanum.Runtime.Boot
     {
         [Inject] private GameInput _input;
         [Inject] private UI.ScreenFader _fader;
+        [Inject] private Formats.Text.TextLanguage _language;
 
         private const float BarWidth = 460f, BarHeight = 14f;
 
@@ -52,7 +53,7 @@ namespace Arcanum.Runtime.Boot
         // The start may break off behind a menu, a film or a fade, all of which hide this screen.
         private void ShowFailure(Exception error)
         {
-            _failure = $"\n<color=#FF9A7A>The game cannot be loaded: {error.Message}</color>\n\nThe saved game was not touched. {_hint()}";
+            _failure = $"\n<color=#FF9A7A>{_language.Own("The game cannot be loaded: %1", error.Message)}</color>\n\n{_language.Own("The saved game was not touched.")} {_hint()}";
             _fader.Release();
             gameObject.SetActive(true);
             Refresh();

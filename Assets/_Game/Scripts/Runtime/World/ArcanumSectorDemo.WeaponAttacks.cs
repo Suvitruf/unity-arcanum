@@ -20,7 +20,7 @@ namespace Arcanum.Runtime.World
                 || !Combat.IsTurn(LocalCritter) || !CombatStats.CanAct(LocalCritter)) return false;
             _targeting.AimThrow(item, quantity);
             UI.FloatingText.Spawn(Player.transform.position + Vector3.up * FloatTextHeight,
-                "Choose where to throw " + item.DisplayName, Color.white);
+                _texts.Own("Choose where to throw %1", item.DisplayName), Color.white);
             return true;
         }
 

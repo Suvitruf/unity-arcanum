@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Arcanum.Formats.Database;
+using Arcanum.Formats.Text;
 
 namespace Arcanum.Formats.Dialog
 {
@@ -22,8 +23,9 @@ namespace Arcanum.Formats.Dialog
             internal readonly List<(int Number, DialogScript Script)> Recent = new List<(int, DialogScript)>(Capacity);
         }
 
-        /// <summary>Loads and parses the dialog for a number (e.g. 19 → <c>dlg/00019*.dlg</c>), or null if absent.</summary>
-        public static DialogScript Load(DatVirtualFileSystem vfs, int dialogNum)
+        /// <summary>Loads and parses the dialog for a number (e.g. 19 → <c>dlg/00019*.dlg</c>), or null if absent.
+        /// Its words are those of <paramref name="language"/>, which stays the same for a VFS.</summary>
+        public static DialogScript Load(DatVirtualFileSystem vfs, int dialogNum, TextLanguage language = null)
         {
             if (vfs == null || dialogNum <= 0) return null;
             Cache cache = CacheOf(vfs);
@@ -41,6 +43,7 @@ namespace Arcanum.Formats.Dialog
             DialogScript script = RetailDialogCorrections.Read(dialogNum, vfs.ReadText(path));
             if (script.LineNumbers.Count == 0) return null;
             script.Number = dialogNum;
+            language?.Apply(dialogNum, script);
             if (cache.Recent.Count == Capacity) cache.Recent.RemoveAt(0);
             cache.Recent.Add((dialogNum, script));
             return script;

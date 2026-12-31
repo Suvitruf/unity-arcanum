@@ -50,6 +50,9 @@ namespace Arcanum.Runtime.Saves
             return Path.Combine(folder, Path.GetFileName(path));
         }
 
+        /// <summary>Told of every save, read or new, before anything of it is played.</summary>
+        internal Action<CharacterSaveData> Opened { get; set; }
+
         public bool AtTitle { get; private set; }
         internal bool ResumeSinglePlayer { get; private set; }
 
@@ -59,15 +62,18 @@ namespace Arcanum.Runtime.Saves
         /// <summary>The files the game is played with now. Every save is written with them.</summary>
         internal DataSet Files { get; set; }
 
+        /// <summary>The words for what the player is told of a save.</summary>
+        internal World.GameTexts Texts { get; set; } = new World.GameTexts(null);
+
         /// <summary>How the files of a save differ from those of now, in words for the player; null when they do not.</summary>
-        internal string FileDifference(CharacterSaveData data) => DataSet.Difference(data?.Files, Files);
+        internal string FileDifference(CharacterSaveData data) => DataSet.Difference(data?.Files, Files, Texts);
 
         // A game goes on with other files than it was saved with. A slot stays as it is until the player saves over it, but
         // the Auto-Save is written again in a minute: it is kept in a slot of its own first.
         private void KeepOtherFiles(int id, CharacterSaveData data)
         {
             if (id != AutoSlot || WritesSuppressed || IsFixtureProfile || FileDifference(data) == null) return;
-            data.SaveName = "Auto-Save with other files";
+            data.SaveName = Texts.Own("Auto-Save with other files");
             lock (_writeLock) WriteFile(SlotPath(FreeSlot()), data);
             data.SaveName = null;
         }
@@ -89,6 +95,7 @@ namespace Arcanum.Runtime.Saves
                 if (snapshot == null) return false;
                 KeepOtherFiles(slot.Value, snapshot);
                 Data = snapshot;
+                Opened?.Invoke(Data);
                 IsNewGame = false;
             }
             AtTitle = false;
@@ -212,6 +219,7 @@ namespace Arcanum.Runtime.Saves
             Data = showTitle ? null : resumed ?? Load(_savePath);
             IsNewGame = Data == null;
             Data ??= new CharacterSaveData();
+            Opened?.Invoke(Data);
 #if !UNITY_WEBGL || UNITY_EDITOR
             _worker = new Thread(WriteLoop) { IsBackground = true, Name = "ArcanumSaveWriter", Priority = System.Threading.ThreadPriority.BelowNormal };
             _worker.Start();

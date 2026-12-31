@@ -25,7 +25,7 @@ The title screen uses the selected options for a new character. Loading an exist
 | `SmoothDaylight` | Off | Change the daylight by the minute in place of once an hour. |
 | `SmoothRoofs` | Off | Fade [roofs and near walls](roofs-and-walls.md) in and out. |
 
-Preferences of the machine are kept in PlayerPrefs, not in the save: the key bindings, the volumes, Brightness, the [interface skin](ui-skins.md), the duration of texts and the choice for [touch screens](controls.md#touch-screens). The Display page also sets the resolution and full screen. `ScreenModes` applies them with Unity's own preference, so the window opens as it was left.
+Preferences of the machine are kept in PlayerPrefs, not in the save: the key bindings, the volumes, Brightness, the [interface skin](ui-skins.md), [whose letters draw the texts](ui-skins.md#the-originals-fonts), the [language](languages.md), the duration of texts and the choice for [touch screens](controls.md#touch-screens). The Display page also sets the resolution and full screen. `ScreenModes` applies them with Unity's own preference, so the window opens as it was left.
 
 ## Other differences from the original
 

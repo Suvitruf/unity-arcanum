@@ -367,7 +367,7 @@ namespace Arcanum.Runtime.UI
                         foreach (int keyId in World.ItemRules.KeysOnRing(body))
                         {
                             string name = _texts.Key(keyId);
-                            _entries.Add(string.IsNullOrEmpty(name) ? $"Key {keyId}" : name);
+                            _entries.Add(string.IsNullOrEmpty(name) ? _texts.Own("Key %1", keyId) : name);
                         }
 
                     break;

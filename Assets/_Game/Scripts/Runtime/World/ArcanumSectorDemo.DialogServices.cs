@@ -26,7 +26,7 @@ namespace Arcanum.Runtime.World
         private SpokenLine NpcOverrideLine(WorldObject body, int line, bool listenerIsMale)
         {
             if (!body || body.DialogOverrideNum <= 0) return null;
-            DialogScript dlg = DialogLocator.Load(_vfs, body.DialogOverrideNum);
+            DialogScript dlg = _texts.Dialog(body.DialogOverrideNum);
 
             if (dlg == null || !dlg.TryGet(line, out DialogLine entry)) return null;
             return new SpokenLine(listenerIsMale ? entry.Text : entry.Text2, dlg.SpeechOf(entry));

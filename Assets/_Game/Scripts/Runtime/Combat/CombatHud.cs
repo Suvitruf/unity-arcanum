@@ -21,6 +21,7 @@ namespace Arcanum.Runtime.Combat
     public sealed class CombatHud : MonoBehaviour
     {
         [Inject] private InputMap _keys;
+        [Inject] private GameTexts _texts;
 
         // Sizes in the classic interface's 800×600 units.
         private const float BarWidth = 26f, BarHeight = 3f, HeadOffset = 1.4f;
@@ -101,14 +102,14 @@ namespace Arcanum.Runtime.Combat
             _shownMode = combat.Mode;
             _shownCurrent = combat.Current;
             _shownAp = ap;
-            _status.text = turnBased ? $"Turn-Based — {Name(combat.Current)}'s turn — AP {ap}" : "Real-Time";
+            _status.text = turnBased ? _texts.Own("Turn-Based — %1's turn — AP %2", Name(combat.Current), ap) : _texts.Own("Real-Time");
         }
 
         // The buttons say which keys do the same; the keys can be rebound.
         private void NameButtons()
         {
-            _toggleLabel.text = $"Toggle Mode ({ControlNames.KeyName(_keys.BindingOf(GameAction.ToggleCombatMode))})";
-            _endTurnLabel.text = $"End Turn ({ControlNames.KeyName(_keys.BindingOf(GameAction.EndTurn))})";
+            _toggleLabel.text = _texts.Own("Toggle Mode (%1)", ControlNames.KeyName(_keys.BindingOf(GameAction.ToggleCombatMode)));
+            _endTurnLabel.text = _texts.Own("End Turn (%1)", ControlNames.KeyName(_keys.BindingOf(GameAction.EndTurn)));
         }
 
         private void OnToggleMode()

@@ -24,7 +24,7 @@ Start with [setup and test scenes](test-scenes.md). For normal play the first sc
 - [Combat](combat.md), [fate points](fate-points.md) and [companions](followers.md) share the world, actors and action point budget.
 - [Light and shadows](lighting.md), [roofs and near walls](roofs-and-walls.md) and [terrain](terrain-rendering.md) make the picture. [Films](movies.md) play before a new game and at turns of the story.
 - [Maps and travel](world-travel.md), [rest](rest.md), [locks](locks.md) and [timed systems](timed-systems.md) use the game clock. [Quests and the journal](quests.md) record changes from dialog and scripts.
-- [Mods](mods.md) lie over the files of the install and can bring stories of their own.
+- [Mods](mods.md) lie over the files of the install and can bring stories of their own. A [language](languages.md) replaces their words.
 
 ## Building and checking
 

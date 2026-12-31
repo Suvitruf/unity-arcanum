@@ -1,5 +1,6 @@
 using System.Linq;
 using Arcanum.Runtime.Saves;
+using Arcanum.Runtime.World;
 using Newtonsoft.Json;
 using NUnit.Framework;
 
@@ -13,34 +14,36 @@ namespace Arcanum.Formats.Tests
             Parts = parts.Select(part => part.Split(':')).Select(part => new DataSet.Part { Name = part[0], Print = part.Length > 1 ? part[1] : null }).ToList(),
         };
 
+        private static string Difference(DataSet saved, DataSet now) => DataSet.Difference(saved, now, new GameTexts(null));
+
         [Test]
         public void TheSameFilesAreNoDifference()
         {
-            Assert.IsNull(DataSet.Difference(Set("Arcanum", "arcanum4.dat:a"), Set("arcanum", "Arcanum4.dat:a")));
-            Assert.IsNull(DataSet.Difference(null, Set("arcanum4.dat:a")), "a save from before they were kept");
+            Assert.IsNull(Difference(Set("Arcanum", "arcanum4.dat:a"), Set("arcanum", "Arcanum4.dat:a")));
+            Assert.IsNull(Difference(null, Set("arcanum4.dat:a")), "a save from before they were kept");
         }
 
         [Test]
         public void WhatIsMissingNewAndChangedIsNamed()
         {
-            Assert.AreEqual("Missing now: arcanum5.dat.", DataSet.Difference(Set("arcanum5.dat:u", "arcanum4.dat:a"), Set("arcanum4.dat:a")));
-            Assert.AreEqual("New: arcanum5.dat.", DataSet.Difference(Set("arcanum4.dat:a"), Set("arcanum5.dat:u", "arcanum4.dat:a")));
-            Assert.AreEqual("Changed: arcanum4.dat.", DataSet.Difference(Set("arcanum4.dat:a"), Set("arcanum4.dat:b")));
-            Assert.AreEqual("Missing now: a, b and 2 more. New: e.", DataSet.Difference(Set("a", "b", "c", "d"), Set("e")));
+            Assert.AreEqual("Missing now: arcanum5.dat.", Difference(Set("arcanum5.dat:u", "arcanum4.dat:a"), Set("arcanum4.dat:a")));
+            Assert.AreEqual("New: arcanum5.dat.", Difference(Set("arcanum4.dat:a"), Set("arcanum5.dat:u", "arcanum4.dat:a")));
+            Assert.AreEqual("Changed: arcanum4.dat.", Difference(Set("arcanum4.dat:a"), Set("arcanum4.dat:b")));
+            Assert.AreEqual("Missing now: a, b and 2 more. New: e.", Difference(Set("a", "b", "c", "d"), Set("e")));
         }
 
         [Test]
         public void AnotherOrderIsADifference()
-            => Assert.AreEqual("They lie in another order.", DataSet.Difference(Set("one:1", "two:2"), Set("two:2", "one:1")));
+            => Assert.AreEqual("They lie in another order.", Difference(Set("one:1", "two:2"), Set("two:2", "one:1")));
 
         [Test]
         public void AModIsNamedOnceAndNotItsArchives()
         {
             DataSet game = Set("data", "arcanum4.dat:a"), modded = Set("data", "arcanum5.dat:u", "arcanum6.dat:v", "data", "arcanum4.dat:a");
             foreach (DataSet.Part part in modded.Parts.Take(3)) part.Mod = "UAP";
-            Assert.AreEqual("Missing now: UAP.", DataSet.Difference(modded, game));
-            Assert.AreEqual("New: UAP.", DataSet.Difference(game, modded));
-            Assert.IsNull(DataSet.Difference(modded, modded));
+            Assert.AreEqual("Missing now: UAP.", Difference(modded, game));
+            Assert.AreEqual("New: UAP.", Difference(game, modded));
+            Assert.IsNull(Difference(modded, modded));
         }
 
         [Test]
@@ -59,7 +62,7 @@ namespace Arcanum.Formats.Tests
         {
             var data = new CharacterSaveData { Files = Set("Arcanum", "arcanum4.dat:a") };
             var read = JsonConvert.DeserializeObject<CharacterSaveData>(JsonConvert.SerializeObject(data.Clone()));
-            Assert.IsNull(DataSet.Difference(data.Files, read.Files));
+            Assert.IsNull(Difference(data.Files, read.Files));
             Assert.AreEqual(2, read.Files.Parts.Count);
             Assert.IsFalse(JsonConvert.SerializeObject(new CharacterSaveData()).Contains("files"));
         }

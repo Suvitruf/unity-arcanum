@@ -22,7 +22,7 @@ namespace Arcanum.Formats.Text
         /// <summary>Reads a text whose bytes have become letters already (<c>DatVirtualFileSystem.ReadText</c>).</summary>
         public static MesFile Read(string text)
         {
-            var fields = ExtractBraceFields(text.Replace("\r\n", "\n"));
+            List<string> fields = Fields(text);
 
             var entries = new List<KeyValuePair<int, string>>(fields.Count / 2);
             for (int i = 0; i + 1 < fields.Count; i += 2)
@@ -34,8 +34,10 @@ namespace Arcanum.Formats.Text
             return new MesFile(entries);
         }
 
-        private static List<string> ExtractBraceFields(string text)
+        /// <summary>What stands between the braces, one after the other.</summary>
+        internal static List<string> Fields(string text)
         {
+            text = text.Replace("\r\n", "\n");
             var fields = new List<string>();
             int i = 0, n = text.Length;
             while (true)

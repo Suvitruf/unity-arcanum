@@ -8,7 +8,7 @@ using NUnit.Framework;
 
 namespace Arcanum.Formats.Tests
 {
-    /// <summary>The letters of the translations (documentation_unity/mods.md).</summary>
+    /// <summary>The letters that the bytes of a text stand for (<see cref="CodePage"/>, documentation_unity/mods.md).</summary>
     public sealed class CodePageTests
     {
         private static byte[] Bytes(params int[] codes) => codes.Select(code => (byte)code).ToArray();
@@ -28,8 +28,40 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(RussianWords, CodePage.Cyrillic.Decode(Russian));
             Assert.AreEqual("\u0401\u0451\u2116\u0456\u0457", CodePage.Cyrillic.Decode(Bytes(0xA8, 0xB8, 0xB9, 0xB3, 0xBF)));
             Assert.AreEqual("\u0142\u00f3\u017c\u011b", CodePage.CentralEuropean.Decode(Bytes(0xB3, 0xF3, 0xBF, 0xEC)));
-            Assert.AreEqual("\u0092\u00e9", CodePage.Western.Decode(Bytes(0x92, 0xE9)), "the bytes of the original stay as they are");
+            Assert.AreEqual("\u2019\u00e9", CodePage.Western.Decode(Bytes(0x92, 0xE9)));
             Assert.AreEqual(RussianWords, CodePage.Unicode.Decode(Encoding.UTF8.GetBytes(RussianWords)));
+        }
+
+        [Test]
+        public void EveryCodeHasALetterOfItsOwn()
+        {
+            foreach (CodePage page in new[] { CodePage.Western, CodePage.CentralEuropean, CodePage.Cyrillic })
+            {
+                for (int code = 0; code <= byte.MaxValue; code++)
+                {
+                    Assert.IsTrue(page.TryCode(page.CharAt(code), out byte back), $"{page.Name}, code {code:X2}");
+                    Assert.AreEqual(code, back);
+                    if (code < 0x80) Assert.AreEqual((char)code, page.CharAt(code));
+                }
+            }
+        }
+
+        [Test]
+        public void ALetterOfAnotherPageHasNoCode()
+        {
+            Assert.IsFalse(CodePage.Western.TryCode('\u0416', out _));
+            Assert.IsFalse(CodePage.Cyrillic.TryCode('\u00EB', out _));
+        }
+
+        /// <summary>A name in a file of objects is read a byte to a character first.</summary>
+        [Test]
+        public void ATextOfBytesBecomesLettersOnce()
+        {
+            Assert.AreEqual("\u201CDon\u2019t\u201D \u00EB", CodePage.Western.Decode("\u0093Don\u0092t\u0094 \u00EB"));
+            string raw = new string(Russian.Select(one => (char)one).ToArray()), unicode = new string(Encoding.UTF8.GetBytes(RussianWords).Select(one => (char)one).ToArray());
+            Assert.AreEqual(RussianWords, CodePage.Cyrillic.Decode(raw));
+            Assert.AreEqual(RussianWords, CodePage.Unicode.Decode(unicode));
+            foreach (CodePage page in CodePage.All) Assert.AreSame(RussianWords, page.Decode(RussianWords), page.Name);
         }
 
         [Test]

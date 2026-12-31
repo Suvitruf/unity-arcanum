@@ -114,11 +114,11 @@ namespace Arcanum.Runtime.UI
             if (TextDuration)
             {
                 TextDuration.SetValueWithoutNotify(_settings.SpeechSeconds);
-                DurationLabel.text = $"Text Duration ({_settings.SpeechSeconds} s)";
+                DurationLabel.text = _texts.Own("Text Duration (%1 s)", _settings.SpeechSeconds);
                 TextDuration.onValueChanged.AddListener(value =>
                 {
                     _settings.SpeechSeconds = (int)value;
-                    DurationLabel.text = $"Text Duration ({_settings.SpeechSeconds} s)";
+                    DurationLabel.text = _texts.Own("Text Duration (%1 s)", _settings.SpeechSeconds);
                 });
             }
 
@@ -392,20 +392,19 @@ namespace Arcanum.Runtime.UI
                 if (single && i == 2) _buttons[i].interactable = hasSave;
                 if (quit) _labels[i].text = i == 0 ? MenuLabel(AtTitle ? 463 : 33, "Quit") : MenuLabel(54, "Cancel");
                 // The original's title has four entries. Ours has one more between them.
-                else if (isTitle && i == ModsEntry) _labels[i].text = "Mods";
+                else if (isTitle && i == ModsEntry) _labels[i].text = _texts.Own("Mods");
                 else _labels[i].text = MenuLabel(first + (isTitle && i > ModsEntry ? i - 1 : i), _labels[i].text);
             }
             SetStatus(quit ? MenuLabel(5100, "Are you sure you want to quit?")
-                : !AtTitle ? "" : _saves.LeftUnsaved ? "The game could not be saved." : LeftOutText());
+                : !AtTitle ? "" : _saves.LeftUnsaved ? _texts.Own("The game could not be saved.") : LeftOutText());
         }
 
         private string LeftOutText()
         {
             if (_files == null) return "";
-            if (_files.IsSuspended) return "Started without mods: the game failed with them.";
+            if (_files.IsSuspended) return _texts.Own("Started without mods: the game failed with them.");
             if (_files.Unreadable.Count == 0) return "";
-            string names = string.Join(", ", _files.Unreadable.Keys.Select(System.IO.Path.GetFileName));
-            return $"Cannot be read and left out: {names}.";
+            return _texts.Own("Cannot be read and left out: %1.", string.Join(", ", _files.Unreadable.Keys.Select(System.IO.Path.GetFileName)));
         }
 
         private void TitleAction(int index)
@@ -456,7 +455,7 @@ namespace Arcanum.Runtime.UI
                 SelectSlot(_slots.FindIndex(slot => slot.Id == last.Value));
                 ScrollSlots(_selected);
             }
-            else if (!last.HasValue || !_saves.StartFromTitle(last.Value)) SetStatus("Could not load the save.");
+            else if (!last.HasValue || !_saves.StartFromTitle(last.Value)) SetStatus(_texts.Own("Could not load the save."));
         }
 
         /// <summary>Shows the Controls page and returns it (probes).</summary>
@@ -562,7 +561,7 @@ namespace Arcanum.Runtime.UI
                 SlotButtons[row].gameObject.SetActive(visible);
                 if (!visible) continue;
                 int file = index - (IsSaving ? 1 : 0);
-                SlotNames[row].text = file < 0 ? "New Save" : _slots[file].Name;
+                SlotNames[row].text = file < 0 ? _texts.Own("New Save") : NameOf(_slots[file]);
                 SlotNames[row].color = index == _selected ? new Color(1f, 0.84f, 0.4f) : Color.white;
             }
             SlotUp.interactable = _top > 0;
@@ -580,22 +579,22 @@ namespace Arcanum.Runtime.UI
             SaveName.gameObject.SetActive(IsSaving && index == 0);
             if (index < 0)
             {
-                SlotDetails.text = "No saved games.";
+                SlotDetails.text = _texts.Own("No saved games.");
                 return;
             }
             if (SlotIndex < 0)
             {
                 SaveName.SetTextWithoutNotify(_saves.Data.Player.PlayerName ?? "");
-                SlotDetails.text = "Name your saved game";
+                SlotDetails.text = _texts.Own("Name your saved game");
                 SaveName.ActivateInputField();
                 return;
             }
             SaveSystem.Slot slot = _slots[SlotIndex];
             CharacterSaveData data = _saves.ReadSlot(slot.Id);
-            SlotDetails.text = data == null ? "Cannot read this saved game." : Describe(slot, data);
+            SlotDetails.text = data == null ? _texts.Own("Cannot read this saved game.") : Describe(slot, data);
             string difference = IsSaving ? null : _saves.FileDifference(data);
-            if (difference != null) SlotMessage.text = "Made with other files. " + difference;
-            if (!IsSaving && data?.IsBackup == true) SlotMessage.text = "This save is damaged. The one before it will be loaded.";
+            if (difference != null) SlotMessage.text = _texts.Own("Made with other files. %1", difference);
+            if (!IsSaving && data?.IsBackup == true) SlotMessage.text = _texts.Own("This save is damaged. The one before it will be loaded.");
             SlotAccept.interactable = IsSaving || data != null;
         }
 
@@ -604,7 +603,7 @@ namespace Arcanum.Runtime.UI
         private string Describe(SaveSystem.Slot slot, CharacterSaveData data)
         {
             string level = MenuLabel(5051, "Level %d").Replace("%d", data.Player.Level.ToString());
-            string text = $"{data.Player.PlayerName}    {level}\n{slot.Name}\n{PlaceOf(data.World)}";
+            string text = $"{data.Player.PlayerName}    {level}\n{NameOf(slot)}\n{PlaceOf(data.World)}";
             if (data.World.CalendarDays >= 0)
             {
                 var at = new GameCalendar { StartYear = _tables.StartYear };
@@ -614,6 +613,8 @@ namespace Arcanum.Runtime.UI
             string story = _texts?.Read("mes/storystate.mes")?.Get(data.Player.StoryState);
             return string.IsNullOrEmpty(story) ? text : $"{text}\n{story}";
         }
+
+        private string NameOf(SaveSystem.Slot slot) => slot.Id == SaveSystem.AutoSlot ? MenuLabel(5056, slot.Name) : slot.Name;
 
         private string PlaceOf(WorldSaveData world)
         {
@@ -628,8 +629,8 @@ namespace Arcanum.Runtime.UI
         {
             if (SlotIndex < 0) return;
             _confirmation = action;
-            string verb = action == Confirmation.Delete ? "Delete" : "Overwrite";
-            SlotMessage.text = $"{verb} this save? Press the right arrow to confirm.";
+            SlotMessage.text = action == Confirmation.Delete ? _texts.Own("Delete this save? Press the right arrow to confirm.")
+                : _texts.Own("Overwrite this save? Press the right arrow to confirm.");
             SlotAccept.interactable = true;
         }
 
@@ -639,12 +640,12 @@ namespace Arcanum.Runtime.UI
             if (_confirmation == Confirmation.Delete)
             {
                 if (_saves.DeleteSlot(_slots[SlotIndex].Id)) Browse(_page);
-                else SlotMessage.text = "Could not delete the save.";
+                else SlotMessage.text = _texts.Own("Could not delete the save.");
                 return;
             }
             if (!IsSaving)
             {
-                if (!_demo.LoadSlot(_slots[SlotIndex].Id)) SlotMessage.text = "Could not load the save.";
+                if (!_demo.LoadSlot(_slots[SlotIndex].Id)) SlotMessage.text = _texts.Own("Could not load the save.");
                 return;
             }
             if (SlotIndex >= 0 && _confirmation != Confirmation.Overwrite)
@@ -654,12 +655,12 @@ namespace Arcanum.Runtime.UI
             }
             int? id = SlotIndex < 0 ? null : _slots[SlotIndex].Id;
             string name = id.HasValue ? _slots[SlotIndex].Name : SaveName.text;
-            if (string.IsNullOrWhiteSpace(name)) SlotMessage.text = "Enter a name.";
-            else if (!_saves.SaveSlot(name, id)) SlotMessage.text = "Could not save the game.";
+            if (string.IsNullOrWhiteSpace(name)) SlotMessage.text = _texts.Own("Enter a name.");
+            else if (!_saves.SaveSlot(name, id)) SlotMessage.text = _texts.Own("Could not save the game.");
             else
             {
                 ShowPage(Page.Main);
-                SetStatus("Game saved.");
+                SetStatus(_texts.Own("Game saved."));
             }
         }
 

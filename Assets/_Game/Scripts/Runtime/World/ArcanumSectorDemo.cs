@@ -528,7 +528,7 @@ namespace Arcanum.Runtime.World
             WarmSpeech();
             if (_saves != null) _saves.LoadingWorld = false;
             if (_saves?.Data?.IsBackup == true)
-                _messages.Warn("The last save is damaged. The one before it has been loaded.");
+                _messages.Warn(_texts.Own("The last save is damaged. The one before it has been loaded."));
             if (_saves != null && _saves.IsNewGame)
             {
                 _saves.Data.Player.Portrait = _hero.Portrait;
@@ -1190,8 +1190,8 @@ namespace Arcanum.Runtime.World
 
         /// <summary>What a key does after a failed start, for the loading screen.</summary>
         internal string FailedStartHint()
-            => CanReturnToTitle ? "Press any key to go back to the title."
-                : Files.IsModded ? "Press any key to start without mods." : "Press any key to leave.";
+            => CanReturnToTitle ? _texts.Own("Press any key to go back to the title.")
+                : Files.IsModded ? _texts.Own("Press any key to start without mods.") : _texts.Own("Press any key to leave.");
 
         /// <summary>Begins anew at the title: the files of the game are read again.</summary>
         internal void ReloadTitle()
@@ -1247,9 +1247,9 @@ namespace Arcanum.Runtime.World
         // Of the saves the player did not ask for only those are told that failed: they would think their game is safe.
         private void ReportSave(bool isSaved)
         {
-            if (!isSaved) _messages.Warn("The game could not be saved.");
+            if (!isSaved) _messages.Warn(_texts.Own("The game could not be saved."));
             else if (_isSaveAwaited && _playerObject)
-                UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight, "Game saved", new Color(0.7f, 1f, 0.7f));
+                UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight, _texts.Own("Game saved."), new Color(0.7f, 1f, 0.7f));
             _isSaveAwaited = false;
         }
 
@@ -1426,7 +1426,7 @@ namespace Arcanum.Runtime.World
                 if (_sectors.ArrivalFault != null)
                 {
                     Debug.LogError($"The way to '{destName}' (id {jp.DstMap}) @ global ({jp.DstX},{jp.DstY}) is refused: {_sectors.ArrivalFault}", this);
-                    _messages.Warn("The place cannot be loaded.");
+                    _messages.Warn(_texts.Own("The place cannot be loaded."));
                     yield break;
                 }
 
@@ -2065,7 +2065,7 @@ namespace Arcanum.Runtime.World
         private void ShowDialogLine(WorldObject obj, int scriptNum, int lineNum, string tag, bool toHud = false,
             int messageKind = (int)UI.UiMessageKind.Exclamation)
         {
-            Formats.Dialog.DialogScript dlg = Formats.Dialog.DialogLocator.Load(_vfs, scriptNum);
+            Formats.Dialog.DialogScript dlg = _texts.Dialog(scriptNum);
             if (dlg == null)
             {
                 if (LogPortals) Debug.Log($"[Script] {tag} {scriptNum}:{lineNum} — no .dlg", this);
@@ -2073,7 +2073,7 @@ namespace Arcanum.Runtime.World
             }
 
             Formats.Dialog.SpokenLine line = ScriptLine(dlg, lineNum, obj);
-            string text = Formats.Dialog.DialogText.ForDisplay(line.Text);
+            string text = line.Text;
             Debug.Log($"[Script] {tag} '{(obj != null ? obj.DisplayName : "?")}': {text}", this);
             if (toHud)
             {
@@ -2498,8 +2498,7 @@ namespace Arcanum.Runtime.World
         // HP/fatigue bars). WALL/PROJECTILE show nothing (the engine skips them). Labels/strings come from
         // mes/intgame.mes; reaction names from mes/reaction.mes (order Love(0)…Hatred(6)).
         private const uint SceneryMarksTownMap = 0x8; // OSCF_MARKS_TOWNMAP
-        private static readonly string[] ReactionNames =
-            { "Love", "Amiable", "Courteous", "Neutral", "Suspicious", "Dislike", "Hatred" };
+        private const int LevelLine = 0, ReactionLine = 1, DeadLine = 16; // intgame.mes
 
         /// <summary>The hover-rollover text for the object under the cursor (engine intgame_examine_object
         /// dispatch). Null = show nothing (walls, projectiles, or an unnamed scenery).</summary>
@@ -2534,7 +2533,7 @@ namespace Arcanum.Runtime.World
         private string RolloverCritter(WorldObject obj)
         {
             var sb = new System.Text.StringBuilder(obj.EffectiveName ?? "");
-            if (obj.IsDead) { sb.Append("\nDead"); return sb.ToString(); }
+            if (obj.IsDead) { sb.Append($"\n{_texts.Interface(DeadLine)}"); return sb.ToString(); }
 
             Character.Critter cr = obj.EnsureCritter();
             if (obj.Type == ObjectType.Npc && cr is Character.NpcCharacter npc)
@@ -2542,23 +2541,23 @@ namespace Arcanum.Runtime.World
                 // While the player prowls, the line tells how safe it is from this NPC (intgame.c:6448).
                 string prowling = ProwlingStateLine(obj);
                 int raw = Character.ReputationRules.EffectiveReaction(npc, _localPlayer?.Character);
-                sb.Append(prowling != null ? "\n" + prowling : $"\nReaction: {raw} ({ReactionName(raw)})");
+                sb.Append(prowling != null ? "\n" + prowling : $"\n{_texts.Interface(ReactionLine)}: {raw} ({ReactionName(raw)})");
             }
             if (cr != null)
             {
-                sb.Append($"\nLevel: {Mathf.Max(1, cr.Level)}");
+                sb.Append($"\n{_texts.Interface(LevelLine)}: {Mathf.Max(1, cr.Level)}");
                 int cur = cr.Stats.Hp, max = cr.Stats.MaxHp;
                 bool own = obj == _playerObject || obj.IsFollower;
-                sb.Append(own ? $"\nHP: {cur}/{max}" : $"\nHP: {(max > 0 ? Mathf.RoundToInt(100f * cur / max) : 0)}%");
+                sb.Append("\n" + _texts.Own("HP: %1", own ? $"{cur}/{max}" : $"{(max > 0 ? Mathf.RoundToInt(100f * cur / max) : 0)}%"));
             }
             return sb.ToString();
         }
 
         // reaction_translate thresholds (game/reaction.c): ≤0 Hatred … >100 Love.
-        private static string ReactionName(int r)
+        private string ReactionName(int r)
         {
             int i = r <= 0 ? 6 : r <= 20 ? 5 : r <= 40 ? 4 : r <= 60 ? 3 : r <= 80 ? 2 : r <= 100 ? 1 : 0;
-            return ReactionNames[i];
+            return _texts.Reaction(i);
         }
 
         // Rebuilds the player's inventory from its save records (each item re-derives art/stats from its
@@ -2787,7 +2786,7 @@ namespace Arcanum.Runtime.World
             _playerObject = go.AddComponent<WorldObject>();
             _playerObject.Type = ObjectType.Pc;
             _playerObject.ObjectFlags = WorldObject.CreatureFlags;
-            _playerObject.DisplayName = savedPlayer == null ? "" : "You";
+            _playerObject.DisplayName = savedPlayer == null ? "" : _texts.Own("You");
             if (!string.IsNullOrEmpty(savedPlayer?.PlayerName)) _playerObject.DisplayName = savedPlayer.PlayerName;
             _playerObject.ArtId = baseArtId; // carries the PC's critter bits (gender → dialog text variant)
             _playerObject.Oid = "PLAYER";
@@ -3320,7 +3319,7 @@ namespace Arcanum.Runtime.World
             MesFile mes = _texts.File($"mes/gd_npc_{(npcMale ? "m" : "f")}2{(pcMale ? "m" : "f")}.mes");
 
             Formats.Dialog.DialogScript overrideDlg = npc && npc.DialogOverrideNum > 0
-                ? Formats.Dialog.DialogLocator.Load(_vfs, npc.DialogOverrideNum) : null;
+                ? _texts.Dialog(npc.DialogOverrideNum) : null;
             if (mes == null && overrideDlg == null) return null;
             return new Formats.Dialog.NpcBarterLines(mes, overrideDlg, pcMale, listener: _hero.Name, speaker: npc ? npc.DisplayName : "");
         }
@@ -3383,7 +3382,7 @@ namespace Arcanum.Runtime.World
             _itemPictures.InPack(item);
             if (!_packs.Transfer(item, _playerObject)) return;
 
-            UI.FloatingText.Spawn(where + Vector3.up * FloatTextHeight, $"Picked up {item.DisplayName}",
+            UI.FloatingText.Spawn(where + Vector3.up * FloatTextHeight, _texts.Own("Picked up %1", item.DisplayName),
                 new Color(1f, 0.95f, 0.7f));
             if (_windows != null) // live-update an open inventory window
                 foreach (UI.InventoryWindow w in _windows.GetOpenWindows<UI.InventoryWindow>()) w.Refresh();
@@ -3437,7 +3436,7 @@ namespace Arcanum.Runtime.World
         {
             if (Targeting.IsCastAtItems(spell)) OpenPackForSpell();
             _targeting.AimSpell(spell, item);
-            string hint = spell.Target == SpellTarget.Location ? "click a location" : "click a target";
+            string hint = spell.Target == SpellTarget.Location ? _texts.Own("click a location") : _texts.Own("click a target");
             UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight,
                 $"{spell.Name}: {hint}", new Color(0.7f, 0.85f, 1f));
         }
@@ -3650,15 +3649,15 @@ namespace Arcanum.Runtime.World
         private void ReportCast(Character.CastResult r, Spell spell, WorldObject onObj)
         {
             string msg = r == Character.CastResult.Ok ? spell.Name
-                : r == Character.CastResult.Resisted ? "Resisted!"
-                : r == Character.CastResult.NoActionPoints ? "No action points"
+                : r == Character.CastResult.Resisted ? _texts.Own("Resisted!")
+                : r == Character.CastResult.NoActionPoints ? _texts.Own("No action points")
                 : r == Character.CastResult.NoSight ? _texts.Spell(604)
                 : r == Character.CastResult.NotEnoughFatigue ? _texts.Spell(600)
-                : r == Character.CastResult.TooManyMaintained ? "Cannot maintain more spells"
+                : r == Character.CastResult.TooManyMaintained ? _texts.Own("Cannot maintain more spells")
                 : r == Character.CastResult.LostConcentration ? _texts.Spell(602)
-                : r == Character.CastResult.NotKnown ? "Spell not known"
-                : r == Character.CastResult.AlreadyActive ? "Spell already active"
-                : r == Character.CastResult.Disallowed ? "Cannot cast at this target" : "No target";
+                : r == Character.CastResult.NotKnown ? _texts.Own("Spell not known")
+                : r == Character.CastResult.AlreadyActive ? _texts.Own("Spell already active")
+                : r == Character.CastResult.Disallowed ? _texts.Own("Cannot cast at this target") : _texts.Own("No target");
             Color c = r == Character.CastResult.Ok ? new Color(0.6f, 0.85f, 1f) : new Color(1f, 0.6f, 0.4f);
             Vector3 at = (onObj ? onObj.transform.position : _playerObject ? _playerObject.transform.position : Vector3.zero)
                          + Vector3.up * FloatTextHeight;
@@ -3705,7 +3704,7 @@ namespace Arcanum.Runtime.World
             if (AiCanSpeak(npc, false) != SpeakOk) return;
             if (!LeaveCombatModeFor()) return;
 
-            var script = Arcanum.Formats.Dialog.DialogLocator.Load(_vfs, dialogNum);
+            var script = _texts.Dialog(dialogNum);
             Debug.Log($"Talk to '{npc.DisplayName}': dialog #{dialogNum} line {startLine} (loaded={script != null})");
             if (script == null) return;
             if (startLine == 0 && !script.TryGet(0, out _)) startLine = 1;
@@ -3956,7 +3955,7 @@ namespace Arcanum.Runtime.World
             // (critter.c:915). The notice is ours and belongs to the notices option.
             if (Gameplay.QuestNotices)
                 UI.FloatingText.Spawn(body.transform.position + Vector3.up * FloatTextHeight,
-                    $"{body.DisplayName} joins you", new Color(0.6f, 1f, 0.6f));
+                    _texts.Own("%1 joins you", body.DisplayName), new Color(0.6f, 1f, 0.6f));
         }
 
         /// <summary>The inverse of <see cref="RecruitFollower"/> — the NPC leaves the party (dialog <c>lv</c>).</summary>
@@ -4596,7 +4595,7 @@ namespace Arcanum.Runtime.World
             AwardXp(xp);
             if (Gameplay.QuestNotices && _playerObject)
                 UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight,
-                    $"+{xp} XP", new Color(0.6f, 0.85f, 1f));
+                    _texts.Own("+%1 XP", xp), new Color(0.6f, 0.85f, 1f));
         }
 
         // The `pa` dialog gate (retail 0x4158A9): a DIRECT follower of the PC that is not under mind
@@ -4626,7 +4625,7 @@ namespace Arcanum.Runtime.World
             {
                 string label = Formats.Quest.QuestLog.Label((Formats.Quest.QuestState)change.State);
                 UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight,
-                    $"Quest {label}", new Color(1f, 0.9f, 0.4f));
+                    _texts.Own("Quest: %1", _texts.Own(label)), new Color(1f, 0.9f, 0.4f));
             }
 
             Character.PlayerCharacter pc = _localPlayer != null ? _localPlayer.Character : null;
@@ -4642,7 +4641,7 @@ namespace Arcanum.Runtime.World
                     AwardXp(xp);
                     if (notices)
                         UI.FloatingText.Spawn(_playerObject.transform.position + Vector3.up * FloatTextHeight,
-                            $"+{xp} XP", new Color(0.6f, 0.85f, 1f));
+                            _texts.Own("+%1 XP", xp), new Color(0.6f, 0.85f, 1f));
                 }
             }
 

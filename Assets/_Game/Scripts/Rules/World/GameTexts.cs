@@ -9,7 +9,7 @@ namespace Arcanum.Runtime.World
 {
     /// <summary>The words of the game: the message files of the install (<c>mes/*.mes</c>), numbered lines each. A file
     /// is read when it is first asked for and kept for the session, with the corrections of <see cref="RetailTextCorrections"/>
-    /// on it. A line that is not there is an empty text. Without an install (a test) nothing is there.</summary>
+    /// on it, in the language of the game. A line that is not there is an empty text. Without an install (a test) nothing is there.</summary>
     public sealed class GameTexts
     {
         public const string SpellFile = "mes/spell.mes";              // the names of the spells, which their rules begin with
@@ -19,11 +19,13 @@ namespace Arcanum.Runtime.World
         private const int FirstOfTheModule = 30000; // the game's own lines have lower numbers
 
         private readonly DatVirtualFileSystem _vfs;
+        private readonly TextLanguage _language;
         private readonly Dictionary<string, MesFile> _files = new Dictionary<string, MesFile>(StringComparer.OrdinalIgnoreCase);
 
-        public GameTexts(DatVirtualFileSystem vfs)
+        public GameTexts(DatVirtualFileSystem vfs, TextLanguage language = null)
         {
             _vfs = vfs;
+            _language = language ?? new TextLanguage();
             Generated = new GeneratedDialog(name => File(GeneratedDialog.TablePath(name)));
         }
 
@@ -97,6 +99,13 @@ namespace Arcanum.Runtime.World
         /// <summary>The lines that everybody says when his own dialog has none (<c>mes/gd_*.mes</c>).</summary>
         public GeneratedDialog Generated { get; internal set; }
 
+        /// <summary>A text of our own, which no file of the install has, by its English words, with values in the places
+        /// <c>%1</c>, <c>%2</c>.</summary>
+        public string Own(string english, params object[] values) => _language.Own(english, values);
+
+        /// <summary>How somebody thinks of the player (<c>mes/reaction.mes</c>), 0 the best.</summary>
+        public string Reaction(int line) => Line("mes/reaction.mes", line);
+
         /// <summary>A line of a file; empty when the file or the line is not there.</summary>
         public string Line(string path, int line)
         {
@@ -113,7 +122,8 @@ namespace Arcanum.Runtime.World
 
         /// <summary>A file that is wanted once, to make a table of it.</summary>
         public MesFile Read(string path)
-            => _vfs != null && _vfs.Exists(path) ? RetailTextCorrections.Apply(path, MesReader.Read(_vfs.ReadText(path)), IsPrototypeOfMod) : null;
+            => _vfs != null && _vfs.Exists(path)
+                ? RetailTextCorrections.Apply(path, _language.Apply(path, MesReader.Read(_vfs.ReadText(path))), IsPrototypeOfMod) : null;
 
         private Dictionary<int, string> _prototypes;
 
@@ -122,5 +132,8 @@ namespace Arcanum.Runtime.World
             _prototypes ??= ProtoLibrary.FilesOf(_vfs);
             return _prototypes.TryGetValue(number, out string file) && _vfs.OwnerOf(file) != null;
         }
+
+        /// <summary>A dialog by its number; null when there is none.</summary>
+        public DialogScript Dialog(int number) => DialogLocator.Load(_vfs, number, _language);
     }
 }

@@ -302,7 +302,7 @@ namespace Arcanum.Runtime.World
             wo.Tile = tile;
             wo.ArtId = artId;
             wo.NameIndex = proto.NameIndex ?? 0;
-            wo.DisplayName = NameOf(protoNum) ?? "Summoned creature"; // the proto's real name
+            wo.DisplayName = NameOf(protoNum) ?? _texts.Own("Summoned creature"); // the proto's real name
             FillLight(wo, null, proto);
             FillLook(wo, null, proto);
             wo.PrototypeNumber = protoNum;

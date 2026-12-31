@@ -114,9 +114,12 @@ namespace Arcanum.Runtime.UI
         public void TypeText(string text)
         {
             if (!IsOpen) return;
-            foreach (char ch in text ?? "") _buffer.Type(ch);
+            foreach (char ch in text ?? "") Type(ch);
             Refresh(true);
         }
+
+        // The label of a note is drawn with a bitmap font: a letter it lacks would come out as another one.
+        private bool Type(char ch) => _sprites?.GetInterfaceFont(LabelFont)?.Has(ch) != false && _buffer.Type(ch);
 
         public void Submit() => Submitted?.Invoke(_buffer.Text);
 
@@ -148,7 +151,7 @@ namespace Arcanum.Runtime.UI
         {
             bool changed = false;
             foreach (char ch in _input.Text)
-                if (_buffer.Type(ch)) changed = true;
+                if (Type(ch)) changed = true;
             // Backspace repeats while held, as a typed character does.
             if (_input.KeyDownOrRepeat(KeyCode.Backspace))
             {

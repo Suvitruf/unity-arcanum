@@ -26,6 +26,7 @@ namespace Arcanum.Runtime.Boot
         private readonly Action _cancelled;
         private readonly Func<string, string> _tell;
         private readonly string _ending;
+        private readonly World.GameTexts _texts;
         private readonly float _rowHeight;
         private readonly GameObject _panel;
         private readonly TMP_Text _path, _hint;
@@ -37,9 +38,11 @@ namespace Arcanum.Runtime.Boot
         /// <param name="panel">An empty column to fill; shown while the browser is open.</param>
         /// <param name="tell">What is said of a folder; without it, how many archives of the game it holds.</param>
         /// <param name="ending">The files that can be chosen as well, by the end of their names.</param>
+        /// <param name="texts">The words of the game; the page that looks for its files has none yet and speaks English.</param>
         public FolderBrowser(RectTransform panel, IReadOnlyList<string> roots, float rowHeight, Action<string> chosen, Action cancelled,
-            Func<string, string> tell = null, string ending = null)
+            Func<string, string> tell = null, string ending = null, World.GameTexts texts = null)
         {
+            _texts = texts;
             _tell = tell;
             _ending = ending;
             _roots = roots;
@@ -54,17 +57,19 @@ namespace Arcanum.Runtime.Boot
             ScrollRect scroll = PlainUi.Scroll("Folders", panel, out _list);
             PlainUi.Size(scroll, flexibleHeight: 1f);
             RectTransform buttons = PlainUi.Row("Buttons", panel, 8f);
-            _up = PlainUi.Button(buttons, "Up", GoUp, height: rowHeight);
+            _up = PlainUi.Button(buttons, Own("Up"), GoUp, height: rowHeight);
             _up.name = "Up";
             PlainUi.Size(_up, flexibleWidth: 1f);
-            _choose = PlainUi.Button(buttons, "Choose this folder", Choose, height: rowHeight);
+            _choose = PlainUi.Button(buttons, Own("Choose this folder"), Choose, height: rowHeight);
             _choose.name = "Choose";
             PlainUi.Size(_choose, flexibleWidth: 2f);
-            Button cancel = PlainUi.Button(buttons, "Cancel", Cancel, height: rowHeight);
+            Button cancel = PlainUi.Button(buttons, Own("Cancel"), Cancel, height: rowHeight);
             cancel.name = "Cancel";
             PlainUi.Size(cancel, flexibleWidth: 1f);
             _panel.SetActive(false);
         }
+
+        private string Own(string english) => _texts?.Own(english) ?? english;
 
         public bool IsOpen => _panel.activeSelf;
 
@@ -94,7 +99,7 @@ namespace Arcanum.Runtime.Boot
 
             if (folder == null)
             {
-                _path.text = "Choose where to look";
+                _path.text = Own("Choose where to look");
                 _hint.text = "";
                 foreach (string root in _roots) AddRow(root, root);
                 return;
@@ -113,7 +118,7 @@ namespace Arcanum.Runtime.Boot
             }
             if (folders == null)
             {
-                _hint.text = "<color=#FF7C6C>The game cannot read this folder.</color>";
+                _hint.text = $"<color=#FF7C6C>{Own("The game cannot read this folder.")}</color>";
                 return;
             }
             _hint.text = _tell != null ? _tell(folder) : _archives == 0 ? "No Arcanum archives in this folder."

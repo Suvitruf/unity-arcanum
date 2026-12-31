@@ -20,9 +20,12 @@ namespace Arcanum.Formats.Dialog
         /// '\0' — set by <see cref="WithText"/> so the UI can still special-case the option after the raw
         /// token text has been replaced by a generated line.</summary>
         public readonly char SourceToken;
+        /// <summary>A player option as a woman says it; empty when she says <see cref="Text"/>. The original has none, a
+        /// translation into a language that tells the two apart does.</summary>
+        public readonly string WomanText;
 
         public DialogLine(int num, string text, string text2, int iq, string test, int target, string effect,
-            char sourceToken = '\0')
+            char sourceToken = '\0', string womanText = null)
         {
             Num = num;
             Text = text;
@@ -32,6 +35,7 @@ namespace Arcanum.Formats.Dialog
             Target = target;
             Effect = effect;
             SourceToken = sourceToken;
+            WomanText = womanText;
         }
 
         /// <summary>An NPC speech line (vs a player option) — engine rule: the IQ field is blank/zero.</summary>
@@ -41,6 +45,9 @@ namespace Arcanum.Formats.Dialog
         /// (falling back to text1 when the female variant is blank). Ports dialog.c's <c>female_str</c> pick.</summary>
         public string NpcSpeech(bool pcMale)
             => pcMale || string.IsNullOrWhiteSpace(Text2) ? Text : Text2;
+
+        /// <summary>A player option as this player says it.</summary>
+        public string OwnWords(bool pcMale) => pcMale || string.IsNullOrWhiteSpace(WomanText) ? Text : WomanText;
 
         /// <summary>A player option's gender gate — the raw <c>STAT_GENDER</c> value (stat.h:
         /// <c>GENDER_FEMALE = 0, GENDER_MALE = 1</c>), so 0 = female-only, 1 = male-only, -1 = any. Only an
@@ -59,5 +66,9 @@ namespace Arcanum.Formats.Dialog
         /// <summary>A copy of this line with substituted display text (a resolved generated-response token) —
         /// the token letter is remembered in <see cref="SourceToken"/>.</summary>
         public DialogLine WithText(string text) => new DialogLine(Num, text, Text2, Iq, Test, Target, Effect, TokenCode);
+
+        /// <summary>This line in another language.</summary>
+        internal DialogLine WithWords(string text, string text2, string womanText)
+            => new DialogLine(Num, text, text2, Iq, Test, Target, Effect, SourceToken, womanText);
     }
 }

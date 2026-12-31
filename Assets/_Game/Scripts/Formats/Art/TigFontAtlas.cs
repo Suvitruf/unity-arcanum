@@ -73,12 +73,12 @@ namespace Arcanum.Formats.Art
         {
             LineHeight = font.LineHeight;
             Texels = LineHeight <= 22 ? 4 : 2;
-            Ink(font, 'H', out _, out int capTop, out _, out int capBottom);
-            CapHeight = Math.Max(1, capBottom - capTop);
-            Ascent = font.Frame('H').HotY > 0 ? font.Frame('H').HotY : capBottom; // a few fonts do not name their base line
+            CapHeight = font.CapHeight;
+            Ascent = font.Ascent;
 
-            var fields = new Field[font.LastCharacter - ' ' + 1];
-            Parallel.For(0, fields.Length, i => fields[i] = Draw(font, (char)(' ' + i)));
+            var characters = new List<char>(font.Characters);
+            var fields = new Field[characters.Count];
+            Parallel.For(0, fields.Length, i => fields[i] = Draw(font, characters[i]));
             Array.Sort(fields, (a, b) => b.Height != a.Height ? b.Height.CompareTo(a.Height) : a.Character.CompareTo(b.Character));
 
             // Row after row, the tallest first.
@@ -112,33 +112,12 @@ namespace Arcanum.Formats.Art
                     field.Left, field.Top, field.Advance));
         }
 
-        // The part of a frame that has ink: right and bottom are the first column and row without.
-        private static bool Ink(TigFont font, char ch, out int left, out int top, out int right, out int bottom)
-        {
-            ArtFrame frame = font.Frame(ch);
-            left = frame.Width;
-            top = frame.Height;
-            right = bottom = 0;
-            for (int y = 0; y < frame.Height; y++)
-            {
-                for (int x = 0; x < frame.Width; x++)
-                {
-                    if (font.Coverage(frame.Indices[y * frame.Width + x]) == 0) continue;
-                    left = Math.Min(left, x);
-                    right = Math.Max(right, x + 1);
-                    top = Math.Min(top, y);
-                    bottom = y + 1;
-                }
-            }
-            return right > 0;
-        }
-
         private Field Draw(TigFont font, char ch)
         {
             char shown = ch == NoBreakSpace ? ' ' : ch;
             font.Glyph(shown, out _, out _, out int advance);
             var field = new Field { Character = ch, Advance = advance * Texels };
-            if (!Ink(font, shown, out int left, out int top, out int right, out int bottom)) return field;
+            if (!font.Ink(shown, out int left, out int top, out int right, out int bottom)) return field;
 
             // A pixel more on every side, for the outline can run a little outside of the ink.
             left--;

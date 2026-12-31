@@ -522,7 +522,7 @@ namespace Arcanum.Runtime.UI
             int line = quote.LineStart(_mode == Mode.NpcRepair);
             string text = _serviceCtx?.GeneratedNpcLine(line, line + 99)?.Text;
             if (quote.Answer == Character.ItemServiceAnswer.Price) text = NpcBarterLines.FormatPrices(text, quote.Cost);
-            return DialogText.ForDisplay(text ?? "");
+            return text ?? "";
         }
 
         /// <summary>
@@ -542,7 +542,7 @@ namespace Arcanum.Runtime.UI
             if (pc == null) return false;
             if (pc.Gold < quote.Cost)
             {
-                SetServiceStatus(DialogText.ForDisplay(_serviceCtx?.GeneratedNpcClassLine(2000)?.Text ?? ""));
+                SetServiceStatus(_serviceCtx?.GeneratedNpcClassLine(2000)?.Text ?? "");
                 return false;
             }
 
@@ -834,7 +834,7 @@ namespace Arcanum.Runtime.UI
         private string GamblingLine(int line, int cost = 0)
         {
             string template = _chatter?.GenericLine(line, line + 99) ?? _chatterCtx?.GeneratedNpcLine(line, line + 99)?.Text;
-            return NpcBarterLines.FormatPrices(DialogText.ForDisplay(template ?? ""), cost);
+            return NpcBarterLines.FormatPrices(template ?? "", cost);
         }
 
         // sub_579840: hover speaks, release repeats the checks without rolling a second line.
@@ -911,7 +911,7 @@ namespace Arcanum.Runtime.UI
         }
 
         private string MerchantName => _npcBody != null && !string.IsNullOrEmpty(_npcBody.DisplayName)
-            ? _npcBody.DisplayName : "The merchant";
+            ? _npcBody.DisplayName : _texts.Own("The merchant");
 
         // Engine sub_572640: gold piles on the merchant's side become purse gold before trading (our
         // critters keep gold as a plain counter), so coins never sit in the goods grid. Consumed piles are
@@ -1100,7 +1100,7 @@ namespace Arcanum.Runtime.UI
         private string Chatter(string template, string fallback, params int[] prices)
         {
             if (!CanSpeak) return "";
-            string s = DialogText.ForDisplay(template ?? fallback);
+            string s = template ?? fallback;
             return NpcBarterLines.FormatPrices(s, prices);
         }
 
@@ -1501,7 +1501,7 @@ namespace Arcanum.Runtime.UI
 
         // dialog_copy_npc_not_enough_money_msg (dialog.c:712): the NPC's class line 2000.
         private string NotEnoughMoneyLine()
-            => CanSpeak ? DialogText.ForDisplay(_chatterCtx?.GeneratedNpcClassLine(2000)?.Text ?? "") : "";
+            => CanSpeak ? _chatterCtx?.GeneratedNpcClassLine(2000)?.Text ?? "" : "";
 
         /// <summary>For the developer's probe: whether "how many" is being asked.</summary>
         internal bool QuantityOwnsInput => _hud && _hud.Quantity && _hud.Quantity.OwnsInput;

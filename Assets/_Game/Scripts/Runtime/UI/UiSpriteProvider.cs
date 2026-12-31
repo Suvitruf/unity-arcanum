@@ -15,6 +15,8 @@ namespace Arcanum.Runtime.UI
     public sealed class UiSpriteProvider : IDisposable
     {
         private readonly DatVirtualFileSystem _vfs;
+        private readonly FontLetters _letters;
+        private readonly Func<int, Font> _openFonts;
         private readonly Dictionary<Sprite, Vector2> _hotspots = new Dictionary<Sprite, Vector2>();
 
         internal Vector2 Hotspot(Sprite sprite) => sprite && _hotspots.TryGetValue(sprite, out var point) ? point : default;
@@ -22,7 +24,15 @@ namespace Arcanum.Runtime.UI
         private readonly Dictionary<(string, int, Vector4), Sprite> _cache = new Dictionary<(string, int, Vector4), Sprite>();
         private Formats.Text.MesFile _interfaceMes; // interface.mes: art number → file name (lazy)
 
-        public UiSpriteProvider(DatVirtualFileSystem vfs) => _vfs = vfs;
+        /// <param name="letters">Letters for the fonts that lack them.</param>
+        /// <param name="openFonts">What stands for a font of the original in <see cref="GetTextFont"/>, by its art number;
+        /// the original's own letters when left out.</param>
+        public UiSpriteProvider(DatVirtualFileSystem vfs, FontLetters letters = null, Func<int, Font> openFonts = null)
+        {
+            _vfs = vfs;
+            _letters = letters;
+            _openFonts = openFonts;
+        }
 
         /// <summary>Sprite for an interface-art NUMBER (the engine's <c>tig_art_interface_id_create</c> ids,
         /// resolved through <c>art/interface/interface.mes</c>) — for art chosen at runtime, e.g. the spell
@@ -48,7 +58,11 @@ namespace Arcanum.Runtime.UI
                 string name = _interfaceMes?.Get(artNum)?.Trim();
                 string path = string.IsNullOrEmpty(name) ? null
                     : "art/interface/" + (name.EndsWith(".art", StringComparison.OrdinalIgnoreCase) ? name : name + ".art");
-                if (path != null && _vfs.Exists(path)) font = new TigFont(ArtReader.Read(_vfs.ReadAllBytes(path)));
+                if (path != null && _vfs.Exists(path))
+                {
+                    font = new TigFont(ArtReader.Read(_vfs.ReadAllBytes(path)), _vfs.CodePageOf(path)) /* whoever brings a font has drawn his letters */;
+                    if (_letters != null) font.Add(_letters.Of(artNum, font.LineHeight));
+                }
             }
             catch (Exception ex) { Debug.LogWarning($"UI font {artNum} failed to load: {ex.Message}"); }
             _fonts[artNum] = font;
@@ -57,12 +71,16 @@ namespace Arcanum.Runtime.UI
 
         private readonly Dictionary<int, TigFont> _fonts = new Dictionary<int, TigFont>();
 
-        /// <summary>The same font for a TextMeshPro text; null when the art is missing.</summary>
+        /// <summary>The font for a TextMeshPro text, or the open one in its place; null when the art is missing.</summary>
         public UiFont GetTextFont(int artNum)
         {
             if (_textFonts.TryGetValue(artNum, out UiFont text)) return text;
             TigFont font = GetInterfaceFont(artNum);
-            if (font != null) text = new UiFont(new TigFontAtlas(font), "Font" + artNum);
+            if (font != null)
+            {
+                Font open = _openFonts?.Invoke(artNum);
+                text = open ? new UiFont(open, font, open.name + " for " + artNum) : new UiFont(new TigFontAtlas(font), "Font" + artNum);
+            }
             _textFonts[artNum] = text;
             return text;
         }

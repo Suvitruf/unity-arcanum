@@ -23,6 +23,7 @@ namespace Arcanum.Runtime
         private const string TouchKey = "touch.secondary";
         private const string FloatLevelKey = "floats.level", FloatSpeedKey = "floats.speed";
         private const string SpeechSecondsKey = "dialog.textDuration";
+        private const string OriginalFontsKey = "text.originalFonts";
         private const float DefaultVolume = 0.5f; // 5 of 10 for all three (retail 0x41AF02, 0x41AF1B, 0x41AF34)
         private const int TouchChoices = 4;
 
@@ -52,6 +53,18 @@ namespace Arcanum.Runtime
         {
             get => _music;
             set => PlayerPrefs.SetFloat(MusicKey, _music = value);
+        }
+
+        /// <summary>The texts are drawn with the letters of the original instead of <see cref="OpenFonts"/>. Read once, when the
+        /// scene loads.</summary>
+        public bool OriginalFonts
+        {
+            get => PlayerPrefs.GetInt(OriginalFontsKey, 0) != 0;
+            set
+            {
+                PlayerPrefs.SetInt(OriginalFontsKey, value ? 1 : 0);
+                PlayerPrefs.Save();
+            }
         }
 
         /// <summary>What stands in for the secondary button on a touch screen.</summary>

@@ -5,6 +5,7 @@ using Arcanum.Runtime.UI;
 using NUnit.Framework;
 using TMPro;
 using UnityEngine;
+using UnityEngine.TextCore;
 using Object = UnityEngine.Object;
 
 namespace Arcanum.Formats.Tests
@@ -139,6 +140,48 @@ namespace Arcanum.Formats.Tests
             {
                 Object.DestroyImmediate(holder);
                 font.Dispose();
+            }
+        }
+
+        [TestCase(27)]
+        [TestCase(229)]
+        public void AnOpenFont_HasTheHeightsOfTheOriginal(int fontArt)
+        {
+            var original = new UiFont(new TigFontAtlas(Blocks()), "Blocks");
+            var open = new UiFont(OpenFonts.For(fontArt), Blocks(), "Open");
+            var holder = new GameObject("text", typeof(RectTransform));
+            try
+            {
+                Assert.AreEqual(original.Size, open.Size, 0.001f, "a letter borrowed from the project's own font is as large in both");
+                var text = holder.AddComponent<TextMeshProUGUI>();
+                open.Apply(text, isShadowed: true);
+                Assert.AreEqual(2 * LineHeight, text.GetPreferredValues("Ab c\nd", 1000f, 1000f).y, 0.1f);
+
+                Assert.IsFalse(text.enableAutoSizing);
+                text.overflowMode = TextOverflowModes.Truncate;
+                original.Apply(text, isShadowed: false);
+                Assert.IsFalse(text.enableAutoSizing, "the engine cuts what does not fit");
+                open.Apply(text, isShadowed: false);
+                Assert.IsTrue(text.enableAutoSizing, "with wider letters it gets smaller first");
+                Assert.AreEqual(open.Size, text.fontSizeMax, 0.001f);
+
+                FaceInfo face = open.Asset.faceInfo;
+                float pixels = open.Size / face.pointSize * face.scale;
+                Assert.AreEqual(8f, face.capLine * pixels, 0.01f);
+                Assert.AreEqual(BaseLine, face.ascentLine * pixels, 0.01f);
+                Blocks().Glyph(' ', out _, out _, out int space);
+                Assert.GreaterOrEqual(open.Asset.characterLookupTable[' '].glyph.metrics.horizontalAdvance * pixels, space - 0.01f, "words stand as far apart");
+                foreach (char letter in "Ag3\u2026\u2019\u0416\u0449\u0451\u0142\u00FC")
+                    Assert.IsTrue(open.Asset.HasCharacter(letter, searchFallbacks: false, tryAddCharacter: true), letter.ToString());
+                TMP_Character three = open.Asset.characterLookupTable['3'], seven = open.Asset.characterLookupTable['7'];
+                Assert.AreEqual(three.glyph.metrics.height, seven.glyph.metrics.height, 2f, "digits of one height, not old-style ones");
+                Assert.GreaterOrEqual(three.glyph.metrics.horizontalBearingY, face.capLine * 0.9f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(holder);
+                open.Dispose();
+                original.Dispose();
             }
         }
     }

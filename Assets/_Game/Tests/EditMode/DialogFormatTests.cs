@@ -42,13 +42,13 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
-        public void WindowsPunctuationOnlyChangesAtDisplayTime()
+        public void WindowsPunctuationIsReadAsLetters()
         {
             var script = DlgReader.Read(Latin1("{1}{Don\u0092t\u0085}{}{}{}{0}{}{2}{\u0093Yes\u0094}{}{1}{}{0}{}"));
             var conversation = new DialogConversation(script);
             Assert.AreEqual("Don\u2019t\u2026", conversation.NpcText);
             Assert.AreEqual("\u201cYes\u201d", conversation.OptionText(conversation.Options()[0]));
-            Assert.AreEqual("\u0093Yes\u0094", conversation.Options()[0].Text);
+            Assert.AreEqual("\u201cYes\u201d", conversation.Options()[0].Text);
         }
 
         [Test]

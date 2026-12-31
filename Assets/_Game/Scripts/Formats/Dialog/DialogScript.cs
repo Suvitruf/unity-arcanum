@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Arcanum.Formats.Dialog
@@ -23,6 +24,12 @@ namespace Arcanum.Formats.Dialog
         /// <summary>The number of the script this dialog belongs to; its recordings are filed under it. 0 for a
         /// dialog that did not come from the game's files, which is never heard.</summary>
         public int Number { get; internal set; }
+
+        /// <summary>Puts other words into the lines.</summary>
+        internal void Reword(Func<DialogLine, DialogLine> change)
+        {
+            foreach (int num in new List<int>(_lines.Keys)) _lines[num] = change(_lines[num]);
+        }
 
         /// <summary>An NPC line as it is said to a man or to a woman, with its recording.</summary>
         public SpeechId SpeechOf(in DialogLine line) => SpeechId.Of(Number, line);

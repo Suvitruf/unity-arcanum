@@ -36,16 +36,21 @@ art reference belongs in the prefab.
 
 ## The original's fonts
 
-The original draws its text with bitmap fonts: an interface art with one small smoothed picture per character. The Classic skin draws the message window, conversations and the logbook with those letters, but as ordinary TextMeshPro texts, so they stay sharp at any resolution. The letters are read from the player's install at run time and never stored in the project. Other texts use Liberation Sans.
+The original draws its text with bitmap fonts: an interface art with one small smoothed picture per character. Such letters are a dozen pixels tall and look it on a large screen, so the Classic skin draws the message window, conversations and the logbook with two open fonts instead: Alegreya Sans Bold for text and Alegreya SC for headers. They have the original's height of letters and lines, so the layout is the same.
+
+**Options → Display → Fonts of the original** brings the original's letters back, with the next load. They are read from the player's install at run time and never stored in the project, and they are ordinary TextMeshPro texts too, with sharp outlines at any resolution. Other texts use Liberation Sans in both cases.
 
 | Piece | What it does |
 |---|---|
 | `TigFont` | Reads the characters of a font art: pictures, advances, base line. |
 | `TigFontAtlas` | Enlarges each letter, finds its outline between the smoothed pixels, and writes a distance field, the picture format TextMeshPro draws from. |
-| `UiFont` | Makes the TextMeshPro font asset with the original's metrics, and a second material with the original's one-pixel shadow. |
+| `OpenFonts` | Names the open font for a font of the original. |
+| `UiFont` | Makes the TextMeshPro font asset with the original's metrics from either, and a second material with the original's one-pixel shadow. |
 | `UiFontRef` | Sits on a text of a prefab and names the font by its interface art number, as `UiSpriteRef` names a picture. |
 
-To use one, call `OriginalFont.Set(text, artNumber, hasShadow)` in the prefab's builder. The font sets its own size: one pixel of the font is one unit of the 800×600 layout. In the Editor the prefab still shows Liberation Sans, which also stays when the art is missing. A character the font does not have is taken from Liberation Sans too.
+To use one, call `OriginalFont.Set(text, artNumber, hasShadow)` in the prefab's builder. The font sets its own size: one pixel of the font is one unit of the 800×600 layout. In the Editor the prefab still shows Liberation Sans, which also stays when the art is missing. A character that the original's font does not have is taken from the letters of the chosen [language](languages.md#letters), or from Liberation Sans.
+
+The open fonts are in `Assets/_Game/Fonts` with their licences (SIL Open Font License 1.1). They hold Latin, Greek and Cyrillic letters. Their old-style digits were exchanged for the digits of one height, which the fonts have as well.
 
 ## Classic health and fatigue vials
 

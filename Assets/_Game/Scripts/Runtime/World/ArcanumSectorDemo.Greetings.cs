@@ -203,7 +203,7 @@ namespace Arcanum.Runtime.World
             GeneratedDialog lines = ((IDialogHost)this).GeneratedDialog;
             foreach (bool speakerIsMale in new[] { true, false })
                 text += " " + lines.NpcGeneric(new DialogSpeakers(listenerIsMale, speakerIsMale), 4100, 4199);
-            UI.FloatingText.SpawnBubble(_playerObject.transform, (RectTransform)_hud.transform, DialogText.ForDisplay(text), Color.white, false, SpeechLetters(), _hud.SpeechFont, _settings).Dismiss();
+            UI.FloatingText.SpawnBubble(_playerObject.transform, (RectTransform)_hud.transform, text, Color.white, false, SpeechLetters(), _hud.SpeechFont, _settings).Dismiss();
         }
 
         internal UI.FloatingText SayOverHead(WorldObject speaker, string text, Color color, bool permanent = false)
@@ -221,7 +221,7 @@ namespace Arcanum.Runtime.World
                 oldest.Dismiss();
             }
 
-            var line = UI.FloatingText.SpawnBubble(speaker.transform, (RectTransform)_hud.transform, DialogText.ForDisplay(text), color, permanent, SpeechLetters(), _hud.SpeechFont, _settings);
+            var line = UI.FloatingText.SpawnBubble(speaker.transform, (RectTransform)_hud.transform, text, color, permanent, SpeechLetters(), _hud.SpeechFont, _settings);
             line.Sequence = ++_speechSequence;
             _spokenLines[speaker] = line;
             line.Destroyed += expired =>

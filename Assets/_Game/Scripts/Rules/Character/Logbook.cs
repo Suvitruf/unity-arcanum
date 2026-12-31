@@ -68,6 +68,19 @@ namespace Arcanum.Runtime.Character
             Changed?.Invoke();
         }
 
+        /// <summary>Gives everybody in the book the name he has in another language.</summary>
+        internal void Rename(System.Func<string, string> nameOf)
+        {
+            Record In(Record record) => new Record(nameOf(record.Name), record.Value);
+            Strongest = In(Strongest);
+            Weakest = In(Weakest);
+            MostGood = In(MostGood);
+            MostEvil = In(MostEvil);
+            MostMagical = In(MostMagical);
+            MostTechnical = In(MostTechnical);
+            _injuries = _injuries.ConvertAll(injury => new LogbookInjury(injury.Kind, nameOf(injury.Attacker), injury.Description));
+        }
+
         internal Logbook Clone()
         {
             var copy = (Logbook)MemberwiseClone();

@@ -4,14 +4,16 @@ using Arcanum.Formats.Art;
 using TMPro;
 using UnityEngine;
 using UnityEngine.TextCore;
+using UnityEngine.TextCore.LowLevel;
 using Object = UnityEngine.Object;
 
 namespace Arcanum.Runtime.UI
 {
     /// <summary>
-    /// A font of the original for TextMeshPro, made of the letters in the player's install
-    /// (<see cref="TigFontAtlas"/>), so none of it ships with the game. A character the font does not have is drawn
-    /// with the project's own font. Belongs to the <see cref="UiSpriteProvider"/> that made it.
+    /// What stands for a font of the original in TextMeshPro: an open font with the original's height of capitals and of
+    /// lines, or the original itself, made of the letters in the player's install (<see cref="TigFontAtlas"/>), so none of
+    /// it ships with the game. A character the font does not have is drawn with the project's own font. Belongs to the
+    /// <see cref="UiSpriteProvider"/> that made it.
     /// </summary>
     public sealed class UiFont : IDisposable
     {
@@ -20,8 +22,14 @@ namespace Arcanum.Runtime.UI
         // beyond the outline of the letter (measured in the four fonts of the interface: 0.38 to 0.58).
         private const float ShadowReach = 0.4f;
 
-        // The Windows code page's punctuation, 0x80 to 0x9F, for texts of our own that name it by its Unicode number.
-        private const string Punctuation = "\0\0\u201A\0\u201E\u2026\u2020\u2021\0\u2030\0\u2039\0\0\0\0\0\u2018\u2019\u201C\u201D\u2022\u2013\u2014\0\u2122\0\u203A\0\0\0\0";
+        // An open font is drawn into its picture letter by letter, at this size and with this much room.
+        private const int DrawnSize = 64, DrawnRoom = 8, DrawnPicture = 1024;
+        private const char NoBreakSpace = '\u00A0';
+
+        // Its letters are wider than the original's. Where the engine cuts what does not fit its frame, a text may get so
+        // much smaller instead: enough for three lines in the place of two.
+        private const float SmallestShare = 0.78f;
+        private readonly bool _isWider;
 
         public TMP_FontAsset Asset { get; }
 
@@ -59,17 +67,59 @@ namespace Arcanum.Runtime.UI
             Asset.faceInfo = Face(atlas, name);
             foreach (TigFontAtlas.Letter letter in atlas.Letters) Add(letter);
             Asset.ReadFontAssetDefinition();
+            Shadowed = Shadow(Letters(own.material, picture, name + " Shadowed"), atlas.Texels, TigFontAtlas.Spread);
+        }
 
-            Shadowed = Letters(own.material, picture, name + " Shadowed");
-            Shadowed.EnableKeyword(ShaderUtilities.Keyword_Outline); // without a width: a build has the shadow only with it
-            Shadowed.EnableKeyword(ShaderUtilities.Keyword_Underlay);
-            Shadowed.SetFloat(ShaderUtilities.ID_OutlineWidth, 0f);
-            Shadowed.SetColor(ShaderUtilities.ID_UnderlayColor, ShadowColor);
-            float pixel = atlas.Texels / (float)(TigFontAtlas.Spread - 1); // in the shader's units
-            Shadowed.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, pixel);
-            Shadowed.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -pixel);
-            Shadowed.SetFloat(ShaderUtilities.ID_UnderlayDilate, ShadowReach * pixel);
-            ShaderUtilities.UpdateShaderRatios(Shadowed);
+        /// <summary>An open font in the place of one of the original's.</summary>
+        /// <param name="letters">The font file.</param>
+        /// <param name="original">The font it stands for: the heights are taken from it.</param>
+        public UiFont(Font letters, TigFont original, string name)
+        {
+            _isWider = true;
+            TMP_FontAsset own = TMP_Settings.defaultFontAsset;
+            FaceInfo ownFace = own.faceInfo;
+            Size = original.CapHeight * ownFace.pointSize / ownFace.capLine;
+
+            Asset = TMP_FontAsset.CreateFontAsset(letters, DrawnSize, DrawnRoom, GlyphRenderMode.SDFAA, DrawnPicture, DrawnPicture);
+            Asset.name = name;
+            Asset.fallbackFontAssetTable = new List<TMP_FontAsset> { own };
+            FaceInfo face = Asset.faceInfo;
+            float texels = face.capLine / original.CapHeight; // for a pixel of the original
+            face.scale = face.pointSize / (Size * texels);
+            face.ascentLine = original.Ascent * texels;
+            face.descentLine = (original.Ascent - original.LineHeight) * texels;
+            face.lineHeight = original.LineHeight * texels;
+            Asset.faceInfo = face;
+            Asset.material.SetFloat(ShaderUtilities.ID_WeightBold, 0f); // the font is bold as it is, and Apply drops Bold
+            // Everything the original's has at once, behind the loading screen; another letter is drawn when it is asked for.
+            Asset.TryAddCharacters(string.Concat(original.Characters));
+            Widen(' ', original, texels);
+            Widen(NoBreakSpace, original, texels);
+            Shadowed = Shadow(new Material(Asset.material) { name = name + " Shadowed" }, texels, DrawnRoom + 1);
+        }
+
+        // Words stand at least as far apart as in the original: the space of Alegreya Sans is 2 pixels wide, there it is 3.
+        private void Widen(char space, TigFont original, float texels)
+        {
+            if (!Asset.characterLookupTable.TryGetValue(space, out TMP_Character character)) return;
+            original.Glyph(' ', out _, out _, out int advance);
+            GlyphMetrics metrics = character.glyph.metrics;
+            metrics.horizontalAdvance = Mathf.Max(metrics.horizontalAdvance, advance * texels);
+            character.glyph.metrics = metrics;
+        }
+
+        private static Material Shadow(Material letters, float texels, int spread)
+        {
+            letters.EnableKeyword(ShaderUtilities.Keyword_Outline); // without a width: a build has the shadow only with it
+            letters.EnableKeyword(ShaderUtilities.Keyword_Underlay);
+            letters.SetFloat(ShaderUtilities.ID_OutlineWidth, 0f);
+            letters.SetColor(ShaderUtilities.ID_UnderlayColor, ShadowColor);
+            float pixel = texels / (spread - 1); // in the shader's units
+            letters.SetFloat(ShaderUtilities.ID_UnderlayOffsetX, pixel);
+            letters.SetFloat(ShaderUtilities.ID_UnderlayOffsetY, -pixel);
+            letters.SetFloat(ShaderUtilities.ID_UnderlayDilate, ShadowReach * pixel);
+            ShaderUtilities.UpdateShaderRatios(letters);
+            return letters;
         }
 
         private FaceInfo Face(TigFontAtlas atlas, string name)
@@ -112,9 +162,6 @@ namespace Arcanum.Runtime.UI
                 new GlyphRect(letter.X, letter.Y, letter.Width, letter.Height), 1f, 0);
             Asset.glyphTable.Add(glyph);
             Asset.characterTable.Add(new TMP_Character(letter.Character, Asset, glyph));
-            int mark = letter.Character - 0x80;
-            if (mark >= 0 && mark < Punctuation.Length && Punctuation[mark] != '\0' && letter.Width > 0)
-                Asset.characterTable.Add(new TMP_Character(Punctuation[mark], Asset, glyph));
         }
 
         private static Material Letters(Material own, Texture picture, string name)
@@ -136,6 +183,11 @@ namespace Arcanum.Runtime.UI
             text.font = Asset;
             if (isShadowed) text.fontSharedMaterial = Shadowed;
             text.fontSize = Size;
+            if (_isWider && text.overflowMode == TextOverflowModes.Truncate && !text.enableAutoSizing)
+            {
+                text.enableAutoSizing = true;
+                text.fontSizeMin = Size * SmallestShare;
+            }
             if (text.enableAutoSizing) text.fontSizeMax = Size;
             text.fontStyle &= ~FontStyles.Bold;
         }

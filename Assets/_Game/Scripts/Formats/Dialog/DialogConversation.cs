@@ -152,7 +152,7 @@ namespace Arcanum.Formats.Dialog
         }
 
         /// <summary>What the NPC is saying now (<c>@name@</c> codes expanded), or null.</summary>
-        public string NpcText => DialogText.ForDisplay(_reply);
+        public string NpcText => _reply;
 
         /// <summary>The recording of <see cref="NpcText"/>. A line of the dialog names its own; one made up
         /// from the generated tables, a rumor or the greeting of a reputation has none, unless the NPC's
@@ -160,7 +160,7 @@ namespace Arcanum.Formats.Dialog
         public SpeechId Speech => _speech;
 
         /// <summary>A player option's display text with <c>@name@</c> codes expanded.</summary>
-        public string OptionText(DialogLine option) => DialogText.ForDisplay(DialogText.Expand(option.Text, _ctx));
+        public string OptionText(DialogLine option) => DialogText.Expand(option.OwnWords(PcIsMale), _ctx);
 
         /// <summary>The player options available now. Never empty while the conversation goes on: when
         /// every authored option is filtered out a generated goodbye is offered, as the engine does

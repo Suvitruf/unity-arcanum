@@ -20,6 +20,9 @@ namespace Arcanum.Runtime.Saves
 
         /// <summary>The save itself could not be read, and this is the one before it (<c>.bak</c>).</summary>
         [JsonIgnore] internal bool IsBackup;
+
+        /// <summary>The language of the names in the save (<see cref="SavedNames"/>); null for the texts of the install.</summary>
+        [JsonProperty("language", NullValueHandling = NullValueHandling.Ignore)] public string Language;
         [JsonProperty] private PlayerSaveData player;
         [JsonProperty] private WorldSaveData world;
         [JsonProperty] private GameplaySettings gameplay;
@@ -48,11 +51,11 @@ namespace Arcanum.Runtime.Saves
         }
 
         public CharacterSaveData Clone() => new CharacterSaveData
-        { player = player?.Clone(), world = world?.Clone(), gameplay = gameplay?.Clone(), Files = Files };
+        { Language = Language, Files = Files, player = player?.Clone(), world = world?.Clone(), gameplay = gameplay?.Clone() };
 
         /// <summary>The copy the writer thread serializes (<see cref="WorldSaveData.Snapshot"/>).</summary>
         internal CharacterSaveData Snapshot() => new CharacterSaveData
-        { player = player?.Clone(), world = world?.Snapshot(), gameplay = gameplay?.Clone(), Files = Files };
+        { Language = Language, Files = Files, player = player?.Clone(), world = world?.Snapshot(), gameplay = gameplay?.Clone() };
     }
 
     /// <summary>The controlled player's persisted state.</summary>

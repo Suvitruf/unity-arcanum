@@ -1,10 +1,12 @@
 using ApanasikDI;
 using Arcanum.Formats.Art;
 using Arcanum.Formats.Objects;
+using Arcanum.Formats.Text;
 using Arcanum.Runtime.Character;
 using Arcanum.Runtime.Saves;
 using Arcanum.Runtime.UI;
 using Arcanum.Runtime.World;
+using TMPro;
 using UnityEngine;
 
 namespace Arcanum.Runtime
@@ -49,6 +51,7 @@ namespace Arcanum.Runtime
             var components = _container.Resolve<ComponentFactory>();
             MonoBehaviour[] all = FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None);
             for (int i = 0; i < all.Length; i++) components.TryInjectInto(all[i]);
+            TranslateCaptions();
 
             Debug.Log($"{nameof(GameInitializer)}: container ready; swept {all.Length} scene components for injection.", this);
 
@@ -63,6 +66,17 @@ namespace Arcanum.Runtime
             boot.Begin();
         }
 
+        // The captions the interface was built with are texts of our own. The game's texts are not on the screens yet.
+        private void TranslateCaptions()
+        {
+            var language = _container.Resolve<TextLanguage>();
+            foreach (TMP_Text caption in FindObjectsByType<TMP_Text>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                string text = language.Own(caption.text ?? "");
+                if (text.Length > 0 && text != caption.text) caption.text = text;
+            }
+        }
+
         private void RegisterWorld(ArcanumSectorDemo demo)
         {
             _container.RegisterSingleton(demo);        // game state access for windows
@@ -71,7 +85,9 @@ namespace Arcanum.Runtime
             // The session-wide art cache (decoded .art + built sprites + the packing atlas). The world builds it when it
             // mounts the .dats and disposes it; registered here, any screen that needs art asks for the same one.
             if (demo.Art != null) _container.RegisterSingleton(demo.Art);
-            _container.RegisterSingleton(_ => new UiSpriteProvider(demo.Vfs)); // runtime UI sprites from the install
+            _container.RegisterSingleton(_ => LanguageSettings.Open(LanguageSettings.Current));
+            _container.RegisterSingleton(c => new UiSpriteProvider(demo.Vfs, // runtime UI sprites from the install
+                LanguageSettings.Letters(LanguageSettings.Current), c.Resolve<ClientSettings>().OriginalFonts ? null : OpenFonts.For));
 
             var windows = FindFirstObjectByType<WindowsManager>();
             if (windows) _container.RegisterSingleton(windows);
@@ -79,7 +95,7 @@ namespace Arcanum.Runtime
             if (hud) _container.RegisterSingleton(hud);
 
             _container.RegisterSingleton(c => c.Resolve<ComponentFactory>().Make<Boot.GameBoot>("GameBoot", transform)); // runs the async init systems
-            _container.RegisterSingleton(_ => new GameTexts(demo.Vfs));
+            _container.RegisterSingleton(c => new GameTexts(demo.Vfs, c.Resolve<TextLanguage>()));
             _container.RegisterSingleton(c => new GameTables(demo.Vfs, c.Resolve<GameTexts>()));
             _container.RegisterSingleton(_ => demo.OpenPrototypes());
             _container.RegisterSingleton(_ => new ObjectArt(demo.Vfs));
@@ -133,16 +149,28 @@ namespace Arcanum.Runtime
                 c.Resolve<ObjectArt>(), demo.Art, c.Resolve<WorldMaterials>(), c.Resolve<WorldLight>(), c.Resolve<ObjectBuilder>()));
             RegisterSpells(demo);
 
-            _container.RegisterSingleton(_ => // character persistence (JSON, background writer)
+            _container.RegisterSingleton(c => // character persistence (JSON, background writer)
             {
                 var saves = new SaveSystem
                 {
                     LoadingWorld = true,
                     Story = demo.Files.Story,
+                    Texts = c.Resolve<GameTexts>(),
+                    Opened = data => TakeLanguage(data, demo, c.Resolve<GameTexts>(), c.Resolve<ProtoLibrary>()),
                 };
                 saves.Init();
                 return saves;
             });
+        }
+
+        private static void TakeLanguage(CharacterSaveData data, ArcanumSectorDemo demo, GameTexts texts, ProtoLibrary protos)
+        {
+            string before = data.Language ?? "", now = LanguageSettings.Current;
+            if (before == now) return;
+            data.Language = now.Length > 0 ? now : null;
+            if (!LanguageSettings.IsAvailable(before)) return; // a language that is no more, or not in this build
+            var names = new SavedNames(new GameTexts(demo.Vfs, LanguageSettings.Open(before)), texts, protos);
+            names.Translate(data);
         }
 
         // A preloaded sound bank and the services over it. Gameplay publishes GameEvents, AudioDirector is the only

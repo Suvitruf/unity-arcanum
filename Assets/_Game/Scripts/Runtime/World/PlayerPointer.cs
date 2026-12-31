@@ -20,6 +20,7 @@ namespace Arcanum.Runtime.World
         [Inject] private Controls.GameInput _input;
         [Inject] private Controls.InputMap _keys;
         [Inject] private Targeting _targeting;
+        [Inject] private GameTexts _texts;
         [Inject] private FollowerOrders _orders;
         [Inject] private PointerTargets _targets;
 
@@ -245,8 +246,8 @@ namespace Arcanum.Runtime.World
         {
             var actions = new List<UI.TouchAction>(2);
             if (PlayerUse.Answers(hit))
-                actions.Add(new UI.TouchAction(PlayerUse.NameOf(hit), () => { if (hit && PlayerUse.Answers(hit)) _player.Use(hit); }));
-            actions.Add(new UI.TouchAction("Attack", () => { if (CanAttack(hit)) _player.Attack(hit, false); }));
+                actions.Add(new UI.TouchAction(_texts.Own(PlayerUse.NameOf(hit)), () => { if (hit && PlayerUse.Answers(hit)) _player.Use(hit); }));
+            actions.Add(new UI.TouchAction(_texts.Own("Attack"), () => { if (CanAttack(hit)) _player.Attack(hit, false); }));
             // The top of its picture, or where it stands when it has none.
             Vector3 head = hit.View ? new Vector3(hit.PictureBounds.center.x, hit.PictureBounds.max.y, 0f) : hit.transform.position;
             return _world.OfferActions(_cam.WorldToScreenPoint(head), hit.DisplayName, actions);

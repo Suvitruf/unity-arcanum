@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using ApanasikDI;
+using Arcanum.Runtime.World;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -7,17 +8,21 @@ using UnityEngine.UI;
 namespace Arcanum.Runtime.UI
 {
     /// <summary>The Display page of the Options: the resolution and whether the game fills the screen
-    /// (<see cref="ScreenModes"/>), and below them the choices about the light, which are the window's. A
-    /// choice is applied at once. Where the screen has one mode only (a phone, a browser), the page has just
-    /// the light. Built by <c>MainMenuBuilder</c>.</summary>
+    /// (<see cref="ScreenModes"/>), below them the choices about the light, which are the window's, and the
+    /// language and the font of the texts, which change with the next load. The others are applied at once. Where the screen
+    /// has one mode only (a phone, a browser), the page has just the light and the texts. Built by <c>MainMenuBuilder</c>.</summary>
     public sealed class DisplayPage : MonoBehaviour
     {
         [SerializeField] private TMP_Dropdown ResolutionChoice;
         [SerializeField] private Toggle FullScreenToggle;
+        [SerializeField] private TMP_Dropdown LanguageChoice;
+        [SerializeField] private Toggle OriginalFontsToggle;
         [Tooltip("What is hidden where the screen has only one mode.")]
         [SerializeField] private GameObject[] ScreenModeParts;
 
         [Inject] private ScreenModes _modes;
+        [Inject] private GameTexts _texts;
+        [Inject] private ClientSettings _settings;
 
         private List<Vector2Int> _choices = new List<Vector2Int>();
         private Vector2Int _shown;
@@ -37,6 +42,14 @@ namespace Arcanum.Runtime.UI
             foreach (GameObject part in ScreenModeParts) part.SetActive(ScreenModes.IsSupported);
             ResolutionChoice.onValueChanged.AddListener(row => _modes.Apply(_choices[row], FullScreenToggle.isOn));
             FullScreenToggle.onValueChanged.AddListener(isOn => _modes.Apply(_choices[ResolutionChoice.value], isOn));
+
+            string[] languages = System.Array.FindAll(LanguageSettings.Known, LanguageSettings.IsAvailable);
+            LanguageChoice.ClearOptions();
+            LanguageChoice.AddOptions(new List<string>(System.Array.ConvertAll(languages, code => _texts.Own(LanguageSettings.NameOf(code)))));
+            LanguageChoice.SetValueWithoutNotify(System.Array.IndexOf(languages, LanguageSettings.Current));
+            LanguageChoice.onValueChanged.AddListener(row => LanguageSettings.Current = languages[row]);
+            OriginalFontsToggle.SetIsOnWithoutNotify(_settings.OriginalFonts);
+            OriginalFontsToggle.onValueChanged.AddListener(isOn => _settings.OriginalFonts = isOn);
         }
 
         private void OnEnable()

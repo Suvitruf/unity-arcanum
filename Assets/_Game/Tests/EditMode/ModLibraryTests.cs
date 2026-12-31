@@ -162,8 +162,8 @@ namespace Arcanum.Formats.Tests
         public void WhatIsNoModIsToldInWords()
         {
             StringAssert.StartsWith("No files of Arcanum were found here", Look(Zip("a.zip", "setup.exe", "photo.jpg")).Problem);
-            StringAssert.StartsWith("Cannot be read: only a folder or a .zip", Look(Put("mod.rar")).Problem);
-            StringAssert.StartsWith("Cannot be read: ", Look(Put("torn.zip")).Problem);
+            Assert.AreEqual(("Cannot be read: %1", "only a folder or a .zip can be added"), (Look(Put("mod.rar")).Problem, Look(Put("mod.rar")).Reason));
+            Assert.AreEqual("Cannot be read: %1", Look(Put("torn.zip")).Problem);
         }
 
         [Test]

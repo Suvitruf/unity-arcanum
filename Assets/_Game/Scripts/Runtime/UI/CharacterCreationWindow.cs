@@ -238,7 +238,7 @@ namespace Arcanum.Runtime.UI
                 _raceText.text = _texts.Menu(720 + (int)_hero.Race).Trim();
 
             BackgroundLibrary.Background bg = _hero.Background;
-            if (_bgText != null) _bgText.text = bg?.Name ?? "None";
+            if (_bgText != null) _bgText.text = bg?.Name ?? _texts.Own("None");
 
             RefreshDescription();
 

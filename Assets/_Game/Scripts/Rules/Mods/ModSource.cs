@@ -51,8 +51,15 @@ namespace Arcanum.Runtime.Mods
         /// <summary>The folders beside the parts that the game has no use for.</summary>
         public IReadOnlyList<string> LeftOut { get; private set; } = Array.Empty<string>();
 
-        /// <summary>Why nothing can be added, in words for the player.</summary>
+        private const string TooMuch = "Too many files lie here. Choose the folder of the mod itself.";
+        private const string NoGame = "No files of Arcanum were found here. An installer (.exe) has to be unpacked first.";
+        private const string NoAccess = "Cannot be read: %1";
+        private const string NoFolder = "only a folder or a .zip can be added";
+
+        /// <summary>Why nothing can be added, in words for the player, with <see cref="Reason"/> in the place <c>%1</c>.</summary>
         public string Problem { get; private set; }
+
+        public string Reason { get; private set; }
 
         /// <param name="catalog">Tells of folders that belong to a known mod and that nothing else shows.</param>
         public static ModSource Look(string path, ModCatalog catalog, CancellationToken cancel)
@@ -65,15 +72,15 @@ namespace Arcanum.Runtime.Mods
             try
             {
                 List<(string Path, long Size)> files = source.IsZip ? FilesOfZip(path) : FilesOfFolder(path, cancel);
-                if (files.Count >= MaxFiles) source.Problem = "Too many files lie here. Choose the folder of the mod itself.";
+                if (files.Count >= MaxFiles) source.Problem = TooMuch;
                 else source.FindParts(files, catalog);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException)
             {
-                source.Problem = "Cannot be read: " + e.Message;
+                source.Problem = NoAccess;
+                source.Reason = e.Message;
             }
-            if (source.Problem == null && source.Parts.Count == 0)
-                source.Problem = "No files of Arcanum were found here. An installer (.exe) has to be unpacked first.";
+            if (source.Problem == null && source.Parts.Count == 0) source.Problem = NoGame;
             return source;
         }
 
@@ -186,7 +193,7 @@ namespace Arcanum.Runtime.Mods
 
         private static List<(string, long)> FilesOfZip(string path)
         {
-            if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("only a folder or a .zip can be added");
+            if (!path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(NoFolder);
             using ZipArchive zip = ZipFile.OpenRead(path);
             return zip.Entries.Where(entry => entry.Name.Length > 0).Select(entry => (entry.FullName.Replace('\\', '/'), entry.Length)).ToList();
         }
