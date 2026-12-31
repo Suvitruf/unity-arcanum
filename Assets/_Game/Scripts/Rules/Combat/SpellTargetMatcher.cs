@@ -81,7 +81,7 @@ namespace Arcanum.Runtime.Combat
             if ((flags & SpellTargetFlags.ObjMFlesh) != 0 && target.Material != 4) return false;
             // Native target_context_evaluate does not enforce its M_STONE / NO_M_STONE / IN_WALL bits.
             if ((flags & SpellTargetFlags.Summoned) != 0 && (target.SpellFlags & 0x4000) == 0) return false;
-            bool inventory = !string.IsNullOrEmpty(target.ParentOid) || (target.ObjectFlags & 0x1000) != 0;
+            bool inventory = target.IsInInventory;
             if ((flags & SpellTargetFlags.ObjInven) != 0 && !inventory) return false;
             if ((flags & SpellTargetFlags.ObjNoInven) != 0 && inventory) return false;
             if ((flags & SpellTargetFlags.ObjNoInvulnerable) != 0 && target.Invulnerable) return false;

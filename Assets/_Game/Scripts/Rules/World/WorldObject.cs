@@ -94,6 +94,14 @@ namespace Arcanum.Runtime.World
 
         internal const uint NoSlip = 0x1000; // OCF2_NO_SLIP, in CritterFlags2: ice does not matter to it
 
+        internal const uint OfInventory = 0x1000; // OF_INVENTORY (ObjectFlags, not CritterFlags2 — coincides with NoSlip's bit)
+
+        /// <summary>Held in a pack or worn, not placed on the map — its sprite is disabled and its transform
+        /// stale, so nothing that floats text over a map position should target it. <see cref="ParentOid"/>
+        /// is the primary signal (as in <c>SpellTargetMatcher</c>'s own inventory check); OF_INVENTORY
+        /// covers objects staged straight from data whose flags were authored in but whose holder wasn't.</summary>
+        internal bool IsInInventory => !string.IsNullOrEmpty(ParentOid) || (ObjectFlags & OfInventory) != 0;
+
         // OF_PROVIDES_COVER, OF_SHOOT_THROUGH, OF_SEE_THROUGH: every PC and NPC is made with them (obj.c:2744).
         internal const uint CreatureFlags = 0x4030;
 
