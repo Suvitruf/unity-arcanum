@@ -36,6 +36,7 @@ namespace Arcanum.Runtime.UI
 
         [SerializeField] private HudVial HealthVial;
         [SerializeField] private HudVial FatigueVial;
+        [SerializeField] private ExperienceGaugeBar ExperienceGauge;
         [SerializeField] private bool ShowMaximums;
         [SerializeField] private TMP_Text _healthText;
         [SerializeField] private TMP_Text _fatigueText;
@@ -368,6 +369,7 @@ namespace Arcanum.Runtime.UI
                 HealthVial.SetPoisoned(s.PoisonLevel > 0, _sprites);
             }
             if (FatigueVial) FatigueVial.SetLevel(s.Fatigue, s.MaxFatigue);
+            if (ExperienceGauge && _demo) ExperienceGauge.SetProgress(_demo.ExperienceProgressPermille(pc));
             ShowVital(_healthText, s.Hp, s.MaxHp, ref _shownHealth, ref _maxHealth);
             ShowVital(_fatigueText, s.Fatigue, s.MaxFatigue, ref _shownFatigue, ref _maxFatigue);
             ShowValue(_moneyText, pc.Gold, ref _shownMoney);

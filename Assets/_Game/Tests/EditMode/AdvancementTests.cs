@@ -34,6 +34,22 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void ProgressPermilleMatchesTheRetailWorkedExample()
+        {
+            // level.c:380-388's own example: level 2 (2100xp) to level 3 (4600xp) needs 2500xp; at 4000xp
+            // 600 remain, which is 76% of the way there.
+            var levels = new LevelTable(Text.MesReader.Read("{1}{0}\n{2}{2100}\n{3}{4600}"));
+            Assert.AreEqual(760, levels.ProgressPermille(2, 4000));
+        }
+
+        [Test]
+        public void ProgressPermilleIsZeroAtTheLevelCap()
+        {
+            var levels = new LevelTable(Text.MesReader.Read("{1}{0}\n{2}{2100}"));
+            Assert.AreEqual(0, levels.ProgressPermille(2, 2100));
+        }
+
+        [Test]
         public void EducatorRespectsGatesTrainsBothKindsAndKeepsPriorTraining()
         {
             var pc = new PlayerCharacter(null, CritterStats.Default());

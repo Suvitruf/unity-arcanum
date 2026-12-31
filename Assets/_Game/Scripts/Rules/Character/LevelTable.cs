@@ -67,6 +67,19 @@ namespace Arcanum.Runtime.Character
         public int Remaining(int level, int xp, bool isUnlimited = false)
             => level >= (isUnlimited ? LastLevel : _lastRetailRow) ? AtTheTop : Threshold(level + 1) - xp;
 
+        /// <summary>Progress through the current level's XP span, 0-1000 (<c>level_progress_towards_next_level</c>,
+        /// retail 0x4A6900): the bottom bar's ten-segment gauge lights <c>segment &lt; permille/100</c> of them.</summary>
+        public int ProgressPermille(int level, int xp, bool isUnlimited = false)
+        {
+            if (level >= (isUnlimited ? LastLevel : _lastRetailRow)) return 0;
+            if (level == 0) return 999; // retail's "something's wrong" fallback
+            int span = Threshold(level + 1) - Threshold(level);
+            int remaining = Threshold(level + 1) - xp;
+            if (span <= 0 || remaining < 0) return 999;
+            // Long: NoLevelLimit's extended rows can push a span (and so 1000*remaining) past Int32.
+            return (int)(1000 - 1000L * remaining / span);
+        }
+
         /// <summary>Character points granted advancing from <paramref name="oldLevel"/> to
         /// <paramref name="newLevel"/>: 1 per level, +1 every 5th level.</summary>
         public static int BonusPoints(int oldLevel, int newLevel)
