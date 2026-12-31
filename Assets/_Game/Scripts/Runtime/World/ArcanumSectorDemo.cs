@@ -214,18 +214,35 @@ namespace Arcanum.Runtime.World
             }
 
             _vfs = new DatVirtualFileSystem();
-            _vfs.MountModule(modulePath, GameDataLocator.Find); // sectors + mobile objects, the module's patches over them
-            _vfs.MountGameArchives(new[] { AssetsArchive, "arcanum1.dat", "arcanum3.dat", "arcanum4.dat" },
-                name => name == AssetsArchive ? _assetsPath : GameDataLocator.Find(name));
-
-            // The module's LOOSE folder overlays its .dat, exactly like the engine (and the community's
-            // preferred modding workflow): modules/Arcanum/ carries the streamed music MP3s among others.
-            string looseModule = Path.ChangeExtension(modulePath, null);
-            if (Directory.Exists(looseModule)) _vfs.MountDirectory(looseModule);
+            InstallLayers.Mount(_vfs, Path.GetDirectoryName(_assetsPath), "Arcanum", LeaveOut, GameDataLocator.Find,
+                new[] { AssetsArchive, "arcanum1.dat", "arcanum3.dat", "arcanum4.dat", "tig.dat" });
 
             // Built here, right after the mounts, so it is available to everything that boots later
             // (GameInitializer registers it for injection) — not in SetupResolvers, which runs mid-boot.
             _art = new ArtCache(_vfs, PixelsPerUnit, UseSpriteAtlas);
+        }
+
+        private readonly Dictionary<string, System.Exception> _unreadableLayers = new Dictionary<string, System.Exception>();
+
+        /// <summary>The archives and folders that could not be read when the game began, and why.</summary>
+        internal IReadOnlyDictionary<string, System.Exception> UnreadableLayers => _unreadableLayers;
+
+        private void LeaveOut(string path, System.Exception error)
+        {
+            _unreadableLayers[path] = error;
+            ReportUnreadable(path, error);
+        }
+
+        // The game does without a patch, but not without its own archives. The original passes over a bad arcanum*.dat as
+        // well (gamelib.c:1828) and refuses a module for a bad patch (gamelib.c:1866).
+        private void RequireArchives()
+        {
+            foreach (string name in Arcanum.World.GameDataManifest.Required)
+            {
+                string path = GameDataLocator.Find(name);
+                if (path != null && _unreadableLayers.TryGetValue(path, out System.Exception error))
+                    throw new InvalidDataException($"{name} cannot be read. {(error is Formats.DatFormatException ? "It is damaged or no archive of Arcanum." : error.Message)}", error);
+            }
         }
 
         private void Start()
@@ -261,6 +278,7 @@ namespace Arcanum.Runtime.World
         // thread (it's quick); CreateDayNight makes Unity objects so it must stay here too.
         private IEnumerator InitResolversSystem(System.Action<float> progress)
         {
+            RequireArchives();
             SetupResolvers();
             CreateDayNight();
             progress(1f);
@@ -355,6 +373,7 @@ namespace Arcanum.Runtime.World
         private IEnumerator InitWorldSystem(System.Action<float> progress)
         {
             yield return null; // let Camera.main/Screen settle before FrameCamera
+            if (_saves != null) _saves.Files = Saves.DataSet.Of(_vfs);
             if (AtTitle)
             {
                 if (_timeOfDay) _timeOfDay.Paused = true;
@@ -456,18 +475,9 @@ namespace Arcanum.Runtime.World
                         // It is there and cannot be read. To begin somewhere else would put the save there as well.
                         if (_map.FailedSectors.Contains(Vector2Int.zero))
                             throw new InvalidDataException($"the place where the party stands cannot be read ({_map.Folder}, sector {_map.Centre.x},{_map.Centre.y})");
+                        // Nor when it is not there at all: a save of a mod that is switched off now.
                         if (!string.IsNullOrEmpty(session?.Map))
-                        {
-                            // The saved session points at a missing sector (e.g. a travel destination that
-                            // never existed). Drop the session — the CHARACTER survives — and boot the
-                            // default start instead of a dead, empty world.
-                            Debug.LogWarning($"{nameof(ArcanumSectorDemo)}: resume sector missing in '{_map.Folder}' " +
-                                             "— dropping the session and falling back to the default start.", this);
-                            _saves.Data.World.Map = null;
-                            _saves.RequestSave();
-                            yield return InitWorldSystem(progress);
-                            yield break;
-                        }
+                            throw new InvalidDataException($"the place where the party stands is not in the files of the game ({_map.Folder}). {_saves.FileDifference(_saves.Data)}".TrimEnd());
                         throw new InvalidDataException($"the start sector '{SectorPath}' does not exist");
                     }
                     SpawnPlayer();
@@ -955,9 +965,8 @@ namespace Arcanum.Runtime.World
             return _tables.BuildEffect(number, number == Encumbrance.EffectId ? "Encumbrance" : $"Effect {number}", (Character.EffectCause)cause);
         }
 
-        /// <summary>The prototypes lie beside the archives of the game, a file each.</summary>
-        internal ProtoLibrary OpenPrototypes()
-            => new ProtoLibrary(Path.Combine(Path.GetDirectoryName(_assetsPath), "data", "proto"), ReportUnreadable);
+        /// <summary>The prototypes lie in the folder data of the game, a file each, or in an archive of a mod.</summary>
+        internal ProtoLibrary OpenPrototypes() => new ProtoLibrary(_vfs, ReportUnreadable);
 
         private void SetupResolvers()
         {

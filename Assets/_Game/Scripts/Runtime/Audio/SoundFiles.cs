@@ -30,6 +30,7 @@ namespace Arcanum.Runtime.Audio
         private readonly DatVirtualFileSystem _vfs;
         private readonly Dictionary<string, Recording> _recordings = new Dictionary<string, Recording>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _unused = new List<string>();
+        private int _copies;
 
         public SoundFiles(SoundBank bank, DatVirtualFileSystem vfs)
         {
@@ -55,8 +56,8 @@ namespace Arcanum.Runtime.Audio
             AudioClip clip = null;
             if (file.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase))
             {
-                string loose = LoosePath(path);
-                if (loose != null) yield return Mp3Clip.Open(loose, path, opened => clip = opened);
+                if (_vfs?.FileOnDisk(path) is string loose) yield return Mp3Clip.Open(loose, path, opened => clip = opened);
+                else if (_vfs?.Exists(path) == true) yield return ReadFromArchive(path, loaded => clip = loaded);
             }
             else
             {
@@ -66,6 +67,15 @@ namespace Arcanum.Runtime.Audio
             }
 
             Keep(file, clip, Time.unscaledTime);
+        }
+
+        // Two songs may be read at a time, and one song twice, so each has a file of the cache folder to itself.
+        private IEnumerator ReadFromArchive(string path, Action<AudioClip> done)
+        {
+            string cacheName = $"sound-{++_copies}.mp3";
+            yield return Mp3Clip.Load(_vfs, path, cacheName, done);
+            try { File.Delete(Path.Combine(Application.temporaryCachePath, cacheName)); }
+            catch (IOException) { } // the next session writes over it
         }
 
         /// <summary>Takes a recording over. One that was read twice at a time is kept once.</summary>
@@ -111,19 +121,6 @@ namespace Arcanum.Runtime.Audio
             if (!clip) return;
             if (Application.isPlaying) Object.Destroy(clip);
             else Object.DestroyImmediate(clip);
-        }
-
-        // The MP3s are loose files of the module (modules/<module>/sound/music).
-        private string LoosePath(string virtualPath)
-        {
-            if (_vfs == null) return null;
-            foreach (string root in _vfs.LooseRoots)
-            {
-                string candidate = Path.Combine(root, virtualPath.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(candidate)) return candidate;
-            }
-
-            return null;
         }
     }
 }

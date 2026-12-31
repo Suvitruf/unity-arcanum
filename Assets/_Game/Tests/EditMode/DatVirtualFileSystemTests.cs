@@ -202,7 +202,33 @@ namespace Arcanum.Formats.Tests
         private static string Text(byte[] bytes) => Encoding.ASCII.GetString(bytes);
 
         // Minimal stored-payload .dat archive (no compression) — enough to exercise the VFS layering.
-        private static byte[] PlainArchive(params (string path, string content)[] entries)
+        [Test]
+        public void ThePartsAreToldFromTheTopWithWhatTellsThemApart()
+        {
+            byte[] plain = PlainArchive(("x.txt", "A"));
+            string first = Path.Combine(_tmp, "one.dat"), second = Path.Combine(_tmp, "two.dat"), folder = Path.Combine(_tmp, "loose");
+            File.WriteAllBytes(first, plain);
+            File.WriteAllBytes(second, WithGuid(plain, 0xAB));
+            Directory.CreateDirectory(folder);
+            using var vfs = new DatVirtualFileSystem();
+            vfs.MountFile(first);
+            vfs.MountFile(second);
+            vfs.MountDirectory(folder);
+            Assert.That(vfs.Parts, Is.EqualTo(new[] { ("loose", (string)null), ("one.dat", $"{plain.Length}"), ("two.dat", string.Concat(Enumerable.Repeat("ab", 16))) }));
+            Assert.That(Text(vfs.Mounts[1].ReadAllBytes("x.txt")), Is.EqualTo("A"));
+        }
+
+        // The "1TAD" kind: sixteen bytes more before the trailer, whose offsets count from the end of the file.
+        private static byte[] WithGuid(byte[] plain, byte guid)
+        {
+            const int Trailer = 12, Guid = 16;
+            byte[] tagged = plain.Take(plain.Length - Trailer).Concat(Enumerable.Repeat(guid, Guid)).Concat(plain.Skip(plain.Length - Trailer)).ToArray();
+            BitConverter.GetBytes(DatArchive.MagicDat1).CopyTo(tagged, tagged.Length - Trailer);
+            BitConverter.GetBytes(BitConverter.ToInt32(tagged, tagged.Length - 4) + Guid).CopyTo(tagged, tagged.Length - 4);
+            return tagged;
+        }
+
+        internal static byte[] PlainArchive(params (string path, string content)[] entries)
         {
             using var ms = new MemoryStream();
             using var w = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);

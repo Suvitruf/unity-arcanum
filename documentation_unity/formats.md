@@ -23,9 +23,7 @@ The assembly runs without Unity. Readers work on streams or byte arrays. Some fo
 
 ## How the pieces connect
 
-Everything starts at the **virtual filesystem**. `DatVirtualFileSystem` mounts the game's `.dat` archives (plus
-optional loose-file directories, for mods/patches) and resolves a virtual path like `art/tile/grass.art` to its
-raw bytes. The readers take those bytes and produce data objects.
+Everything starts at the **virtual filesystem**. `DatVirtualFileSystem` holds the game's `.dat` archives and folders in one ordered list and resolves a virtual path like `art/tile/grass.art` to its raw bytes: the first layer that has the path gives the file whole. `InstallLayers` fills the list from an installation in the order of the original: the module's folder, its patches, its archive, `data/`, the archives `arcanum*.dat` from the last name to the first, `tig.dat`. The readers take those bytes and produce data objects.
 
 A recurring idea is the **art-id**: a packed 32-bit integer that identifies a sprite by *type* plus parameters
 (a critter's race/gender/equipment, a tile's terrain + blend edge, a light's facing, …). `ArtId` decodes the

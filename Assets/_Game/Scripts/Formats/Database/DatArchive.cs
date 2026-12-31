@@ -35,6 +35,7 @@ namespace Arcanum.Formats.Database
         public const uint MagicDat1 = 0x44415431; // bytes '1' 'T' 'A' 'D'
 
         private const int TrailerSize = 12; // magic(4) + nameTableSize(4) + entryTableOffset(4)
+        private const int GuidSize = 16;    // before the trailer of a "1TAD"
 
         private readonly Stream _stream;
         private readonly bool _ownsStream;
@@ -43,6 +44,10 @@ namespace Arcanum.Formats.Database
 
         public string FilePath { get; }
         public uint Magic { get; }
+
+        /// <summary>What tells two archives of one name apart: the GUID the packer gave it, or the size of one that has none.</summary>
+        public string Print { get; private set; }
+
         public IReadOnlyList<DatFileEntry> Entries => _entries;
 
         private DatArchive(Stream stream, bool ownsStream, string filePath)
@@ -130,7 +135,7 @@ namespace Arcanum.Formats.Database
             using var reader = new BinaryReader(_stream, Encoding.ASCII, leaveOpen: true);
 
             // Trailer: the last 12 bytes hold magic, name-table size, and the entry-table offset.
-            // (The "1TAD" variant also stores a 16-byte GUID just before the magic; we don't need it.)
+            // (The "1TAD" variant also stores a 16-byte GUID just before the magic: Print.)
             _stream.Seek(fileSize - TrailerSize, SeekOrigin.Begin);
             uint magic = reader.ReadUInt32();
             int nameTableSize = reader.ReadInt32();
@@ -156,7 +161,14 @@ namespace Arcanum.Formats.Database
                 throw new DatFormatException($"{FilePath} has an implausible entry count ({entriesCount}).");
 
             ReadEntries(reader, entriesCount, baseOffset, fileSize);
+            Print = magic == MagicDat1 && fileSize >= TrailerSize + GuidSize ? ReadGuid(reader, fileSize) : $"{fileSize}";
             return magic;
+        }
+
+        private string ReadGuid(BinaryReader reader, long fileSize)
+        {
+            _stream.Seek(fileSize - TrailerSize - GuidSize, SeekOrigin.Begin);
+            return BitConverter.ToString(reader.ReadBytes(GuidSize)).Replace("-", "").ToLowerInvariant();
         }
 
         private void ReadEntries(BinaryReader reader, int entriesCount, long baseOffset, long fileSize)

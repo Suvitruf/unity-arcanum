@@ -41,6 +41,29 @@ namespace Arcanum.Runtime.Saves
         /// <summary>The game left for the title could not be saved.</summary>
         internal bool LeftUnsaved { get; private set; }
 
+        /// <summary>The files the game is played with now. Every save is written with them.</summary>
+        internal DataSet Files { get; set; }
+
+        /// <summary>How the files of a save differ from those of now, in words for the player; null when they do not.</summary>
+        internal string FileDifference(CharacterSaveData data) => DataSet.Difference(data?.Files, Files);
+
+        // A game goes on with other files than it was saved with. A slot stays as it is until the player saves over it, but
+        // the Auto-Save is written again in a minute: it is kept in a slot of its own first.
+        private void KeepOtherFiles(int id, CharacterSaveData data)
+        {
+            if (id != AutoSlot || WritesSuppressed || IsFixtureProfile || FileDifference(data) == null) return;
+            data.SaveName = "Auto-Save with other files";
+            lock (_writeLock) WriteFile(SlotPath(FreeSlot()), data);
+            data.SaveName = null;
+        }
+
+        private int FreeSlot()
+        {
+            int id = 0;
+            foreach (Slot slot in Slots()) id = Math.Max(id, slot.Id + 1);
+            return id;
+        }
+
         // The title owns only a draft. Loading replaces it, New Game keeps its gameplay choices.
         internal bool StartFromTitle(int? slot = null)
         {
@@ -49,6 +72,7 @@ namespace Arcanum.Runtime.Saves
             {
                 var snapshot = ReadSlot(slot.Value);
                 if (snapshot == null) return false;
+                KeepOtherFiles(slot.Value, snapshot);
                 Data = snapshot;
                 IsNewGame = false;
             }
@@ -69,6 +93,7 @@ namespace Arcanum.Runtime.Saves
             if (_isShutdown || _isAbandoned) return false;
             var data = ReadSlot(id);
             if (data == null) return false;
+            KeepOtherFiles(id, data);
             _reload = (_savePath, IsFixtureProfile, data, false, false);
             AbandonSession();
             return true;
@@ -234,6 +259,7 @@ namespace Arcanum.Runtime.Saves
             try
             {
                 using (SaveCaptureMarker.Auto()) OnBeforeSave?.Invoke();
+                Data.Files = Files ?? Data.Files;
                 using (SaveCloneMarker.Auto()) return Data.Snapshot();
             }
             catch (Exception e)
@@ -473,12 +499,7 @@ namespace Arcanum.Runtime.Saves
         {
             if (IsNewGame || LoadingWorld || _isShutdown || _isAbandoned || WritesSuppressed || IsFixtureProfile
                 || string.IsNullOrWhiteSpace(name) || HoldAutoSave?.Invoke() == true) return false;
-            int id = 0;
-            if (overwrite.HasValue) id = overwrite.Value;
-            else
-            {
-                foreach (Slot slot in Slots()) id = Math.Max(id, slot.Id + 1);
-            }
+            int id = overwrite ?? FreeSlot();
             string path = SlotPath(id);
             if (path == null || File.Exists(path) != overwrite.HasValue) return false;
             CharacterSaveData snapshot = Capture();

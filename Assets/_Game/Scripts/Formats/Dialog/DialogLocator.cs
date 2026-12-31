@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Arcanum.Formats.Database;
@@ -19,6 +18,7 @@ namespace Arcanum.Formats.Dialog
         private sealed class Cache
         {
             internal int Version;
+            internal Dictionary<int, string> Files; // by the number of the dialog
             internal readonly List<(int Number, DialogScript Script)> Recent = new List<(int, DialogScript)>(Capacity);
         }
 
@@ -26,12 +26,7 @@ namespace Arcanum.Formats.Dialog
         public static DialogScript Load(DatVirtualFileSystem vfs, int dialogNum)
         {
             if (vfs == null || dialogNum <= 0) return null;
-            var cache = Caches.GetOrCreateValue(vfs);
-            if (cache.Version != vfs.MountVersion)
-            {
-                cache.Recent.Clear();
-                cache.Version = vfs.MountVersion;
-            }
+            Cache cache = CacheOf(vfs);
             for (int i = 0; i < cache.Recent.Count; i++)
             {
                 var hit = cache.Recent[i];
@@ -55,12 +50,19 @@ namespace Arcanum.Formats.Dialog
         public static string FindPath(DatVirtualFileSystem vfs, int dialogNum)
         {
             if (vfs == null || dialogNum <= 0) return null;
-            string prefix = "dlg/" + dialogNum.ToString("D5");
-            foreach (string p in vfs.EnumerateFiles("dlg/"))
-                if (p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    p.EndsWith(".dlg", StringComparison.OrdinalIgnoreCase))
-                    return p;
-            return null;
+            Cache cache = CacheOf(vfs);
+            cache.Files ??= vfs.FilesByNumber("dlg/", ".dlg", Script.ScriptDatabase.NumberOf);
+            return cache.Files.TryGetValue(dialogNum, out string path) ? path : null;
+        }
+
+        private static Cache CacheOf(DatVirtualFileSystem vfs)
+        {
+            Cache cache = Caches.GetOrCreateValue(vfs);
+            if (cache.Version == vfs.MountVersion) return cache;
+            cache.Recent.Clear();
+            cache.Files = null;
+            cache.Version = vfs.MountVersion;
+            return cache;
         }
     }
 }

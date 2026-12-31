@@ -38,6 +38,7 @@ Preferences of the machine are kept in PlayerPrefs, not in the save: the key bin
 - With a spell or an item being aimed, the thing that lights up under the pointer is the one that would be hit. The original describes the picture on top, whatever the aim takes.
 - Everybody who stands in shallow water is drawn wet, also those the map was saved with.
 - A save that fails is reported, and a damaged one gives way to the one before it.
+- A save names the archives it was played with, and Load Game says when they differ from those of now.
 - The Illuminated Decoy schematic corrects the shipped product ID only when the original erroneous value is present. The script action for opening a schematic book is available to modules. The shipped follower dialog uses its own book action.
 
 ## Corrections to the game data

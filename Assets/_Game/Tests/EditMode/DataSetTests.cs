@@ -1,0 +1,46 @@
+using System.Linq;
+using Arcanum.Runtime.Saves;
+using Newtonsoft.Json;
+using NUnit.Framework;
+
+namespace Arcanum.Formats.Tests
+{
+    /// <summary>What a save tells about the files it was made with (documentation_unity/saves.md).</summary>
+    public sealed class DataSetTests
+    {
+        private static DataSet Set(params string[] parts) => new DataSet
+        {
+            Parts = parts.Select(part => part.Split(':')).Select(part => new DataSet.Part { Name = part[0], Print = part.Length > 1 ? part[1] : null }).ToList(),
+        };
+
+        [Test]
+        public void TheSameFilesAreNoDifference()
+        {
+            Assert.IsNull(DataSet.Difference(Set("Arcanum", "arcanum4.dat:a"), Set("arcanum", "Arcanum4.dat:a")));
+            Assert.IsNull(DataSet.Difference(null, Set("arcanum4.dat:a")), "a save from before they were kept");
+        }
+
+        [Test]
+        public void WhatIsMissingNewAndChangedIsNamed()
+        {
+            Assert.AreEqual("Missing now: arcanum5.dat.", DataSet.Difference(Set("arcanum5.dat:u", "arcanum4.dat:a"), Set("arcanum4.dat:a")));
+            Assert.AreEqual("New: arcanum5.dat.", DataSet.Difference(Set("arcanum4.dat:a"), Set("arcanum5.dat:u", "arcanum4.dat:a")));
+            Assert.AreEqual("Changed: arcanum4.dat.", DataSet.Difference(Set("arcanum4.dat:a"), Set("arcanum4.dat:b")));
+            Assert.AreEqual("Missing now: a, b and 2 more. New: e.", DataSet.Difference(Set("a", "b", "c", "d"), Set("e")));
+        }
+
+        [Test]
+        public void AnotherOrderIsADifference()
+            => Assert.AreEqual("They lie in another order.", DataSet.Difference(Set("one:1", "two:2"), Set("two:2", "one:1")));
+
+        [Test]
+        public void TheSaveKeepsThem()
+        {
+            var data = new CharacterSaveData { Files = Set("Arcanum", "arcanum4.dat:a") };
+            var read = JsonConvert.DeserializeObject<CharacterSaveData>(JsonConvert.SerializeObject(data.Clone()));
+            Assert.IsNull(DataSet.Difference(data.Files, read.Files));
+            Assert.AreEqual(2, read.Files.Parts.Count);
+            Assert.IsFalse(JsonConvert.SerializeObject(new CharacterSaveData()).Contains("files"));
+        }
+    }
+}

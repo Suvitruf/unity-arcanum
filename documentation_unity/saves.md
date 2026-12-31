@@ -123,3 +123,5 @@ A save whose place cannot be read, because a data file is damaged or locked, doe
 screen gives the reason, the save stays as it is, and any key leads back to the title. A destination on the way that cannot
 be read is refused, and the party stays where it is. A single object that cannot be placed is left out and reported in the
 log; its saved state is kept.
+
+Every save names the archives and folders it was played with (`DataSet`, the field `files`). When they differ from those of now, the page Load Game says what is missing, new or changed, and Last Save leads to that page first. The player may go on all the same. An Auto-Save is copied to a slot of its own before that, because the game writes over it within a minute.

@@ -15,6 +15,9 @@ namespace Arcanum.Runtime.Saves
         [JsonProperty("saveName", Order = -1, NullValueHandling = NullValueHandling.Ignore)] internal string SaveName;
         [JsonIgnore] internal bool HasPlayer => player != null;
 
+        /// <summary>The files it was played with; null in a save from before they were kept.</summary>
+        [JsonProperty("files", NullValueHandling = NullValueHandling.Ignore)] internal DataSet Files;
+
         /// <summary>The save itself could not be read, and this is the one before it (<c>.bak</c>).</summary>
         [JsonIgnore] internal bool IsBackup;
         [JsonProperty] private PlayerSaveData player;
@@ -45,11 +48,11 @@ namespace Arcanum.Runtime.Saves
         }
 
         public CharacterSaveData Clone() => new CharacterSaveData
-        { player = player?.Clone(), world = world?.Clone(), gameplay = gameplay?.Clone() };
+        { player = player?.Clone(), world = world?.Clone(), gameplay = gameplay?.Clone(), Files = Files };
 
         /// <summary>The copy the writer thread serializes (<see cref="WorldSaveData.Snapshot"/>).</summary>
         internal CharacterSaveData Snapshot() => new CharacterSaveData
-        { player = player?.Clone(), world = world?.Snapshot(), gameplay = gameplay?.Clone() };
+        { player = player?.Clone(), world = world?.Snapshot(), gameplay = gameplay?.Clone(), Files = Files };
     }
 
     /// <summary>The controlled player's persisted state.</summary>

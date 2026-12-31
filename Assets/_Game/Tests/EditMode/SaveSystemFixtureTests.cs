@@ -227,6 +227,39 @@ namespace Arcanum.Formats.Tests
             Assert.AreEqual(3, Directory.GetFiles(_folder).Length);
         }
 
+        private static DataSet FilesOf(string name) => new DataSet { Parts = { new DataSet.Part { Name = name } } };
+
+        [Test]
+        public void AnAutoSaveWithOtherFilesIsKeptBeforeTheGameGoesOn()
+        {
+            var old = new CharacterSaveData { Files = FilesOf("arcanum5.dat") };
+            old.Player.Gold = 11;
+            File.WriteAllText(SavePath, JsonConvert.SerializeObject(old));
+            _saves = new SaveSystem { Files = FilesOf("arcanum4.dat") };
+            _saves.StartWriter(SavePath, showTitle: true);
+            Assert.AreEqual("Missing now: arcanum5.dat. New: arcanum4.dat.", _saves.FileDifference(_saves.ReadSlot(SaveSystem.AutoSlot)));
+            Assert.IsTrue(_saves.StartFromTitle(SaveSystem.AutoSlot));
+            _saves.Data.Player.Gold = 99;
+            _saves.RequestSave();
+            CharacterSaveData kept = _saves.ReadSlot(0), now = _saves.ReadSlot(SaveSystem.AutoSlot);
+            Assert.AreEqual(11, kept.Player.Gold);
+            Assert.AreEqual("arcanum5.dat", kept.Files.Parts[0].Name);
+            Assert.AreEqual(99, now.Player.Gold);
+            Assert.IsNull(_saves.FileDifference(now), "it goes on with the files of now");
+        }
+
+        [Test]
+        public void ASaveWithTheSameFilesIsNotKeptTwice()
+        {
+            var data = new CharacterSaveData { Files = FilesOf("arcanum4.dat") };
+            data.Player.Gold = 5;
+            File.WriteAllText(SavePath, JsonConvert.SerializeObject(data));
+            _saves = new SaveSystem { Files = FilesOf("arcanum4.dat") };
+            _saves.StartWriter(SavePath, showTitle: true);
+            Assert.IsTrue(_saves.StartFromTitle(SaveSystem.AutoSlot));
+            Assert.AreEqual(1, _saves.Slots().Count);
+        }
+
         [Test]
         public void OnlyAnAcceptedCharacterReachesTheWriter()
         {

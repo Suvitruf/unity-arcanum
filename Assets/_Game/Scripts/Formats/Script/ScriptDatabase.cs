@@ -41,16 +41,13 @@ namespace Arcanum.Formats.Script
             var corrections = new RetailScriptCorrections();
             if (vfs != null)
             {
-                foreach (string path in vfs.EnumerateFiles("scr/"))
+                foreach (KeyValuePair<int, string> file in vfs.FilesByNumber("scr/", ".scr", NumberOf))
                 {
-                    if (!path.EndsWith(".scr", StringComparison.OrdinalIgnoreCase)) continue;
-                    int num = NumberFromPath(path);
-                    if (num <= 0 || map.ContainsKey(num)) continue;
-                    try { map[num] = corrections.Read(num, vfs.ReadAllBytes(path)); }
+                    try { map[file.Key] = corrections.Read(file.Key, vfs.ReadAllBytes(file.Value)); }
                     catch (Exception e)
                     {
                         failed++;
-                        onUnreadable?.Invoke(path, e);
+                        onUnreadable?.Invoke(file.Value, e);
                     }
                 }
             }
@@ -59,16 +56,17 @@ namespace Arcanum.Formats.Script
 
         public void ApplyPlacementCorrections(string path, byte[] bytes, ObjectInstance obj) => _corrections.ApplyPlacement(path, bytes, obj);
 
-        // "scr/01267bates mansion….scr" → 1267. Every shipped script uses a fixed 5-digit numeric prefix
-        // (verified: all 2,391 files, nums 997–30302), so the first five filename chars are the number.
-        private static int NumberFromPath(string path)
+        /// <summary>The number of a script or a dialog by the name of its file, 0 without one: "01267bates mansion….scr" →
+        /// 1267. Every shipped script uses a fixed 5-digit numeric prefix (verified: all 2,391 files, nums
+        /// 997–30302), so the first five characters are the number.</summary>
+        internal static int NumberOf(string name)
         {
-            int start = path.LastIndexOf('/') + 1;
-            if (start + 5 > path.Length) return 0;
+            const int Digits = 5;
+            if (name.Length < Digits) return 0;
             int n = 0;
-            for (int i = start; i < start + 5; i++)
+            for (int i = 0; i < Digits; i++)
             {
-                char ch = path[i];
+                char ch = name[i];
                 if (ch < '0' || ch > '9') return 0;
                 n = n * 10 + (ch - '0');
             }

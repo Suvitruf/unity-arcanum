@@ -30,20 +30,23 @@ namespace Arcanum.Formats.Tests
         [Test]
         public void ADamagedPrototypeIsToldOnce()
         {
-            File.WriteAllBytes(Path.Combine(_folder, "001000 - Short.pro"), new byte[8]);
-            File.WriteAllBytes(Path.Combine(_folder, "001001 - Old.pro"), new byte[100]);
+            string protos = Directory.CreateDirectory(Path.Combine(_folder, "proto")).FullName;
+            File.WriteAllBytes(Path.Combine(protos, "001000 - Short.pro"), new byte[8]);
+            File.WriteAllBytes(Path.Combine(protos, "001001 - Old.pro"), new byte[100]);
             byte[] torn = new byte[100];
             torn[0] = 119;
             for (int i = 4; i < torn.Length; i++) torn[i] = 0xFF;
-            File.WriteAllBytes(Path.Combine(_folder, "001002 - Torn.pro"), torn);
-            var library = new ProtoLibrary(_folder, Tell);
+            File.WriteAllBytes(Path.Combine(protos, "001002 - Torn.pro"), torn);
+            using var vfs = new DatVirtualFileSystem();
+            vfs.MountFolder(_folder);
+            var library = new ProtoLibrary(vfs, Tell);
             for (int i = 0; i < 2; i++)
                 foreach (int number in new[] { 1000, 1001, 1002, 1003 })
                     Assert.IsNull(library.Get(number));
             Assert.AreEqual(3, _told.Count, "each of them once, and nothing of a number that has no file: " + string.Join("; ", _told));
-            StringAssert.StartsWith("001000 - Short.pro: a prototype has at least 64 bytes, not 8", _told[0]);
-            StringAssert.StartsWith("001001 - Old.pro: version 0 instead of 119", _told[1]);
-            StringAssert.StartsWith("001002 - Torn.pro: ", _told[2]);
+            StringAssert.StartsWith("001000 - short.pro: a prototype has at least 64 bytes, not 8", _told[0]);
+            StringAssert.StartsWith("001001 - old.pro: version 0 instead of 119", _told[1]);
+            StringAssert.StartsWith("001002 - torn.pro: ", _told[2]);
         }
 
         [Test]

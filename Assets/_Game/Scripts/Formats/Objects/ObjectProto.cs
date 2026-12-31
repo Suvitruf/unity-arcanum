@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using Arcanum.Formats.Database;
 
 namespace Arcanum.Formats.Objects
 {
@@ -470,33 +471,32 @@ namespace Arcanum.Formats.Objects
     }
 
     /// <summary>
-    /// Loads prototypes by number from the loose <c>data/proto/NNNNNN - Name.pro</c>
-    /// files in an Arcanum install, caching parsed results. Used to resolve the art
+    /// Loads prototypes by number from <c>proto/NNNNNN - Name.pro</c>, caching parsed results. The original has them
+    /// loose in <c>data/</c>, a mod may bring its own in an archive. Used to resolve the art
     /// of placed scenery/walls/portals whose instances inherit it from their proto.
     /// </summary>
     public sealed class ProtoLibrary
     {
-        private readonly string _protoDir;
-        private readonly Dictionary<int, string> _pathByNumber = new Dictionary<int, string>();
+        private readonly DatVirtualFileSystem _vfs;
+        private readonly Dictionary<int, string> _pathByNumber;
         private readonly Dictionary<int, ObjectProtoInfo> _cache = new Dictionary<int, ObjectProtoInfo>();
 
         private readonly System.Action<string, System.Exception> _onUnreadable;
 
         /// <param name="onUnreadable">Told once of each prototype that cannot be read: its file and what is wrong.</param>
-        public ProtoLibrary(string protoDir, System.Action<string, System.Exception> onUnreadable = null)
+        public ProtoLibrary(DatVirtualFileSystem vfs, System.Action<string, System.Exception> onUnreadable = null)
         {
-            _protoDir = protoDir;
+            _vfs = vfs;
             _onUnreadable = onUnreadable;
-            if (Directory.Exists(protoDir))
-            {
-                foreach (string path in Directory.EnumerateFiles(protoDir, "*.pro"))
-                {
-                    string name = Path.GetFileNameWithoutExtension(path);
-                    int dash = name.IndexOf(" - ", System.StringComparison.Ordinal);
-                    string numPart = dash >= 0 ? name.Substring(0, dash) : name;
-                    if (int.TryParse(numPart, out int number)) _pathByNumber[number] = path;
-                }
-            }
+            _pathByNumber = vfs?.FilesByNumber("proto/", ".pro", NumberOf) ?? new Dictionary<int, string>();
+        }
+
+        // "006103 - weapon.pro" → 6103. The names differ from one language to the next.
+        private static int NumberOf(string name)
+        {
+            int digits = 0;
+            while (digits < name.Length && char.IsDigit(name[digits])) digits++;
+            return int.TryParse(name.Substring(0, digits), out int number) ? number : 0;
         }
 
         public int Count => _pathByNumber.Count;
@@ -511,7 +511,7 @@ namespace Arcanum.Formats.Objects
             ObjectProtoInfo info = null;
             if (_pathByNumber.TryGetValue(protoNumber, out string path))
             {
-                if (!ObjectProtoReader.TryReadInfo(File.ReadAllBytes(path), out info, out System.Exception error)) _onUnreadable?.Invoke(path, error);
+                if (!ObjectProtoReader.TryReadInfo(_vfs.ReadAllBytes(path), out info, out System.Exception error)) _onUnreadable?.Invoke(path, error);
             }
 
             _cache[protoNumber] = info;

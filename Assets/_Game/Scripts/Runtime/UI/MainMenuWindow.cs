@@ -1,3 +1,4 @@
+using System.Linq;
 using ApanasikDI;
 using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
@@ -390,7 +391,14 @@ namespace Arcanum.Runtime.UI
                 else _labels[i].text = MenuLabel(first + i, _labels[i].text);
             }
             SetStatus(quit ? MenuLabel(5100, "Are you sure you want to quit?")
-                : AtTitle && _saves.LeftUnsaved ? "The game could not be saved." : "");
+                : !AtTitle ? "" : _saves.LeftUnsaved ? "The game could not be saved." : LeftOutText());
+        }
+
+        private string LeftOutText()
+        {
+            if (!_demo || _demo.UnreadableLayers.Count == 0) return "";
+            string names = string.Join(", ", _demo.UnreadableLayers.Keys.Select(System.IO.Path.GetFileName));
+            return $"Cannot be read and left out: {names}.";
         }
 
         private void TitleAction(int index)
@@ -402,8 +410,7 @@ namespace Arcanum.Runtime.UI
                     case 0: _saves.StartFromTitle(); break;
                     case 1: Browse(Page.Load); break;
                     case 2:
-                        int? last = _saves.LastSlot();
-                        if (!last.HasValue || !_saves.StartFromTitle(last.Value)) SetStatus("Could not load the save.");
+                        ContinueLast();
                         break;
                     case 3: _cutscenes.PlayIntro(); break;
                     case 4: ShowPage(Page.Main); break;
@@ -417,6 +424,19 @@ namespace Arcanum.Runtime.UI
                 case 2: _demo.PlayCredits(); break;
                 case 3: ShowPage(Page.Quit); break;
             }
+        }
+
+        // The last save goes on at once, unless it was made with other files: then its page tells what is different.
+        private void ContinueLast()
+        {
+            int? last = _saves.LastSlot();
+            if (last.HasValue && _saves.FileDifference(_saves.ReadSlot(last.Value)) != null)
+            {
+                Browse(Page.Load);
+                SelectSlot(_slots.FindIndex(slot => slot.Id == last.Value));
+                ScrollSlots(_selected);
+            }
+            else if (!last.HasValue || !_saves.StartFromTitle(last.Value)) SetStatus("Could not load the save.");
         }
 
         /// <summary>Shows the Controls page and returns it (probes).</summary>
@@ -553,6 +573,8 @@ namespace Arcanum.Runtime.UI
             SaveSystem.Slot slot = _slots[SlotIndex];
             CharacterSaveData data = _saves.ReadSlot(slot.Id);
             SlotDetails.text = data == null ? "Cannot read this saved game." : Describe(slot, data);
+            string difference = IsSaving ? null : _saves.FileDifference(data);
+            if (difference != null) SlotMessage.text = "Made with other files. " + difference;
             if (!IsSaving && data?.IsBackup == true) SlotMessage.text = "This save is damaged. The one before it will be loaded.";
             SlotAccept.interactable = IsSaving || data != null;
         }

@@ -6,20 +6,29 @@ using System.Linq;
 namespace Arcanum.Formats.Database
 {
     /// <summary>
-    /// Mounts several <see cref="DatArchive"/>s — and optionally loose-file directories — as a single virtual
-    /// filesystem, the way the original engine layers its repositories.
+    /// Mounts archives and folders as a single virtual filesystem, the way the original engine layers its
+    /// repositories: one list, searched from the top, and the first layer that has a path gives the file whole.
     ///
-    /// <para><b>Precedence.</b> Loose-file directories (mods / patches) override the archives. Among archives the
-    /// <b>first</b> mounted wins (search is front-to-back), so mount the highest-priority archive first (e.g. a
-    /// module dat before <c>arcanum2.dat</c>). NOTE: this is the <i>inverse</i> of the original engine, which adds
-    /// each repository to the head of its list so the <i>last</i>-added wins (tig <c>file.c:625</c>); callers here
-    /// compensate by mounting in priority order. Loose files always override archives, matching the engine's
-    /// loose-file overlay (tig <c>file.c:1784</c>) — the mechanism mods/patches use.</para>
+    /// <para><b>Order.</b> <see cref="Mount"/>, <see cref="MountFile"/> and <see cref="MountFolder"/> put a layer
+    /// <b>under</b> what is there, so mount from the top down: the last mod, the module, the archives of the game. The
+    /// original does the inverse, it adds each repository to the head of its list (tig <c>file.c:625</c>).
+    /// <see cref="MountDirectory"/> puts a folder <b>over</b> everything.</para>
     ///
-    /// Dispose to close all mounted archives. (Loose directories hold no handles.)
+    /// Dispose to close all mounted archives. (Folders hold no handles.)
     /// </summary>
     public sealed class DatVirtualFileSystem : IDisposable
     {
+        // An archive, or a folder. The files of a folder are listed when it is mounted, by their lower-case path, unless
+        // it is a live one, which is looked into again at every read.
+        private sealed class Layer
+        {
+            public DatArchive Archive;
+            public string Root;
+            public Dictionary<string, string> Files;
+            public bool IsLive => Archive == null && Files == null;
+        }
+
+        private readonly List<Layer> _layers = new List<Layer>(); // the first is searched first
         private readonly List<DatArchive> _mounts = new List<DatArchive>();
         private readonly List<string> _looseRoots = new List<string>();
 
@@ -31,15 +40,22 @@ namespace Arcanum.Formats.Database
 
         public int MountVersion { get; private set; }
 
+        /// <summary>The archives, the one searched first in front.</summary>
         public IReadOnlyList<DatArchive> Mounts => _mounts;
 
-        /// <summary>Loose-file directory roots that overlay the archives (later-added wins).</summary>
+        /// <summary>The folders whose files may come and go while the game runs.</summary>
         public IReadOnlyList<string> LooseRoots => _looseRoots;
+
+        /// <summary>Everything that is searched, the first on top, each with what tells it apart from another of the same
+        /// name (a folder has nothing).</summary>
+        public IEnumerable<(string Name, string Print)> Parts
+            => _layers.Select(layer => (Path.GetFileName((layer.Archive?.FilePath ?? layer.Root).TrimEnd('/', '\\')), layer.Archive?.Print));
 
         /// <summary>Retail inserts the sorted game archives at the head of its search list.
         /// Module and custom overlays precede the numbered archives, with tig.dat last.
-        /// Sort logical names before resolving them, since uploads can have arbitrary filenames.</summary>
-        public int MountGameArchives(IEnumerable<string> names, Func<string, string> locate)
+        /// Sort logical names before resolving them, since uploads can have arbitrary filenames.
+        /// One that cannot be read is told to <paramref name="onUnreadable"/> and left out, or thrown without it.</summary>
+        public int MountGameArchives(IEnumerable<string> names, Func<string, string> locate, Action<string, Exception> onUnreadable = null)
         {
             int before = _mounts.Count;
             foreach (string name in names.Where(n => !string.IsNullOrEmpty(n)).Distinct(StringComparer.OrdinalIgnoreCase)
@@ -47,7 +63,7 @@ namespace Arcanum.Formats.Database
                 .ThenByDescending(n => ArchiveLayer(n) == 1 ? Path.GetFileName(n) : "", StringComparer.OrdinalIgnoreCase))
             {
                 string path = locate(name);
-                if (!string.IsNullOrEmpty(path)) MountFile(path);
+                if (!string.IsNullOrEmpty(path)) TryMountFile(path, onUnreadable);
             }
             return _mounts.Count - before;
         }
@@ -56,13 +72,14 @@ namespace Arcanum.Formats.Database
         {
             string file = Path.GetFileName(name);
             if (file.Equals("tig.dat", StringComparison.OrdinalIgnoreCase)) return 2;
-            return file.StartsWith("arcanum", StringComparison.OrdinalIgnoreCase) && file.Length > 7 && char.IsDigit(file[7]) ? 1 : 0;
+            return file.StartsWith("arcanum", StringComparison.OrdinalIgnoreCase) && !file.Equals("Arcanum.dat", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         }
 
         /// <summary>Mounts an already-open archive (searched after existing archive mounts).</summary>
         public void Mount(DatArchive archive)
         {
             _mounts.Add(archive);
+            _layers.Add(new Layer { Archive = archive });
             MountVersion++;
         }
 
@@ -74,12 +91,22 @@ namespace Arcanum.Formats.Database
             return archive;
         }
 
+        private void TryMountFile(string path, Action<string, Exception> onUnreadable)
+        {
+            try { MountFile(path); }
+            catch (Exception e) when (onUnreadable != null && (e is IOException || e is UnauthorizedAccessException || e is InvalidDataException || e is DatFormatException))
+            {
+                onUnreadable(path, e);
+            }
+        }
+
         private const int MaxPatches = 10; // GAMELIB_MAX_PATCH_COUNT
 
         /// <summary>Mounts a module's archive with its patches over it, <c>&lt;module&gt;.patch0</c> to
         /// <c>.patch9</c>, the last one on top (gamelib_mod_load, gamelib.c:1854-1875). They lie beside the
-        /// archive, in whatever case; <paramref name="locate"/> finds one that does not (an upload).</summary>
-        public void MountModule(string path, Func<string, string> locate = null)
+        /// archive, in whatever case; <paramref name="locate"/> finds one that does not (an upload). The archive itself
+        /// may be missing: a mod often has a patch alone.</summary>
+        public void MountModule(string path, Func<string, string> locate = null, Action<string, Exception> onUnreadable = null)
         {
             string folder = Path.GetDirectoryName(path), module = Path.GetFileNameWithoutExtension(path);
             var beside = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -89,73 +116,118 @@ namespace Arcanum.Formats.Database
             {
                 string name = $"{module}.PATCH{i}";
                 string patch = beside.TryGetValue(name, out string found) ? found : locate?.Invoke("modules/" + name);
-                if (!string.IsNullOrEmpty(patch)) MountFile(patch);
+                if (!string.IsNullOrEmpty(patch)) TryMountFile(patch, onUnreadable);
             }
-            MountFile(path);
+            if (beside.TryGetValue(Path.GetFileName(path), out string archive)) TryMountFile(archive, onUnreadable);
         }
 
         /// <summary>
-        /// Adds a loose-file directory whose contents override the archives: a file at
-        /// <c>&lt;root&gt;/&lt;virtualPath&gt;</c> shadows that same path in any mounted archive. This is the
-        /// modding / patch overlay. Later-added roots take precedence over earlier ones.
+        /// Puts a folder over everything that is mounted: a file at <c>&lt;root&gt;/&lt;virtualPath&gt;</c> shadows
+        /// that path everywhere else, also one that appears later. A later one lies over an earlier one.
         /// </summary>
         public void MountDirectory(string root)
         {
             if (string.IsNullOrEmpty(root)) throw new ArgumentNullException(nameof(root));
-            _looseRoots.Add(root);
+            _looseRoots.Insert(0, root);
+            _layers.Insert(0, new Layer { Root = root });
             MountVersion++;
         }
 
-        /// <summary>
-        /// Locates a path in the mounted <b>archives</b>. Does NOT see loose-file overlays — use
-        /// <see cref="Exists"/> / <see cref="ReadAllBytes"/> for the full, overlay-aware view.
-        /// </summary>
-        public bool TryGetEntry(string virtualPath, out DatArchive archive, out DatFileEntry entry)
+        /// <summary>Puts a folder under what is mounted. Its files are listed now and found in any case of letters.
+        /// One whose files come and go is asked for each file anew (<paramref name="isLive"/>).</summary>
+        public void MountFolder(string root, bool isLive = false)
+        {
+            if (string.IsNullOrEmpty(root)) throw new ArgumentNullException(nameof(root));
+            if (isLive) _looseRoots.Add(root);
+            _layers.Add(new Layer { Root = root, Files = isLive ? null : FilesOf(root) });
+            MountVersion++;
+        }
+
+        private static Dictionary<string, string> FilesOf(string root)
+        {
+            var files = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                files[DatFileEntry.Normalize(file.Substring(root.Length))] = file;
+            return files;
+        }
+
+        // The layer that gives a file: an entry of its archive, or a file on the disk.
+        private bool TryFind(string virtualPath, out DatArchive archive, out DatFileEntry entry, out string file)
         {
             string normalized = DatFileEntry.Normalize(virtualPath);
-            foreach (var mount in _mounts)
+            foreach (Layer layer in _layers)
             {
-                if (mount.TryGetNormalizedEntry(normalized, out entry))
-                {
-                    archive = mount;
-                    return true;
-                }
+                archive = layer.Archive;
+                entry = null;
+                file = null;
+                if (archive != null ? archive.TryGetNormalizedEntry(normalized, out entry)
+                    : layer.IsLive ? TryLive(layer.Root, normalized, out file) : layer.Files.TryGetValue(normalized, out file)) return true;
             }
 
             archive = null;
             entry = null;
+            file = null;
             return false;
+        }
+
+        private static bool TryLive(string root, string normalized, out string file)
+        {
+            file = Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar));
+            return File.Exists(file);
         }
 
         public bool Exists(string virtualPath)
         {
-            // Existence is a union. An archive hit is conclusive even if a loose file
-            // shadows it. Reads still resolve overlays first. Never memoize loose misses.
-            return TryGetEntry(virtualPath, out _, out _) || TryLooseFile(virtualPath, out _);
+            // Any layer will do. The live folders are asked last, for they ask the disk, and a miss is never kept.
+            string normalized = DatFileEntry.Normalize(virtualPath);
+            foreach (Layer layer in _layers)
+                if (layer.Archive != null ? layer.Archive.TryGetNormalizedEntry(normalized, out _) : layer.Files?.ContainsKey(normalized) == true) return true;
+            foreach (string root in _looseRoots)
+                if (TryLive(root, normalized, out _)) return true;
+            return false;
         }
 
-        /// <summary>Every virtual path under <paramref name="prefix"/> across loose roots + all mounts (deduped).
+        /// <summary>The file on the disk that <paramref name="virtualPath"/> is, or null when it lies in an archive or
+        /// nowhere.</summary>
+        public string FileOnDisk(string virtualPath) => TryFind(virtualPath, out _, out _, out string file) ? file : null;
+
+        /// <summary>Every virtual path under <paramref name="prefix"/> in all layers, each once.
         /// Recursive prefix match (not the engine's single-level glob), which is what our consumers want.</summary>
         public IEnumerable<string> EnumerateFiles(string prefix)
         {
-            string norm = DatFileEntry.Normalize(prefix);
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Layer layer in _layers)
+                foreach (string path in PathsOf(layer, DatFileEntry.Normalize(prefix)))
+                    if (seen.Add(path)) yield return path;
+        }
 
-            foreach (string root in _looseRoots)
+        /// <summary>The files under <paramref name="prefix"/> that are known by their number, as prototypes, scripts and
+        /// dialogs are: two files of one number are the same thing, whatever else their names say. The upper layer
+        /// gives it, and within a layer the last name, as in the original (idxtable.c:207).</summary>
+        public Dictionary<int, string> FilesByNumber(string prefix, string extension, Func<string, int> numberOf)
+        {
+            var files = new Dictionary<int, string>();
+            foreach (Layer layer in _layers)
             {
-                if (!Directory.Exists(root)) continue;
-                foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                var own = new Dictionary<int, string>();
+                foreach (string path in PathsOf(layer, DatFileEntry.Normalize(prefix)))
                 {
-                    string rel = DatFileEntry.Normalize(file.Substring(root.Length));
-                    if (rel.StartsWith(norm, StringComparison.Ordinal) && seen.Add(rel))
-                        yield return rel;
+                    if (!path.EndsWith(extension, StringComparison.Ordinal)) continue;
+                    int number = numberOf(path.Substring(path.LastIndexOf('/') + 1));
+                    if (number <= 0 || files.ContainsKey(number)) continue;
+                    if (!own.TryGetValue(number, out string other) || string.CompareOrdinal(path, other) > 0) own[number] = path;
                 }
+                foreach (KeyValuePair<int, string> file in own) files.Add(file.Key, file.Value);
             }
+            return files;
+        }
 
-            foreach (var mount in _mounts)
-                foreach (var entry in mount.Entries)
-                    if (entry.Path.StartsWith(norm, StringComparison.Ordinal) && seen.Add(entry.Path))
-                        yield return entry.Path;
+        private static IEnumerable<string> PathsOf(Layer layer, string normalizedPrefix)
+        {
+            IEnumerable<string> paths = layer.Archive != null ? layer.Archive.Entries.Where(entry => !entry.IsDirectory).Select(entry => entry.Path)
+                : layer.Files != null ? layer.Files.Keys
+                : Directory.Exists(layer.Root) ? FilesOf(layer.Root).Keys : Enumerable.Empty<string>();
+            return paths.Where(path => path.StartsWith(normalizedPrefix, StringComparison.Ordinal));
         }
 
         /// <summary>Capture immutable archive input for background preparation. The closure
@@ -163,8 +235,8 @@ namespace Arcanum.Formats.Database
         public Func<byte[]> ResidentReader(string virtualPath)
         {
             var resident = _resident;
-            if (resident == null || !TryGetEntry(virtualPath, out _, out var entry)
-                || !resident.TryGetValue(entry, out byte[] stored) || TryLooseFile(virtualPath, out _)) return null;
+            if (resident == null || !TryFind(virtualPath, out _, out DatFileEntry entry, out _) || entry == null
+                || !resident.TryGetValue(entry, out byte[] stored)) return null;
             return () =>
             {
                 System.Threading.Interlocked.Increment(ref _residentHits);
@@ -174,10 +246,9 @@ namespace Arcanum.Formats.Database
 
         public byte[] ReadAllBytes(string virtualPath)
         {
-            if (TryLooseFile(virtualPath, out string loosePath))
-                return File.ReadAllBytes(loosePath);
-            if (!TryGetEntry(virtualPath, out var archive, out var entry))
+            if (!TryFind(virtualPath, out DatArchive archive, out DatFileEntry entry, out string file))
                 throw new FileNotFoundException($"'{virtualPath}' not present in any mounted archive or loose directory");
+            if (file != null) return File.ReadAllBytes(file);
             var resident = _resident;
             if (resident != null && resident.TryGetValue(entry, out byte[] stored))
             {
@@ -190,10 +261,10 @@ namespace Arcanum.Formats.Database
         /// <summary>A file to be read bit by bit: a loose one from the disk, so that a film of forty megabytes does not
         /// have to be held, and one of an archive from the memory. The caller closes it.</summary>
         public Stream OpenRead(string virtualPath)
-            => TryLooseFile(virtualPath, out string loosePath) ? File.OpenRead(loosePath) : new MemoryStream(ReadAllBytes(virtualPath), false);
+            => FileOnDisk(virtualPath) is string file ? File.OpenRead(file) : new MemoryStream(ReadAllBytes(virtualPath), false);
 
         /// <summary>Warm selected archive payloads in file order after mounting. Readers see
-        /// one complete snapshot. A loose override is always checked first, even after warming.</summary>
+        /// one complete snapshot. A live folder is always asked first, even after warming.</summary>
         public void Preload(Func<string, bool> include, int byteLimit)
         {
             if (byteLimit < 0) throw new ArgumentOutOfRangeException(nameof(byteLimit));
@@ -205,7 +276,7 @@ namespace Arcanum.Formats.Database
                 foreach (DatFileEntry entry in archive.Entries)
                 {
                     if (entry.IsDirectory || entry.CompressedSize <= 0 || !include(entry.Path)) continue;
-                    if (TryGetEntry(entry.Path, out _, out var winner) && winner == entry) files.Add(entry);
+                    if (GivesListed(entry)) files.Add(entry);
                 }
 
                 files.Sort((a, b) => a.DataOffset.CompareTo(b.DataOffset));
@@ -221,21 +292,14 @@ namespace Arcanum.Formats.Database
             _resident = next;
         }
 
-        // Resolves a virtual path against the loose roots, later-added winning (so it overrides earlier roots).
-        private bool TryLooseFile(string virtualPath, out string fullPath)
+        // Whether this entry is the one that is read, live folders aside.
+        private bool GivesListed(DatFileEntry wanted)
         {
-            string norm = DatFileEntry.Normalize(virtualPath);
-            for (int i = _looseRoots.Count - 1; i >= 0; i--)
+            foreach (Layer layer in _layers)
             {
-                string candidate = Path.Combine(_looseRoots[i], norm.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(candidate))
-                {
-                    fullPath = candidate;
-                    return true;
-                }
+                if (layer.Files?.ContainsKey(wanted.Path) == true) return false;
+                if (layer.Archive != null && layer.Archive.TryGetNormalizedEntry(wanted.Path, out DatFileEntry entry)) return entry == wanted;
             }
-
-            fullPath = null;
             return false;
         }
 
@@ -246,6 +310,7 @@ namespace Arcanum.Formats.Database
             ResidentBytes = 0;
             _mounts.Clear();
             _looseRoots.Clear();
+            _layers.Clear();
             MountVersion++;
         }
     }
