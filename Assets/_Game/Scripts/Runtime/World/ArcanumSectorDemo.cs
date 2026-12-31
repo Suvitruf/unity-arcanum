@@ -3739,6 +3739,11 @@ namespace Arcanum.Runtime.World
                 }
             };
 
+            // The one spoken to drops its own walk before the first line is shown (sub_424070 on the npc,
+            // dialog_ui.c:437) — everybody else keeps theirs; a conversation does not hold the world still.
+            if (_controllers.WalkerOf(npc) is ScriptedMoveController npcWalk && npcWalk.IsMoving) npcWalk.WarpTo(npc.Tile);
+            if (_controllers.FollowerOf(npc) is FollowerController npcFollow && npcFollow.IsMoving) npcFollow.WarpTo(npc.Tile);
+
             ApplyFateToConversation(npc); // sub_4C1020, before the first line and the hostility test
             try { _hud.ShowDialog(script, npc, startLine, generated, onEnded); }
             catch
