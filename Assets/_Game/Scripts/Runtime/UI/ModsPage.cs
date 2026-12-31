@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ApanasikDI;
+using Arcanum.Formats.Database;
 using Arcanum.Formats.Text;
 using Arcanum.Runtime.Boot;
 using Arcanum.Runtime.Mods;
@@ -92,8 +93,12 @@ namespace Arcanum.Runtime.UI
             ScrollUp.onClick.AddListener(() => Scroll(-1));
             ScrollDown.onClick.AddListener(() => Scroll(1));
             Back.onClick.AddListener(GoBack);
-            Switch.onClick.AddListener(() => Change(mod => mod.IsOn = !mod.IsOn));
-            Kind.onClick.AddListener(() => Change(ChangeKind));
+            Switch.onClick.AddListener(() => Change(Turn));
+            Kind.onClick.AddListener(() =>
+            {
+                if (Selected != null) Change(ChangeKind);
+                else ChangeStory();
+            });
             Letters.onClick.AddListener(ChangeLetters);
             Sooner.onClick.AddListener(() => Shift(-1));
             Later.onClick.AddListener(() => Shift(1));
@@ -225,6 +230,25 @@ namespace Arcanum.Runtime.UI
 
         private ModContents ContentsOf(Mod mod) => _contents.TryGetValue(KeyOf(mod), out ModContents contents) ? contents : null;
 
+        // A module is turned on to be played, and turned off the game's own story is back.
+        private void Turn(Mod mod)
+        {
+            mod.IsOn = !mod.IsOn;
+            if (mod.Kind != ModKind.Module) return;
+            IReadOnlyList<string> own = InstallLayers.ModulesOf(_library.RootOf(mod));
+            if (mod.IsOn) _library.Story = own.FirstOrDefault();
+            else if (own.Contains(_library.Story, StringComparer.OrdinalIgnoreCase)) _library.Story = null;
+        }
+
+        private void ChangeStory()
+        {
+            List<string> stories = _files.StoriesOf(_library).ToList();
+            if (stories.Count == 0) return;
+            int next = (stories.IndexOf(_files.StoryOf(_library) ?? ModContents.MainModule) + 1) % stories.Count;
+            _library.Story = next == 0 ? null : stories[next];
+            Keep();
+        }
+
         // A known mod has its kind. One with several parts shows the next of them instead.
         private void ChangeKind(Mod mod)
         {
@@ -320,7 +344,7 @@ namespace Arcanum.Runtime.UI
                 Rows[row].gameObject.SetActive(index < count);
                 if (index >= count) continue;
                 Mod mod = index == 0 ? null : _library.Mods[index - 1];
-                RowNames[row].text = mod == null ? "Arcanum" : $"{index}. {mod.Name}{(mod.IsOn && Troubles(mod).Any() ? " (!)" : "")}";
+                RowNames[row].text = mod == null ? _files.StoryOf(_library) is string story ? $"Arcanum: {story}" : "Arcanum" : $"{index}. {mod.Name}{(mod.IsOn && Troubles(mod).Any() ? " (!)" : "")}";
                 RowNames[row].color = index == _selected ? Chosen : (mod == null ? isGameUsed : active.Contains(mod)) ? On : Off;
             }
             ScrollUp.interactable = _top > 0;
@@ -339,8 +363,8 @@ namespace Arcanum.Runtime.UI
             ModDescription known = _files.Catalog.Find(mod?.Known);
             Letters.interactable = _library != null;
             Switch.interactable = mod != null;
-            Kind.interactable = mod != null && (known == null || known.Variants.Length > 1);
-            KindLabel.text = known != null && known.Variants.Length > 1 ? "Language" : "Kind";
+            Kind.interactable = _library != null && (mod == null ? _files.StoriesOf(_library).Count > 1 : known == null || known.Variants.Length > 1);
+            KindLabel.text = mod == null ? "Story" : known != null && known.Variants.Length > 1 ? "Language" : "Kind";
             SwitchLabel.text = mod?.IsOn == true ? "Turn off" : "Turn on";
             Sooner.interactable = _selected > 1;
             Later.interactable = mod != null && _selected < _library.Mods.Count;
@@ -355,7 +379,9 @@ namespace Arcanum.Runtime.UI
             if (_files.IsSuspended) return $"The game did not start with these mods and runs without them. Change the list to try again.\n\n{Order}";
             string text = _library.Mods.Count == 0
                 ? $"No mods yet. Press Add and choose the folder of a mod or its .zip. An installer (.exe) has to be unpacked first.\n\n{Order}" : Order;
-            return $"{text}\n\nA mod can also be laid into\n{_library.Folder}\n{TellLetters(_library.CodePage, _files.Letters)}";
+            string story = _files.StoryOf(_library);
+            string played = story == null ? "" : $"\n\nThe story that is played: {story}. It has saves of its own.";
+            return $"{text}{played}\n\nA mod can also be laid into\n{_library.Folder}\n{TellLetters(_library.CodePage, _files.Letters)}";
         }
 
         private string Tell(Mod mod)
@@ -364,7 +390,8 @@ namespace Arcanum.Runtime.UI
             string text = mod.Name + "\n" + (mod.Kind switch
             {
                 ModKind.WholeGame => "A whole game: what stands before it in the list is not used.",
-                ModKind.Module => "A story of its own beside that of Arcanum. It cannot be played yet.",
+                ModKind.Module => mod.IsOn && InstallLayers.ModulesOf(_library.RootOf(mod)).Contains(_files.StoryOf(_library), StringComparer.OrdinalIgnoreCase)
+                    ? "A story of its own. It is the one that is played." : "A story of its own beside that of Arcanum. Turn it on to play it.",
                 _ => "An addition to the game.",
             });
             ModDescription known = _files.Catalog.Find(mod.Known);
@@ -483,8 +510,8 @@ namespace Arcanum.Runtime.UI
             {
                 foreach (Mod mod in added)
                 {
-                    mod.IsOn = added.Count == 1 && mod.Kind != ModKind.Module;
                     _library.Add(mod);
+                    if (added.Count == 1) Turn(mod);
                 }
                 _selected = _library.Mods.Count - added.Count + 1;
                 _top = Mathf.Max(0, _selected - Rows.Length + 1);

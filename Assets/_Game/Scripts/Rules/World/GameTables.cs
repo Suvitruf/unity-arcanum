@@ -17,7 +17,8 @@ namespace Arcanum.Runtime.World
     public sealed class GameTables
     {
         private const int LearnableCount = 80;    // those of the sixteen colleges; behind them come the spells of things
-        private const int StartingHourLine = 5;    // rules/gameinit.mes (gameinit.c:11)
+        private const int StartingYearLine = 4;    // rules/gameinit.mes (gameinit.c:11)
+        private const int StartingHourLine = 5;
         private const int EffectCount = 400;       // effect.c: the numbers there are
         private const string ObjectPatchPath = "rules/map.patch";
         private const string EyeCandyNames = "art/eye_candy/eye_candy.mes";
@@ -119,6 +120,9 @@ namespace Arcanum.Runtime.World
         /// engine falls back to 15 without the file, and to its built-in 10 without the entry.</summary>
         public int StartHour { get; private set; } = 15;
 
+        /// <summary>The year a new game begins in.</summary>
+        public int StartYear { get; private set; } = GameCalendar.UsualStartYear;
+
         /// <summary>Reads what every session needs.</summary>
         public void Read()
         {
@@ -133,11 +137,11 @@ namespace Arcanum.Runtime.World
             Curses = BlessCurseTable.Read(_texts.Read("mes/gamecurse.mes"));
 
             if (WithModuleRows(_texts.Read("rules/ai_params.mes"), "rules/gameai.mes", 100, 149) is MesFile ai) AiPackets = AiParamsTable.Read(ai); // 0x4A8400
-            if (_texts.Read("rules/gamerep.mes") is MesFile reputations) ReputationRules.Table = ReputationTable.Read(reputations);
+            ReputationRules.Table = ReputationTable.Read(_texts.Read("rules/gamerep.mes") ?? new MesFile(new List<KeyValuePair<int, string>>())); // a module may have none
             ReputationRules.Names = _texts.Read("mes/gamereplog.mes");
             AntiTeleport = new AntiTeleportRules(_texts.Read("rules/antiteleport.mes"));
             ReadSpells();
-            ReadStartHour();
+            ReadStart();
         }
 
         // Some tables of the engine keep a range of numbers for the module, which has a file of its own for it.
@@ -212,9 +216,10 @@ namespace Arcanum.Runtime.World
             return stock;
         }
 
-        private void ReadStartHour()
+        private void ReadStart()
         {
             if (!(_texts.Read("rules/gameinit.mes") is MesFile init)) return;
+            if (int.TryParse(init.Get(StartingYearLine)?.Trim(), out int year) && year >= 0) StartYear = year; // gameinit.c:109
             StartHour = int.TryParse(init.Get(StartingHourLine)?.Trim(), out int hour) && hour >= 0 && hour < 24 ? hour : 10;
         }
 

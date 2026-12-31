@@ -13,11 +13,14 @@ namespace Arcanum.Runtime.World
     /// </summary>
     public sealed class GameCalendar
     {
-        public const int StartYear = 1885;      // datetime_start_year
+        public const int UsualStartYear = 1885; // datetime_start_year, of a module that names none
         public const long MsPerHour = 3600000;
         public const long MsPerDay = 86400000;
         public const int DaysPerMonth = 30;     // datetime_get_day: days % 30 + 1
         public const int MonthsPerYear = 12;    // datetime_get_month: days / 30 % 12 + 1
+
+        /// <summary>The year the story begins in, line 4 of the module's <c>rules/gameinit.mes</c>.</summary>
+        public int StartYear { get; set; } = UsualStartYear;
 
         /// <summary>Whole game days elapsed since the campaign started.</summary>
         public int Days { get; private set; }
@@ -79,13 +82,13 @@ namespace Arcanum.Runtime.World
 
         /// <summary>Splits a stored <see cref="TotalMs"/> stamp into the engine's calendar fields
         /// (datetime_get_year / _month / _day / _hour / _minute).</summary>
-        public static void Split(long totalMs, out int year, out int month, out int day, out int hour, out int minute)
+        public static void Split(long totalMs, int startYear, out int year, out int month, out int day, out int hour, out int minute)
         {
             int days = (int)(totalMs / MsPerDay);
             long msOfDay = totalMs % MsPerDay;
             day = days % DaysPerMonth + 1;
             month = days / DaysPerMonth % MonthsPerYear + 1;
-            year = StartYear + days / (DaysPerMonth * MonthsPerYear);
+            year = startYear + days / (DaysPerMonth * MonthsPerYear);
             hour = (int)(msOfDay / MsPerHour);
             minute = (int)(msOfDay / 60000) % 60;
         }

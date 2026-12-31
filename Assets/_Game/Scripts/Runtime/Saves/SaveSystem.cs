@@ -33,7 +33,22 @@ namespace Arcanum.Runtime.Saves
         }
 
         // Scene reload carries the validated snapshot and the same profile isolation to its new owner.
-        private static (string Path, bool Fixture, CharacterSaveData Snapshot, bool SinglePlayer, bool Unsaved)? _reload;
+        private static (string Path, string Story, bool Fixture, CharacterSaveData Snapshot, bool SinglePlayer, bool Unsaved)? _reload;
+
+        private const string StoriesFolder = "Stories";
+
+        /// <summary>The module that is played, null for the game's own story. Each has a folder of saves of its own.</summary>
+        internal string Story { get; set; }
+
+        // <folder>/character.json, or <folder>/Stories/<story>/character.json.
+        internal static string PathFor(string path, string from, string to)
+        {
+            if (from == to) return path;
+            string folder = Path.GetDirectoryName(path);
+            if (from != null) folder = Path.GetDirectoryName(Path.GetDirectoryName(folder));
+            if (to != null) folder = Path.Combine(folder, StoriesFolder, to);
+            return Path.Combine(folder, Path.GetFileName(path));
+        }
 
         public bool AtTitle { get; private set; }
         internal bool ResumeSinglePlayer { get; private set; }
@@ -85,7 +100,7 @@ namespace Arcanum.Runtime.Saves
         {
             if (!save) AbandonSession();
             Shutdown();
-            _reload = (_savePath, IsFixtureProfile, null, singlePlayer, _leftUnsaved);
+            _reload = (_savePath, Story, IsFixtureProfile, null, singlePlayer, _leftUnsaved);
         }
 
         internal bool PrepareLoad(int id)
@@ -94,7 +109,7 @@ namespace Arcanum.Runtime.Saves
             var data = ReadSlot(id);
             if (data == null) return false;
             KeepOtherFiles(id, data);
-            _reload = (_savePath, IsFixtureProfile, data, false, false);
+            _reload = (_savePath, Story, IsFixtureProfile, data, false, false);
             AbandonSession();
             return true;
         }
@@ -173,7 +188,7 @@ namespace Arcanum.Runtime.Saves
                 IsFixtureProfile = next.Fixture;
                 ResumeSinglePlayer = next.SinglePlayer;
                 LeftUnsaved = next.Unsaved;
-                StartWriter(next.Path, next.Snapshot, showTitle: next.Snapshot == null);
+                StartWriter(PathFor(next.Path, next.Story, Story), next.Snapshot, showTitle: next.Snapshot == null);
                 return;
             }
             string path = Path.Combine(Application.persistentDataPath, "character.json"); // main thread
@@ -187,7 +202,7 @@ namespace Arcanum.Runtime.Saves
             }
 
             // Automated runs start at the world or picker selected by the harness.
-            StartWriter(path, showTitle: !IsFixtureProfile && !readOnly);
+            StartWriter(PathFor(path, null, Story), showTitle: !IsFixtureProfile && !readOnly);
         }
 
         internal void StartWriter(string path, CharacterSaveData resumed = null, bool showTitle = false)

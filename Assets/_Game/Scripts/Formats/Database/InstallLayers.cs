@@ -25,6 +25,25 @@ namespace Arcanum.Formats.Database
         /// <summary>Whether files of the game lie in a folder of this name.</summary>
         public static bool IsLooseFolder(string name) => LooseFolders.Contains(name);
 
+        /// <summary>The names of the modules in an installation or a mod, as the original lists them: every archive in
+        /// <c>modules</c> and every folder there that has files of the game (gamelib.c:569). A module that is given away alone
+        /// is an archive without that folder.</summary>
+        public static IReadOnlyList<string> ModulesOf(string root)
+        {
+            string modules = Find(root, "modules", isFolder: true);
+            IEnumerable<string> names = Entries(modules ?? root, isFolder: false).Select(Path.GetFileName)
+                .Where(name => name.EndsWith(Archive, StringComparison.OrdinalIgnoreCase) && (modules != null || !IsOfGame(name)))
+                .Select(Path.GetFileNameWithoutExtension);
+            if (modules != null)
+                names = names.Concat(Entries(modules, isFolder: true).Where(folder => Entries(folder, isFolder: true).Any(inside => Path.GetFileName(inside).Equals("maps", StringComparison.OrdinalIgnoreCase))).Select(Path.GetFileName));
+            return names.Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // "arcanum1.dat" and "tig.dat", not the module "Arcanum.dat".
+        private static bool IsOfGame(string name)
+            => name.Equals(ToolkitArchive, StringComparison.OrdinalIgnoreCase) || name.StartsWith(GameArchives, StringComparison.OrdinalIgnoreCase)
+                && name.EndsWith(Archive, StringComparison.OrdinalIgnoreCase) && name.Length > GameArchives.Length + Archive.Length;
+
         /// <summary>Puts a mod under what is mounted. It is laid out like an installation, or has the inside of <c>data</c>
         /// or of <c>modules</c> alone.</summary>
         public static void MountMod(DatVirtualFileSystem vfs, string root, string module, Action<string, Exception> onUnreadable)
@@ -59,9 +78,7 @@ namespace Arcanum.Formats.Database
             foreach (string path in Entries(root, isFolder: false))
             {
                 string name = Path.GetFileName(path);
-                bool isOfGame = name.StartsWith(GameArchives, StringComparison.OrdinalIgnoreCase) && name.EndsWith(Archive, StringComparison.OrdinalIgnoreCase)
-                    && !name.Equals(module + Archive, StringComparison.OrdinalIgnoreCase); // a copy without folders has the module here
-                if (isOfGame || name.Equals(ToolkitArchive, StringComparison.OrdinalIgnoreCase)) archives.TryAdd(name, path);
+                if (IsOfGame(name)) archives.TryAdd(name, path); // a copy without folders has the module here as well
             }
             vfs.MountGameArchives(archives.Keys, name => archives[name], onUnreadable);
         }

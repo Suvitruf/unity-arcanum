@@ -607,7 +607,7 @@ namespace Arcanum.Runtime.UI
             string text = $"{data.Player.PlayerName}    {level}\n{slot.Name}\n{PlaceOf(data.World)}";
             if (data.World.CalendarDays >= 0)
             {
-                var at = new GameCalendar();
+                var at = new GameCalendar { StartYear = _tables.StartYear };
                 at.Set(data.World.CalendarDays, data.World.CalendarMs);
                 text += $"\n{at.FormatTime()} {at.FormatDate()}";
             }

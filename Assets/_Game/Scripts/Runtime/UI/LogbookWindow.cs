@@ -433,7 +433,7 @@ namespace Arcanum.Runtime.UI
         private string QuestStamp(long time)
         {
             if (time <= 0) return "";
-            World.GameCalendar.Split(time, out int year, out int month, out int day, out int hour, out int minute);
+            World.GameCalendar.Split(time, _tables.StartYear, out int year, out int month, out int day, out int hour, out int minute);
             char half = hour < 12 ? 'a' : 'p';
             if (hour == 0) hour = 12;
             else if (hour > 12) hour -= 12;

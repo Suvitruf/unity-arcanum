@@ -14,9 +14,11 @@ Open **Mods** on the title.
 |---|---|
 | Addition | Its files lie over the game and over the mods before it |
 | Whole game | It has everything a game needs, so nothing before it in the list is used |
-| Module | A story of its own; it cannot be played yet |
+| Module | A story of its own, played in place of that of Arcanum |
 
 The game finds the kind out by itself. **Kind** changes it if it is wrong.
+
+**Other stories.** Arcanum was sold with a second one, Vormantown, and fans have made more. Choose "Arcanum" at the top of the list and press **Story** to go through those you have, or add a module and it is chosen at once. A story has saves of its own, so the game you left goes on where it was when you choose Arcanum again.
 
 Some mods the game knows: the Unofficial Arcanum Patch, its Hotfixes, Grand Fix, Arcanum Multiverse Edition and the High Resolution Patch. It says what such a mod needs, what it does not go with and whether it wants a new game. A mod with "(!)" in the list has such a trouble; the page tells which. Multiverse Edition has two languages, and **Language** changes between them.
 
@@ -35,7 +37,8 @@ A save remembers the mods it was made with. When they differ, the page Load Game
 | What a mod brings: kind, files, damaged archives | `ModContents` |
 | The letters of the texts, one page for each layer | `CodePage`, `DatVirtualFileSystem.ReadText` |
 | What is known of a mod beforehand | `ModCatalog`, read from `Configs/Resources/known-mods.json` |
-| Mounting the mods and the original under them | `GameFiles`, `InstallLayers` |
+| Mounting the mods and the original under them, the story that is played | `GameFiles`, `InstallLayers` |
+| The saves of a story, `Stories/<name>/` | `SaveSystem.PathFor` |
 | The page | `ModsPage`, built by `MainMenuBuilder` |
 
 `InstallLayers.MountMod` lays a mod as an installation is laid: the folder of the module, its patches, its archive, `data/`, the archives `arcanum*.dat`. A mod may also have the inside of `data/` alone. Every layer of a mod lies over every layer of what is before it in the list.

@@ -135,7 +135,11 @@ namespace Arcanum.Runtime
 
             _container.RegisterSingleton(_ => // character persistence (JSON, background writer)
             {
-                var saves = new SaveSystem { LoadingWorld = true };
+                var saves = new SaveSystem
+                {
+                    LoadingWorld = true,
+                    Story = demo.Files.Story,
+                };
                 saves.Init();
                 return saves;
             });

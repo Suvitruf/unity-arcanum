@@ -31,9 +31,6 @@ namespace Arcanum.Runtime.World
         public string AssetsArchive = "arcanum2.dat";
         public string ModuleArchive = "modules/Arcanum.dat";
 
-        [Tooltip("Centre sector to load (virtual path inside the module archive).")]
-        public string SectorPath = "maps/arcanum1-024-fixed/101602821844.sec";
-
         [Header("Map")]
         [Tooltip("How many sectors out from the centre to also load (0 = single sector, 1 = up to 3×3).")]
         [Min(0)] public int SectorRadius = 1;
@@ -258,6 +255,7 @@ namespace Arcanum.Runtime.World
             Files.Require();
             SetupResolvers();
             CreateDayNight();
+            if (_timeOfDay) _timeOfDay.Calendar.StartYear = _tables.StartYear;
             progress(1f);
             yield break;
         }
@@ -374,6 +372,7 @@ namespace Arcanum.Runtime.World
             // Resume from the save session (map + global tile + clock) when one exists — the analog of the
             // engine loading Save\Current over the module; else parse the inspector's start sector.
             Vector2Int? resumeTile = null;
+            var startTile = new Vector2Int(SectorTiles / 2, SectorTiles / 2);
             Saves.WorldSaveData session = _saves != null && !_saves.IsNewGame ? _saves.Data.World : null;
             _worldItems.LoadFrom(session);
             _locationScripts.Clear();
@@ -408,15 +407,10 @@ namespace Arcanum.Runtime.World
             }
             else
             {
-                // Parse the centre sector: "maps/<map>/<id>.sec" → folder + sector (x, y); it's the render origin.
                 _mapEnteredAtMs = 0; // a new game: on this map since the clock began
-                string idText = Path.GetFileNameWithoutExtension(SectorPath);
-                if (!long.TryParse(idText, out long centerId))
-                {
-                    throw new InvalidDataException($"the start sector '{SectorPath}' has no number");
-                }
-                _map = MakeMap(SectorPath.Substring(0, SectorPath.LastIndexOf('/')),
-                    new Vector2Int((int)(centerId & 0x3FFFFFF), (int)((centerId >> 26) & 0x3FFFFFF)));
+                MapListEntry first = StartMap ?? throw new InvalidDataException("no map of the story is the one it begins on");
+                _map = MakeMap(("maps/" + first.Name).ToLowerInvariant(), new Vector2Int((int)(first.X / SectorTiles), (int)(first.Y / SectorTiles)));
+                startTile = new Vector2Int((int)(first.X % SectorTiles), (int)(first.Y % SectorTiles)); // mainmenu_ui.c:1651
             }
 
             if (_saves == null || _saves.IsNewGame)
@@ -456,9 +450,9 @@ namespace Arcanum.Runtime.World
                         // Nor when it is not there at all: a save of a mod that is switched off now.
                         if (!string.IsNullOrEmpty(session?.Map))
                             throw new InvalidDataException($"the place where the party stands is not in the files of the game ({_map.Folder}). {_saves.FileDifference(_saves.Data)}".TrimEnd());
-                        throw new InvalidDataException($"the start sector '{SectorPath}' does not exist");
+                        throw new InvalidDataException($"the place where the story begins is not in the files of the game ({_map.Folder})");
                     }
-                    SpawnPlayer();
+                    SpawnPlayer(startTile);
                     RecruitLoadedFollowers(); // ring-0 followers streamed in before _party existed (see method)
                     if (resumeTile != null) WarpPlayer(resumeTile.Value);      // resume where the save left off
                     if (session != null && _timeOfDay != null)
@@ -2856,11 +2850,11 @@ namespace Arcanum.Runtime.World
             }
         }
 
-        private void SpawnPlayer()
+        private void SpawnPlayer(Vector2Int tile)
         {
             if (!_playerObject) CreatePlayerData();
             GameObject go = _playerObject.gameObject;
-            var start = FindNearestWalkable(new Vector2Int(SectorTiles / 2, SectorTiles / 2)); // centre, nudged off any wall
+            Vector2Int start = FindNearestWalkable(tile); // nudged off any wall
             _playerObject.View = go.AddComponent<SpriteRenderer>();
             _playerObject.View.sharedMaterial = _materials.AtFeet;
             _playerCtrl = _components.Add<PlayerController>(go);

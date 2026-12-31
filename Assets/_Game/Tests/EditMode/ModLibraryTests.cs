@@ -69,12 +69,14 @@ namespace Arcanum.Formats.Tests
             ModLibrary library = Library();
             Mod[] mods = { On("one"), On("two"), On("three") };
             foreach (Mod mod in mods) library.Add(mod);
+            library.Story = "Vormantown";
             Assert.IsTrue(library.Move(mods[2], -1));
             Assert.IsFalse(library.Move(mods[0], -1), "it is the first");
             mods[0].IsOn = false;
             library.Save();
             library.Save();
             ModLibrary read = Library();
+            Assert.AreEqual("Vormantown", read.Story);
             CollectionAssert.AreEqual(new[] { "one", "three", "two" }, read.Mods.Select(mod => mod.Name));
             CollectionAssert.AreEqual(new[] { "two", "three" }, read.Active.Select(mod => mod.Name), "the one that covers the others in front");
         }
@@ -84,7 +86,7 @@ namespace Arcanum.Formats.Tests
         {
             ModLibrary library = Library();
             foreach (Mod mod in new[] { On("under"), On("game", ModKind.WholeGame), On("module", ModKind.Module), On("over") }) library.Add(mod);
-            CollectionAssert.AreEqual(new[] { "over", "game" }, library.Active.Select(mod => mod.Name));
+            CollectionAssert.AreEqual(new[] { "over", "module", "game" }, library.Active.Select(mod => mod.Name));
         }
 
         [Test]

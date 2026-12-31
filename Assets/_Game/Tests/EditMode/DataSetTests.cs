@@ -44,6 +44,17 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void EveryStoryHasSavesOfItsOwn()
+        {
+            string home = System.IO.Path.Combine("saves", "character.json"), vormantown = System.IO.Path.Combine("saves", "Stories", "Vormantown", "character.json");
+            Assert.AreEqual(home, SaveSystem.PathFor(home, null, null));
+            Assert.AreEqual(vormantown, SaveSystem.PathFor(home, null, "Vormantown"));
+            Assert.AreEqual(vormantown, SaveSystem.PathFor(vormantown, "Vormantown", "Vormantown"));
+            Assert.AreEqual(home, SaveSystem.PathFor(vormantown, "Vormantown", null));
+            Assert.AreEqual(vormantown.Replace("Vormantown", "Tombeau"), SaveSystem.PathFor(vormantown, "Vormantown", "Tombeau"));
+        }
+
+        [Test]
         public void TheSaveKeepsThem()
         {
             var data = new CharacterSaveData { Files = Set("Arcanum", "arcanum4.dat:a") };

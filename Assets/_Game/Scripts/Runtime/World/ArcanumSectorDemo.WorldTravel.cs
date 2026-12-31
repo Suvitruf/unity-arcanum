@@ -116,15 +116,17 @@ namespace Arcanum.Runtime.World
 
         /// <summary>The map the world map travels over — the one of type START_MAP
         /// (<c>map_by_type(MAP_TYPE_START_MAP)</c>, wmap_ui.c:1771); 1 when the list names none.</summary>
-        public int StartMapId
+        public int StartMapId => StartMap?.MapId ?? 1;
+
+        private MapListEntry? StartMap
         {
             get
             {
                 if (_tables.Maps != null)
                     foreach (MapListEntry entry in _tables.Maps.Entries)
                         if (entry.Type == MapType.StartMap)
-                            return entry.MapId;
-                return 1;
+                            return entry;
+                return null;
             }
         }
 

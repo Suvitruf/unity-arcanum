@@ -68,5 +68,15 @@ namespace Arcanum.Formats.Tests
             Assert.That(c.Hour, Is.EqualTo(23));
             Assert.That(c.Minute, Is.EqualTo(30));
         }
+
+        [Test]
+        public void AModuleBeginsInItsOwnYear()
+        {
+            var c = new GameCalendar { StartYear = 1950 };
+            c.Set(400, 0);
+            Assert.AreEqual(1951, c.Year);
+            GameCalendar.Split(c.TotalMs, 1950, out int year, out int month, out int day, out _, out _);
+            Assert.AreEqual((1951, 2, 11), (year, month, day));
+        }
     }
 }

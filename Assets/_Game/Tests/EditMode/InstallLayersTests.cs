@@ -110,6 +110,43 @@ namespace Arcanum.Formats.Tests
         }
 
         [Test]
+        public void TheModulesAreListedAsTheOriginalDoes()
+        {
+            PutArchive("game/Modules/Arcanum.dat", "a");
+            PutText("game/Modules/Arcanum/maps/a.mes", "");
+            PutArchive("game/Modules/Arcanum.PATCH0", "a");
+            PutArchive("game/Modules/Vormantown.dat", "a");
+            PutText("game/Modules/Unpacked/maps/start/a.mob", "");
+            PutText("game/Modules/Notes/readme.txt", "");
+            PutArchive("alone/Tombeau.dat", "a");
+            PutArchive("alone/arcanum5.dat", "a");
+            PutText("alone/readme.txt", "");
+            CollectionAssert.AreEqual(new[] { "Arcanum", "Unpacked", "Vormantown" }, InstallLayers.ModulesOf(Path.Combine(_folder, "game")));
+            CollectionAssert.AreEqual(new[] { "Tombeau" }, InstallLayers.ModulesOf(Path.Combine(_folder, "alone")));
+            Assert.IsEmpty(InstallLayers.ModulesOf(Path.Combine(_folder, "nowhere")));
+        }
+
+        [Test]
+        public void AnotherModuleIsMountedWithoutTheFirst()
+        {
+            PutArchive("game/modules/Arcanum.dat", "a", "b");
+            PutArchive("game/modules/Arcanum.PATCH0", "a");
+            PutArchive("game/modules/Vormantown.dat", "a");
+            PutArchive("game/arcanum1.dat", "a", "c");
+            PutArchive("mod/Tombeau.dat", "a");
+            string Mounted(string module)
+            {
+                using var vfs = new DatVirtualFileSystem();
+                InstallLayers.MountMod(vfs, Path.Combine(_folder, "mod"), module, Tell);
+                InstallLayers.Mount(vfs, Path.Combine(_folder, "game"), module, Tell);
+                return string.Join(" ", vfs.Parts.Select(part => part.Name));
+            }
+            Assert.AreEqual("Vormantown.dat arcanum1.dat", Mounted("Vormantown"));
+            Assert.AreEqual("Tombeau.dat arcanum1.dat", Mounted("Tombeau"));
+            Assert.AreEqual("Arcanum.PATCH0 Arcanum.dat arcanum1.dat", Mounted("Arcanum"));
+        }
+
+        [Test]
         public void OneNumberIsOneThingWhateverItsNameSays()
         {
             PutText("game/data/proto/006103 - Weapon.pro", "");

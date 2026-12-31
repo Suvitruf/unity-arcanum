@@ -22,6 +22,7 @@ namespace Arcanum.Runtime.Mods
         private sealed class Choice
         {
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? CodePage;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Story;
             [JsonProperty] public List<Mod> Mods = new List<Mod>();
         }
 
@@ -42,6 +43,13 @@ namespace Arcanum.Runtime.Mods
             set => _choice.CodePage = value;
         }
 
+        /// <summary>The module that is played; null for the game's own story.</summary>
+        public string Story
+        {
+            get => _choice.Story;
+            set => _choice.Story = value;
+        }
+
         /// <summary>Where the mods of the game lie.</summary>
         public string Folder { get; }
 
@@ -56,7 +64,7 @@ namespace Arcanum.Runtime.Mods
                 for (int i = _mods.Count - 1; i >= 0; i--)
                 {
                     Mod mod = _mods[i];
-                    if (!mod.IsOn || mod.Kind == ModKind.Module || !Directory.Exists(RootOf(mod))) continue;
+                    if (!mod.IsOn || !Directory.Exists(RootOf(mod))) continue;
                     yield return mod;
                     if (mod.Kind == ModKind.WholeGame) yield break;
                 }

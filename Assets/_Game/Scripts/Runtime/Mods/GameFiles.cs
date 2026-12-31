@@ -29,27 +29,35 @@ namespace Arcanum.Runtime.Mods
         private readonly Dictionary<string, Exception> _unreadable = new Dictionary<string, Exception>();
         private readonly List<string> _mounted;
         private readonly string _folder = FolderOfMods(); // null where there are none
+        private readonly string _root;
         private bool _isFailed;
 
         /// <param name="root">The folder of the original.</param>
         public GameFiles(string root)
         {
+            _root = root;
             Catalog = ModCatalog.Parse(Resources.Load<TextAsset>(CatalogName).text);
             ModLibrary library = OpenLibrary();
             List<Mod> active = library?.Active.ToList() ?? new List<Mod>();
-            IsSuspended = active.Count > 0 && File.Exists(Marker);
-            if (IsSuspended) active.Clear();
-            IsModded = active.Count > 0;
-            _mounted = Signature(library, active);
+            string story = StoryOf(library);
+            IsSuspended = (active.Count > 0 || story != null) && File.Exists(Marker);
+            if (IsSuspended)
+            {
+                active.Clear();
+                story = null;
+            }
+            Story = story;
+            IsModded = active.Count > 0 || story != null;
+            _mounted = IsSuspended ? new List<string>() : Signature(library);
             if (IsModded) Mark(true);
             foreach (Mod mod in active)
             {
                 Vfs.Owner = mod.Name;
                 foreach (string folder in Catalog.FoldersOf(mod, library.RootOf(mod)))
-                    InstallLayers.MountMod(Vfs, folder, ModContents.MainModule, LeaveOut);
+                    InstallLayers.MountMod(Vfs, folder, Module, LeaveOut);
             }
             Vfs.Owner = null;
-            if (!active.Any(mod => mod.Kind == ModKind.WholeGame)) InstallLayers.Mount(Vfs, root, ModContents.MainModule, LeaveOut, GameDataLocator.Find, KnownArchives);
+            if (!active.Any(mod => mod.Kind == ModKind.WholeGame)) InstallLayers.Mount(Vfs, root, Module, LeaveOut, GameDataLocator.Find, KnownArchives);
             foreach (Mod mod in active) SetLetters(mod.Name, mod.CodePage);
             Letters = SetLetters(null, library?.CodePage);
         }
@@ -62,6 +70,28 @@ namespace Arcanum.Runtime.Mods
         }
 
         public DatVirtualFileSystem Vfs { get; } = new DatVirtualFileSystem();
+
+        /// <summary>The module that is played, null for the game's own story. It has saves of its own.</summary>
+        public string Story { get; }
+
+        private string Module => Story ?? ModContents.MainModule;
+
+        /// <summary>The stories that can be played with a list: those of the mods in it that are on, and those of the original
+        /// unless a mod takes its place. The game's own is in front.</summary>
+        public IReadOnlyList<string> StoriesOf(ModLibrary library)
+        {
+            var roots = new List<string>();
+            foreach (Mod mod in library.Active) roots.AddRange(Catalog.FoldersOf(mod, library.RootOf(mod)));
+            if (library.Active.All(mod => mod.Kind != ModKind.WholeGame)) roots.Add(_root);
+            return roots.SelectMany(InstallLayers.ModulesOf).Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(name => name.Equals(ModContents.MainModule, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(name => name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>The story a list asks for, null for the game's own and for one that nobody has any more.</summary>
+        public string StoryOf(ModLibrary library)
+            => library?.Story == null || library.Story.Equals(ModContents.MainModule, StringComparison.OrdinalIgnoreCase) ? null
+                : StoriesOf(library).FirstOrDefault(name => name.Equals(library.Story, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>The letters of the original's own texts.</summary>
         public CodePage Letters { get; }
@@ -116,7 +146,7 @@ namespace Arcanum.Runtime.Mods
         public ModLibrary OpenLibrary() => _folder == null ? null : ModLibrary.Load(_folder, World.ArcanumSectorDemo.ReportUnreadable);
 
         /// <summary>Whether the game would stand on other mods if it began anew.</summary>
-        public bool IsChanged(ModLibrary library) => !Signature(library, library.Active).SequenceEqual(_mounted);
+        public bool IsChanged(ModLibrary library) => !Signature(library).SequenceEqual(_mounted);
 
         /// <summary>The game has come to its title or into its world.</summary>
         public void Started()
@@ -161,8 +191,9 @@ namespace Arcanum.Runtime.Mods
             World.ArcanumSectorDemo.ReportUnreadable(path, error);
         }
 
-        private List<string> Signature(ModLibrary library, IEnumerable<Mod> active)
-            => active.Select(mod => $"{library.RootOf(mod)}|{mod.Kind}|{Catalog.VariantOf(mod)?.Name}|{mod.CodePage}").Append($"{library?.CodePage}").ToList();
+        private List<string> Signature(ModLibrary library)
+            => library == null ? new List<string>()
+                : library.Active.Select(mod => $"{library.RootOf(mod)}|{mod.Kind}|{Catalog.VariantOf(mod)?.Name}|{mod.CodePage}").Append($"{library.CodePage}|{StoryOf(library)}").ToList();
 
         private void Mark(bool isStarting)
         {
