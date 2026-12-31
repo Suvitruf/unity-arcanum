@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ApanasikDI;
+using Arcanum.Formats.Text;
 using Arcanum.Runtime.Boot;
 using Arcanum.Runtime.Mods;
 using Arcanum.World;
@@ -43,6 +44,7 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button Later;
         [SerializeField] private Button Kind;
         [SerializeField] private TMP_Text KindLabel;
+        [SerializeField] private Button Letters;
         [SerializeField] private Button Add;
         [Tooltip("The two answers and the way out while something is asked or done.")]
         [SerializeField] private GameObject Answers;
@@ -92,6 +94,7 @@ namespace Arcanum.Runtime.UI
             Back.onClick.AddListener(GoBack);
             Switch.onClick.AddListener(() => Change(mod => mod.IsOn = !mod.IsOn));
             Kind.onClick.AddListener(() => Change(ChangeKind));
+            Letters.onClick.AddListener(ChangeLetters);
             Sooner.onClick.AddListener(() => Shift(-1));
             Later.onClick.AddListener(() => Shift(1));
             Add.onClick.AddListener(() => Browse(_lastFolder));
@@ -270,6 +273,20 @@ namespace Arcanum.Runtime.UI
             Keep();
         }
 
+        // From what the texts tell through all pages and back.
+        private void ChangeLetters()
+        {
+            int? now = Selected != null ? Selected.CodePage : _library.CodePage;
+            int next = now.HasValue ? CodePage.All.ToList().FindIndex(page => page.Number == now) + 1 : 0;
+            int? chosen = next < CodePage.All.Count ? CodePage.All[next].Number : (int?)null;
+            if (Selected != null) Selected.CodePage = chosen;
+            else _library.CodePage = chosen;
+            Keep();
+        }
+
+        private static string TellLetters(int? chosen, CodePage found)
+            => chosen.HasValue ? $"\nLetters of its texts: {CodePage.Find(chosen.Value)?.Name}, as you chose." : found == null || found == CodePage.Western ? "" : $"\nLetters of its texts: {found.Name}.";
+
         // The list goes to the disk with every change, and a changed one is tried again.
         private void Keep()
         {
@@ -320,6 +337,7 @@ namespace Arcanum.Runtime.UI
             Back.interactable = !IsBusy;
             Remove.interactable = mod != null && !IsBusy && !IsAsking;
             ModDescription known = _files.Catalog.Find(mod?.Known);
+            Letters.interactable = _library != null;
             Switch.interactable = mod != null;
             Kind.interactable = mod != null && (known == null || known.Variants.Length > 1);
             KindLabel.text = known != null && known.Variants.Length > 1 ? "Language" : "Kind";
@@ -337,7 +355,7 @@ namespace Arcanum.Runtime.UI
             if (_files.IsSuspended) return $"The game did not start with these mods and runs without them. Change the list to try again.\n\n{Order}";
             string text = _library.Mods.Count == 0
                 ? $"No mods yet. Press Add and choose the folder of a mod or its .zip. An installer (.exe) has to be unpacked first.\n\n{Order}" : Order;
-            return $"{text}\n\nA mod can also be laid into\n{_library.Folder}";
+            return $"{text}\n\nA mod can also be laid into\n{_library.Folder}\n{TellLetters(_library.CodePage, _files.Letters)}";
         }
 
         private string Tell(Mod mod)
@@ -364,6 +382,7 @@ namespace Arcanum.Runtime.UI
             if (contents == null) return text + "\nReading...";
             text += $"\n{contents.FileCount} {(contents.FileCount == 1 ? "file" : "files")}: {string.Join(", ", contents.Layers.Take(SharedTold))}{(contents.Layers.Count > SharedTold ? $" and {contents.Layers.Count - SharedTold} more" : "")}";
             if (contents.Unreadable.Count > 0) text += $"\nCannot be read: {string.Join(", ", contents.Unreadable)}";
+            text += TellLetters(mod.CodePage, contents.CodePage);
             if (contents.Kind != mod.Kind) text += $"\nIt looks like {(contents.Kind == ModKind.WholeGame ? "a whole game" : contents.Kind == ModKind.Module ? "a story of its own" : "an addition")}.";
             return mod.IsOn ? text + TellShared(mod, contents) : text;
         }

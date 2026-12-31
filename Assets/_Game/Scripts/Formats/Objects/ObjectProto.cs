@@ -515,6 +515,7 @@ namespace Arcanum.Formats.Objects
             if (_pathByNumber.TryGetValue(protoNumber, out string path))
             {
                 if (!ObjectProtoReader.TryReadInfo(_vfs.ReadAllBytes(path), out info, out System.Exception error)) _onUnreadable?.Invoke(path, error);
+                else info.PlayerName = _vfs.CodePageOf(path).Decode(info.PlayerName);
             }
 
             _cache[protoNumber] = info;

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using Arcanum.Formats;
 using Arcanum.Formats.Database;
+using Arcanum.Formats.Text;
 using Arcanum.World;
 using UnityEngine;
 
@@ -38,6 +39,7 @@ namespace Arcanum.Runtime.Mods
             List<Mod> active = library?.Active.ToList() ?? new List<Mod>();
             IsSuspended = active.Count > 0 && File.Exists(Marker);
             if (IsSuspended) active.Clear();
+            IsModded = active.Count > 0;
             _mounted = Signature(library, active);
             if (IsModded) Mark(true);
             foreach (Mod mod in active)
@@ -47,11 +49,22 @@ namespace Arcanum.Runtime.Mods
                     InstallLayers.MountMod(Vfs, folder, ModContents.MainModule, LeaveOut);
             }
             Vfs.Owner = null;
-            if (active.Any(mod => mod.Kind == ModKind.WholeGame)) return;
-            InstallLayers.Mount(Vfs, root, ModContents.MainModule, LeaveOut, GameDataLocator.Find, KnownArchives);
+            if (!active.Any(mod => mod.Kind == ModKind.WholeGame)) InstallLayers.Mount(Vfs, root, ModContents.MainModule, LeaveOut, GameDataLocator.Find, KnownArchives);
+            foreach (Mod mod in active) SetLetters(mod.Name, mod.CodePage);
+            Letters = SetLetters(null, library?.CodePage);
+        }
+
+        private CodePage SetLetters(string owner, int? chosen)
+        {
+            CodePage page = (chosen.HasValue ? CodePage.Find(chosen.Value) : null) ?? ModContents.LettersOf(Vfs, owner);
+            Vfs.SetCodePage(owner, page);
+            return page;
         }
 
         public DatVirtualFileSystem Vfs { get; } = new DatVirtualFileSystem();
+
+        /// <summary>The letters of the original's own texts.</summary>
+        public CodePage Letters { get; }
 
         /// <summary>What the game knows of the mods.</summary>
         public ModCatalog Catalog { get; }
@@ -63,7 +76,7 @@ namespace Arcanum.Runtime.Mods
         public bool IsSuspended { get; private set; }
 
         /// <summary>Whether the game stands on at least one mod.</summary>
-        public bool IsModded => _mounted.Count > 0;
+        public bool IsModded { get; }
 
         private string Marker => Path.Combine(_folder, StartingName);
 
@@ -149,7 +162,7 @@ namespace Arcanum.Runtime.Mods
         }
 
         private List<string> Signature(ModLibrary library, IEnumerable<Mod> active)
-            => active.Select(mod => $"{library.RootOf(mod)}|{mod.Kind}|{Catalog.VariantOf(mod)?.Name}").ToList();
+            => active.Select(mod => $"{library.RootOf(mod)}|{mod.Kind}|{Catalog.VariantOf(mod)?.Name}|{mod.CodePage}").Append($"{library?.CodePage}").ToList();
 
         private void Mark(bool isStarting)
         {

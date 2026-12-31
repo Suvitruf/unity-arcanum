@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
+using Arcanum.Formats.Text;
 
 namespace Arcanum.Formats.Dialog
 {
@@ -20,11 +20,14 @@ namespace Arcanum.Formats.Dialog
     {
         private const int MaxFieldLength = 999; // dialog_parse_field's 1000-byte buffer
 
-        public static DialogScript Read(byte[] bytes) => new DialogScript(ReadLines(bytes, null));
+        public static DialogScript Read(byte[] bytes) => Read(CodePage.Western.Decode(bytes));
 
-        internal static SortedDictionary<int, DialogLine> ReadLines(byte[] bytes, BinaryWriter rules)
+        /// <summary>Reads a text whose bytes have become letters already.</summary>
+        public static DialogScript Read(string text) => new DialogScript(ReadLines(text, null));
+
+        internal static SortedDictionary<int, DialogLine> ReadLines(string text, BinaryWriter rules)
         {
-            string text = Latin1(bytes);
+            text = text.Replace("\r\n", "\n"); // the engine opens the file as text
             var lines = new SortedDictionary<int, DialogLine>();
             int pos = 0;
 
@@ -124,20 +127,6 @@ namespace Arcanum.Formats.Dialog
 
             if (value > int.MaxValue) return negative ? int.MinValue : int.MaxValue;
             return negative ? -(int)value : (int)value;
-        }
-
-        // Byte-for-byte Latin-1: every byte maps to the same code point. The engine opens the file in text
-        // mode, so CRLF reads as a single '\n'.
-        private static string Latin1(byte[] bytes)
-        {
-            var sb = new StringBuilder(bytes.Length);
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                if (bytes[i] == '\r' && i + 1 < bytes.Length && bytes[i + 1] == '\n') continue;
-                sb.Append((char)bytes[i]);
-            }
-
-            return sb.ToString();
         }
     }
 }

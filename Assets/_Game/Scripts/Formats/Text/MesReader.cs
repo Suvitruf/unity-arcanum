@@ -17,8 +17,9 @@ namespace Arcanum.Formats.Text
     /// </summary>
     public static class MesReader
     {
-        public static MesFile Read(byte[] bytes) => Read(DecodeLatin1(bytes));
+        public static MesFile Read(byte[] bytes) => Read(CodePage.Western.Decode(bytes));
 
+        /// <summary>Reads a text whose bytes have become letters already (<c>DatVirtualFileSystem.ReadText</c>).</summary>
         public static MesFile Read(string text)
         {
             var fields = ExtractBraceFields(text.Replace("\r\n", "\n"));
@@ -52,14 +53,6 @@ namespace Arcanum.Formats.Text
             }
 
             return fields;
-        }
-
-        /// <summary>Arcanum text is single-byte (Windows-1252); decode bytes as Latin-1.</summary>
-        private static string DecodeLatin1(byte[] bytes)
-        {
-            var chars = new char[bytes.Length];
-            for (int i = 0; i < bytes.Length; i++) chars[i] = (char)bytes[i];
-            return new string(chars);
         }
     }
 }

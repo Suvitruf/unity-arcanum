@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Arcanum.Formats.Database;
+using Arcanum.Formats.Text;
 
 namespace Arcanum.Runtime.Mods
 {
@@ -18,12 +19,17 @@ namespace Arcanum.Runtime.Mods
         // Known by the number in front of their names, so two names of one number are one thing.
         private static readonly string[] Numbered = { "scr/", "dlg/", "proto/" };
 
+        private const int TextsRead = 40; // of each folder of texts, enough to know the letters
+
         private readonly HashSet<string> _files = new HashSet<string>(StringComparer.Ordinal);
 
         public ModKind Kind { get; private set; }
 
         /// <summary>What the game knows of this mod, or null.</summary>
         public ModDescription Known { get; private set; }
+
+        /// <summary>The letters of its texts, as far as they tell.</summary>
+        public CodePage CodePage { get; private set; }
 
         /// <summary>Its archives and folders, the one that is searched first in front.</summary>
         public IReadOnlyList<string> Layers { get; private set; }
@@ -47,6 +53,7 @@ namespace Arcanum.Runtime.Mods
             {
                 Layers = files.Parts.Select(part => part.Name).ToList(),
                 Unreadable = unreadable,
+                CodePage = LettersOf(files, null),
             };
             contents.Known = catalog.Fitting(ArchivesOf(root)).FirstOrDefault(one => one.Holds == null || files.Exists(one.Holds));
             contents.Kind = contents.Known?.Kind ?? (contents.Layers.Count > 0 || unreadable.Count > 0
@@ -55,6 +62,9 @@ namespace Arcanum.Runtime.Mods
             foreach (string path in files.EnumerateFiles("")) contents._files.Add(KeyOf(path));
             return contents;
         }
+
+        /// <summary>The code page of the texts of a mod, or of the game itself (null), by what is written in them.</summary>
+        public static CodePage LettersOf(DatVirtualFileSystem files, string owner) => CodePage.Guess(files.SampleTexts(owner, TextsRead));
 
         // The archives by their place, "Arcanum5.dat" and "Modules/Arcanum.PATCH1".
         private static IEnumerable<string> ArchivesOf(string root)

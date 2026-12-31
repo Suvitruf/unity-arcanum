@@ -113,7 +113,7 @@ namespace Arcanum.Runtime.World
 
         /// <summary>A file that is wanted once, to make a table of it.</summary>
         public MesFile Read(string path)
-            => _vfs != null && _vfs.Exists(path) ? RetailTextCorrections.Apply(path, MesReader.Read(_vfs.ReadAllBytes(path)), IsPrototypeOfMod) : null;
+            => _vfs != null && _vfs.Exists(path) ? RetailTextCorrections.Apply(path, MesReader.Read(_vfs.ReadText(path)), IsPrototypeOfMod) : null;
 
         private Dictionary<int, string> _prototypes;
 

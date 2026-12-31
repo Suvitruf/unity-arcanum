@@ -20,6 +20,8 @@ The game finds the kind out by itself. **Kind** changes it if it is wrong.
 
 Some mods the game knows: the Unofficial Arcanum Patch, its Hotfixes, Grand Fix, Arcanum Multiverse Edition and the High Resolution Patch. It says what such a mod needs, what it does not go with and whether it wants a new game. A mod with "(!)" in the list has such a trouble; the page tells which. Multiverse Edition has two languages, and **Language** changes between them.
 
+**Letters.** A translation may be written in Cyrillic or Central European letters. The game tells them by the texts. If words look like noise, **Letters** goes through the choices: by the texts, Western European, Central European, Cyrillic, Unicode. With "Arcanum" chosen in the list it is the letters of your own game.
+
 What a mod changes in the program of the original (`Arcanum.exe`) does not reach this game. Only its files do.
 
 A save remembers the mods it was made with. When they differ, the page Load Game says how, and you may go on all the same. When the game does not start with your mods, a key starts it without them, and they stay out until you change the list.
@@ -31,6 +33,7 @@ A save remembers the mods it was made with. When they differ, the page Load Game
 | The list, `Mods/mods.json` in the player's data folder | `ModLibrary`, `Mod` |
 | What lies in a folder or a `.zip`, and its copying | `ModSource` |
 | What a mod brings: kind, files, damaged archives | `ModContents` |
+| The letters of the texts, one page for each layer | `CodePage`, `DatVirtualFileSystem.ReadText` |
 | What is known of a mod beforehand | `ModCatalog`, read from `Configs/Resources/known-mods.json` |
 | Mounting the mods and the original under them | `GameFiles`, `InstallLayers` |
 | The page | `ModsPage`, built by `MainMenuBuilder` |

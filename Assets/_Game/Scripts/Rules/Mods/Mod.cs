@@ -27,6 +27,9 @@ namespace Arcanum.Runtime.Mods
         [JsonProperty, JsonConverter(typeof(StringEnumConverter))] public ModKind Kind;
         [JsonProperty] public bool IsOn;
 
+        /// <summary>The code page of its texts (<see cref="Formats.Text.CodePage"/>), if the player had to tell it.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? CodePage;
+
         /// <summary>The id of its description (<see cref="ModCatalog"/>), if the game has one.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Known;
 

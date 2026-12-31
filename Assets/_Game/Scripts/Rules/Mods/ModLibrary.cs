@@ -18,12 +18,28 @@ namespace Arcanum.Runtime.Mods
         /// <summary>A folder with this in front of its name is being made or taken away.</summary>
         internal const string HiddenMark = ".";
 
+        // What stands in the file.
+        private sealed class Choice
+        {
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public int? CodePage;
+            [JsonProperty] public List<Mod> Mods = new List<Mod>();
+        }
+
+        private readonly Choice _choice;
         private readonly List<Mod> _mods;
 
-        private ModLibrary(string folder, List<Mod> mods)
+        private ModLibrary(string folder, Choice choice)
         {
             Folder = folder;
-            _mods = mods;
+            _choice = choice;
+            _mods = choice.Mods;
+        }
+
+        /// <summary>The code page of the texts of the player's own game, if the player had to tell it.</summary>
+        public int? CodePage
+        {
+            get => _choice.CodePage;
+            set => _choice.CodePage = value;
         }
 
         /// <summary>Where the mods of the game lie.</summary>
@@ -55,11 +71,11 @@ namespace Arcanum.Runtime.Mods
         /// <summary>Reads the list. One that cannot be read is put aside, and the mods beside it are found again.</summary>
         public static ModLibrary Load(string folder, Action<string, Exception> onUnreadable)
         {
-            List<Mod> mods = null;
+            Choice choice = null;
             string path = Path.Combine(folder, ListName);
             try
             {
-                if (File.Exists(path)) mods = JsonConvert.DeserializeObject<List<Mod>>(File.ReadAllText(path));
+                if (File.Exists(path)) choice = JsonConvert.DeserializeObject<Choice>(File.ReadAllText(path));
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is JsonException)
             {
@@ -67,7 +83,9 @@ namespace Arcanum.Runtime.Mods
                 if (e is JsonException) File.Copy(path, path + ".damaged", overwrite: true);
             }
 
-            var library = new ModLibrary(folder, mods?.Where(mod => mod != null && !string.IsNullOrEmpty(mod.Folder)).ToList() ?? new List<Mod>());
+            choice ??= new Choice();
+            choice.Mods = (choice.Mods ?? new List<Mod>()).Where(mod => mod != null && !string.IsNullOrEmpty(mod.Folder)).ToList();
+            var library = new ModLibrary(folder, choice);
             foreach (Mod mod in library._mods) mod.Name ??= Path.GetFileName(mod.Folder);
             return library;
         }
@@ -76,7 +94,7 @@ namespace Arcanum.Runtime.Mods
         {
             Directory.CreateDirectory(Folder);
             string path = Path.Combine(Folder, ListName), written = path + ".new";
-            File.WriteAllText(written, JsonConvert.SerializeObject(_mods, Formatting.Indented));
+            File.WriteAllText(written, JsonConvert.SerializeObject(_choice, Formatting.Indented));
             if (File.Exists(path)) File.Replace(written, path, null);
             else File.Move(written, path);
         }

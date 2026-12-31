@@ -63,12 +63,12 @@ namespace Arcanum.Formats.Dialog
             [2701] = "EE319F2EB5575D6674DEC99A3994010A5BC441CE5E607F5F4AF4C7A54939F4EA",
         };
 
-        internal static DialogScript Read(int number, byte[] bytes)
+        internal static DialogScript Read(int number, string text)
         {
-            if (!RuleDigests.TryGetValue(number, out string expected)) return DlgReader.Read(bytes);
+            if (!RuleDigests.TryGetValue(number, out string expected)) return DlgReader.Read(text);
             using var rules = new MemoryStream();
             using var writer = new BinaryWriter(rules);
-            var lines = DlgReader.ReadLines(bytes, writer);
+            var lines = DlgReader.ReadLines(text, writer);
             if (!RetailScriptCorrections.Matches(rules.ToArray(), expected)) return new DialogScript(lines);
 
             void Edit(int id, string test = null, int? target = null, string effect = null)

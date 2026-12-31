@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Arcanum.Formats.Text;
 
 namespace Arcanum.Formats.Database
 {
@@ -26,6 +27,7 @@ namespace Arcanum.Formats.Database
             public string Root;
             public Dictionary<string, string> Files;
             public string Owner;
+            public CodePage CodePage = CodePage.Western;
             public bool IsLive => Archive == null && Files == null;
         }
 
@@ -174,6 +176,28 @@ namespace Arcanum.Formats.Database
             entry = null;
             file = null;
             return null;
+        }
+
+        /// <summary>A file of words, in the letters of whoever brings it.</summary>
+        public string ReadText(string virtualPath) => CodePageOf(virtualPath).Decode(ReadAllBytes(virtualPath));
+
+        /// <summary>The code page of the layer that gives a file.</summary>
+        public CodePage CodePageOf(string virtualPath) => Find(virtualPath, out _, out _)?.CodePage ?? CodePage.Western;
+
+        /// <summary>Says in which letters the texts of a mod are written, or those of the game itself (null).</summary>
+        public void SetCodePage(string owner, CodePage page)
+        {
+            foreach (Layer layer in _layers)
+                if (layer.Owner == owner) layer.CodePage = page;
+        }
+
+        /// <summary>Some of the messages and talks a mod brings, or the game itself (null), to tell their letters by.</summary>
+        public IEnumerable<byte[]> SampleTexts(string owner, int count)
+        {
+            foreach (string folder in new[] { "mes/", "dlg/" })
+                foreach (Layer layer in _layers.Where(layer => layer.Owner == owner))
+                    foreach (string path in PathsOf(layer, folder).Take(count))
+                        yield return layer.Archive != null ? layer.Archive.ReadAllBytes(path) : File.ReadAllBytes(layer.Files != null ? layer.Files[path] : Path.Combine(layer.Root, path));
         }
 
         /// <summary>The mod that gives a file; null for the game itself and for a file nobody has.</summary>

@@ -38,7 +38,7 @@ namespace Arcanum.Formats.Dialog
 
             string path = FindPath(vfs, dialogNum);
             if (path == null) return null;
-            DialogScript script = RetailDialogCorrections.Read(dialogNum, vfs.ReadAllBytes(path));
+            DialogScript script = RetailDialogCorrections.Read(dialogNum, vfs.ReadText(path));
             if (script.LineNumbers.Count == 0) return null;
             script.Number = dialogNum;
             if (cache.Recent.Count == Capacity) cache.Recent.RemoveAt(0);

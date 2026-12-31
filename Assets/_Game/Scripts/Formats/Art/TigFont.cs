@@ -29,7 +29,7 @@ namespace Arcanum.Formats.Art
 
         public ArtFrame Frame(char ch)
         {
-            int index = (ch & 0xFF) - FirstCharacter;
+            int index = CodePage.ByteOf(ch) - FirstCharacter;
             if (index < 0) index = _frames.Length - 1;
             else if (index >= _frames.Length) index = 0;
             return _frames[index];
