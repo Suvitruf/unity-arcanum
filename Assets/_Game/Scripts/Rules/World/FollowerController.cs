@@ -193,7 +193,11 @@ namespace Arcanum.Runtime.World
                 _scriptDecisionPending = true;
             }
 
-            if (_world.IsUiOpen || _anim.IsPlayingOnce || !manager.IsTurn(_critter)) return;
+            // A modal window (not a dialog) holds the whole world still. A conversation does NOT: only the
+            // player and the one spoken to have their own goal dropped explicitly (OpenConversation), so a
+            // follower that is neither keeps walking under it, matching the engine's own goals.
+            if (_world.IsUiOpenApartFromDialog) return;
+            if (_anim.IsPlayingOnce || !manager.IsTurn(_critter)) return;
             bool turnBased = manager.TurnBasedActive;
             if (turnBased && (_scriptTurnSequence != manager.TurnSequence || _scriptDecisionPending))
             {

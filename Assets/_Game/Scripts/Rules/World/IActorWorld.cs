@@ -36,6 +36,12 @@ namespace Arcanum.Runtime.World
         Vector2Int PlayerTile { get; }
         bool IsChangingMap { get; }
         bool IsUiOpen { get; }
+
+        /// <summary>True while a modal window (not a dialog) holds the world still. Movement goals use
+        /// this instead of <see cref="IsUiOpen"/> so a critter that is not party to the open conversation
+        /// keeps walking/wandering under it, as the engine's own goals do — only the player and the one
+        /// spoken to have theirs dropped explicitly (<c>sub_424070</c>, dialog_ui.c, retail 0x567460).</summary>
+        bool IsUiOpenApartFromDialog { get; }
         Pathfinding.NpcSearchBudget NpcPathBudget { get; }
 
         ActorTraversal MovementFor(WorldObject actor);
@@ -61,7 +67,6 @@ namespace Arcanum.Runtime.World
     /// <summary>For <c>ScriptedSkillController</c>.</summary>
     public interface IErrandWorld : IActorWorld
     {
-        bool IsUiOpenApartFromDialog { get; }
         int FacingOf(WorldObject critter);
         Vector2Int WorldToTileRender(Vector3 world);
         WorldObject PickupDestination(WorldObject item);

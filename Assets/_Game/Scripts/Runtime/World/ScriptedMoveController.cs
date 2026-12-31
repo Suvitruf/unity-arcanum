@@ -95,7 +95,11 @@ namespace Arcanum.Runtime.World
         private void Update()
         {
             if (!HasWorld || !_self || _self.IsDead) { enabled = false; return; }
-            if (_world.IsUiOpen || _world.IsNpcPickupPending(_self) || !_world.Combat.IsTurn(_critter)) return;                        // freeze with the world while a dialog/menu is open
+            // A modal window (not a dialog) holds the whole world still. A conversation does NOT: only the
+            // player and the one spoken to have their own goal dropped explicitly (OpenConversation), so a
+            // critter that is neither keeps wandering/walking under it, matching the engine's own goals.
+            if (_world.IsUiOpenApartFromDialog) return;
+            if (_world.IsNpcPickupPending(_self) || !_world.Combat.IsTurn(_critter)) return;
             if (_critter != null && !Combat.CombatStats.CanMove(_critter)) { SetClip(AnimStand); return; }
 
             if (_delay > 0f)
