@@ -78,6 +78,11 @@ namespace Arcanum.Formats.Script
                     award.OpValue[1] = 0;
                     CountOnce(file);
                     break;
+                case 1140 when Matches(bytes, "4EED18FD2CAEA9C16CB0DB063EBEE4FE086645720FFF4B55424C17B5D3AC3937"):
+                    // Lloyd Gurloes' pure-ore favour creates proto 6051 (an Axe) instead of 6071, the
+                    // Fine Steel Dagger his dialog promises ("I might be obliged to make you a dagger").
+                    file.Entries[5].Action.OpValue[0] = 6071;
+                    break;
                 case 1105 when Matches(bytes, "12C1BF21A6A032014DE2EA71FF5CDF878C01081AC2367AAD339BDFDA8FFE4EA1"):
                     // RB-68. Kerghan has agreed to rest, and the script gives him the shape he fights in (27368) for his
                     // last five seconds. It attacks on sight and raises slaves. The three effects that follow are those
