@@ -56,6 +56,7 @@ namespace Arcanum.Runtime.UI
         [Inject] private GameEvents _events;
         [Inject] private GameInput _input;
         [Inject] private InputMap _keys;
+        [Inject] private WindowsManager _windows;
 
         private readonly bool[] _reservedDigits = new bool[Keys.Length];
         private bool _reservedRecent;
@@ -94,6 +95,10 @@ namespace Arcanum.Runtime.UI
         private void PollKeys()
         {
             if (_keys.IsCapturing) return;
+            // The HUD sits behind the pregame flow (name, race, stats): a window there is WindowModal
+            // too, so without this the bar's own keys would reach it (ArcanumSectorDemo.OpenGameplaySheet
+            // and CharacterSheetWindow guard the same way).
+            if (_windows && _windows.InCharacterCreation) return;
             // A digit that has just picked a reply of a conversation (and so, perhaps, ended it) is not
             // also a slot's key.
             if (Time.frameCount == InterfaceHud.ReplyKeyFrame) return;
