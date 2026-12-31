@@ -86,7 +86,7 @@ Four interface buttons wear a brighter picture while there is something new behi
   (Options → Quest notices), off by default. The original shows nothing in the world.
 - **`J`** opens the logbook; the original has only the button.
 - **Removing a reputation** removes the one named. The original's routine has a slip that loses or corrupts another entry unless the removed one is the last.
-- An alignment change flags followers for a loyalty check. See [companions](followers.md). Journal text rendered with TextMeshPro can break across pages differently from the original.
+- An alignment change flags followers for a loyalty check. See [companions](followers.md).
 
 ## Testing
 

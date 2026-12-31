@@ -49,6 +49,8 @@ namespace Arcanum.Runtime.UI
         [Tooltip("The message window of the bottom bar: typed messages, plain strings and the rollover.")]
         [SerializeField] private HudMessageWindow MessagePanel;
         [SerializeField] private TouchActionMenu _actionMenu;   // the buttons a tap brings up over a thing (touch screens)
+        [Tooltip("The interface art of the font for what is said over the heads; 0 for the project's own font.")]
+        [SerializeField] private int SpeechFontArt;
 
         [Inject] private UiSpriteProvider _sprites;
         [Inject] private WindowsManager _windows; // for opening pop-up windows (inventory, …)
@@ -72,6 +74,9 @@ namespace Arcanum.Runtime.UI
         // A real conversation is open (drives IsUiOpen / movement blocking). A transient PRINT_LINE
         // message reuses the same rotwin panel but has no _convo, so it must NOT count as "dialog open".
         public bool IsDialogOpen => _convo != null;
+
+        /// <summary>The font for what is said over the heads, or null for the project's own.</summary>
+        internal UiFont SpeechFont => SpeechFontArt > 0 ? _sprites?.GetTextFont(SpeechFontArt) : null;
 
         /// <summary>The buttons a tap brought up over a thing are showing, and the game stands still.</summary>
         public bool IsActionMenuOpen => _actionMenu && _actionMenu.IsOpen;

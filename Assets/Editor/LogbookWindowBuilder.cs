@@ -74,8 +74,8 @@ namespace Arcanum.Editor.UI
 
             // Two-page spread: headers {236/482, 43, 187, 19}, content {222/468, 72, 215, 270},
             // footers {222/468, 346, 215, 15} (logbook_ui page rect tables, window-relative).
-            TMP_Text leftHeader = PageText("LeftHeader", rt, 236, 43, 187, 19, 13, TextAlignmentOptions.Center, FontStyles.Bold);
-            TMP_Text rightHeader = PageText("RightHeader", rt, 482, 43, 187, 19, 13, TextAlignmentOptions.Center, FontStyles.Bold);
+            TMP_Text leftHeader = PageText("LeftHeader", rt, 236, 43, 187, 19, 13, TextAlignmentOptions.Center, FontStyles.Bold, OriginalFont.Morph15);
+            TMP_Text rightHeader = PageText("RightHeader", rt, 482, 43, 187, 19, 13, TextAlignmentOptions.Center, FontStyles.Bold, OriginalFont.Morph15);
             RectTransform leftContent = ContentRect("LeftContent", rt, 222, 72);
             RectTransform rightContent = ContentRect("RightContent", rt, 468, 72);
             TMP_Text leftFooter = PageText("LeftFooter", rt, 222, 346, 215, 15, 11, TextAlignmentOptions.Center, FontStyles.Normal);
@@ -90,6 +90,7 @@ namespace Arcanum.Editor.UI
             var tmplText = tmpl.GetComponent<TextMeshProUGUI>();
             SetLabel(tmplText, 12, TextAlignmentOptions.TopLeft, FontStyles.Normal);
             tmplText.textWrappingMode = TextWrappingModes.Normal;
+            OriginalFont.Set(tmplText, OriginalFont.Flare12);
             tmpl.SetActive(false);
 
             var win = root.AddComponent<LogbookWindow>();
@@ -129,12 +130,13 @@ namespace Arcanum.Editor.UI
         }
 
         private static TMP_Text PageText(string name, Transform parent, int x, int y, int w, int h,
-            int fontSize, TextAlignmentOptions align, FontStyles style)
+            int fontSize, TextAlignmentOptions align, FontStyles style, int font = OriginalFont.Flare12)
         {
             var go = Child(name, parent, typeof(TextMeshProUGUI));
             Place((RectTransform)go.transform, x, y, w, h);
             var t = go.GetComponent<TextMeshProUGUI>();
             SetLabel(t, fontSize, align, style);
+            OriginalFont.Set(t, font);
             return t;
         }
 

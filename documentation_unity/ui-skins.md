@@ -34,6 +34,19 @@ the Editor quits. It destroys its sprites and textures and closes the mounted
 archives at that point. Request the preview again after a reload. Only the
 art reference belongs in the prefab.
 
+## The original's fonts
+
+The original draws its text with bitmap fonts: an interface art with one small smoothed picture per character. The Classic skin draws the message window, conversations and the logbook with those letters, but as ordinary TextMeshPro texts, so they stay sharp at any resolution. The letters are read from the player's install at run time and never stored in the project. Other texts use Liberation Sans.
+
+| Piece | What it does |
+|---|---|
+| `TigFont` | Reads the characters of a font art: pictures, advances, base line. |
+| `TigFontAtlas` | Enlarges each letter, finds its outline between the smoothed pixels, and writes a distance field, the picture format TextMeshPro draws from. |
+| `UiFont` | Makes the TextMeshPro font asset with the original's metrics, and a second material with the original's one-pixel shadow. |
+| `UiFontRef` | Sits on a text of a prefab and names the font by its interface art number, as `UiSpriteRef` names a picture. |
+
+To use one, call `OriginalFont.Set(text, artNumber, hasShadow)` in the prefab's builder. The font sets its own size: one pixel of the font is one unit of the 800×600 layout. In the Editor the prefab still shows Liberation Sans, which also stays when the art is missing. A character the font does not have is taken from Liberation Sans too.
+
 ## Classic health and fatigue vials
 
 `InterfaceHudBuilder` creates a `HudVial` for each meter. Its 28×88 mask clips

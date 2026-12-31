@@ -1,3 +1,4 @@
+using System;
 using Arcanum.Formats.Text;
 
 namespace Arcanum.Formats.Art
@@ -26,6 +27,9 @@ namespace Arcanum.Formats.Art
 
         /// <summary>The height of a line: every glyph of a font is as tall as the others.</summary>
         public int LineHeight => Frame(' ').Height;
+
+        /// <summary>The last character that has a frame of its own.</summary>
+        public char LastCharacter => (char)Math.Min(255, _frames.Length - 1 + FirstCharacter);
 
         public ArtFrame Frame(char ch)
         {

@@ -914,6 +914,7 @@ GameObject:
   - component: {fileID: 6170830432977519812}
   - component: {fileID: 4798265551408804330}
   - component: {fileID: 960568339585029914}
+  - component: {fileID: 2437929414080203063}
   m_Layer: 0
   m_Name: RightFooter
   m_TagString: Untagged
@@ -1040,6 +1041,20 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &2437929414080203063
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3125492399696344806}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 858969888f51a6c40a164386bc8ef122, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Arcanum.Runtime::Arcanum.Runtime.UI.UiFontRef
+  FontArt: 229
+  HasShadow: 0
 --- !u!1 &3197537938909293803
 GameObject:
   m_ObjectHideFlags: 0
@@ -1487,6 +1502,7 @@ GameObject:
   - component: {fileID: 4392335033751819602}
   - component: {fileID: 5711958476364044178}
   - component: {fileID: 771144336530018033}
+  - component: {fileID: 1624787337780963508}
   m_Layer: 0
   m_Name: LeftHeader
   m_TagString: Untagged
@@ -1613,6 +1629,20 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &1624787337780963508
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5796773068415160386}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 858969888f51a6c40a164386bc8ef122, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Arcanum.Runtime::Arcanum.Runtime.UI.UiFontRef
+  FontArt: 27
+  HasShadow: 0
 --- !u!1 &5899400052617143801
 GameObject:
   m_ObjectHideFlags: 0
@@ -1624,6 +1654,7 @@ GameObject:
   - component: {fileID: 8877652508398863098}
   - component: {fileID: 867181501676155182}
   - component: {fileID: 6227302057367053727}
+  - component: {fileID: 8687817793857231174}
   m_Layer: 0
   m_Name: RightHeader
   m_TagString: Untagged
@@ -1750,6 +1781,20 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &8687817793857231174
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5899400052617143801}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 858969888f51a6c40a164386bc8ef122, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Arcanum.Runtime::Arcanum.Runtime.UI.UiFontRef
+  FontArt: 27
+  HasShadow: 0
 --- !u!1 &6263976726619919264
 GameObject:
   m_ObjectHideFlags: 0
@@ -1761,6 +1806,7 @@ GameObject:
   - component: {fileID: 6614752311288928563}
   - component: {fileID: 1852994104250030932}
   - component: {fileID: 4887314953757260230}
+  - component: {fileID: 4922485108608489632}
   m_Layer: 0
   m_Name: EntryTemplate
   m_TagString: Untagged
@@ -1887,6 +1933,20 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &4922485108608489632
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6263976726619919264}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 858969888f51a6c40a164386bc8ef122, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Arcanum.Runtime::Arcanum.Runtime.UI.UiFontRef
+  FontArt: 229
+  HasShadow: 0
 --- !u!1 &6493622078105482712
 GameObject:
   m_ObjectHideFlags: 0
@@ -1989,6 +2049,7 @@ GameObject:
   - component: {fileID: 2139558398218229399}
   - component: {fileID: 3950603563181117578}
   - component: {fileID: 8863305584020589665}
+  - component: {fileID: 1292424335139815060}
   m_Layer: 0
   m_Name: LeftFooter
   m_TagString: Untagged
@@ -2115,6 +2176,20 @@ MonoBehaviour:
   m_hasFontAssetChanged: 0
   m_baseMaterial: {fileID: 0}
   m_maskOffset: {x: 0, y: 0, z: 0, w: 0}
+--- !u!114 &1292424335139815060
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7090178582343150670}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 858969888f51a6c40a164386bc8ef122, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Arcanum.Runtime::Arcanum.Runtime.UI.UiFontRef
+  FontArt: 229
+  HasShadow: 0
 --- !u!1 &7712560458801604156
 GameObject:
   m_ObjectHideFlags: 0

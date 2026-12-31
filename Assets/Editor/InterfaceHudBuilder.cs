@@ -150,7 +150,7 @@ namespace Arcanum.Editor.UI
             traySo.FindProperty("ItemHint").objectReferenceValue =
                 MessageText("ItemHint", tray, 355, 506, 227, 18, 12, TextAlignmentOptions.Center, false);
             traySo.FindProperty("ChargeCount").objectReferenceValue =
-                MessageText("Charges", tray, 264, 562, 50, 20, 14, TextAlignmentOptions.Center, false);
+                MessageText("Charges", tray, 264, 562, 50, 20, 14, TextAlignmentOptions.Center, false, font: 0);
             int[] collegeX = { 201, 226, 251, 276, 301, 326, 351, 376, 400, 425, 450, 475, 500, 525, 550, 575 };
             int[] collegeArt = { 11, 44, 38, 92, 50, 86, 56, 98, 62, 68, 74, 104, 110, 80, 116, 122 };
             SerializedProperty pBtns = traySo.FindProperty("_collegeBtns");
@@ -260,7 +260,7 @@ namespace Arcanum.Editor.UI
             ((RectTransform)tmplGo.transform).sizeDelta = new Vector2(0, 16);
             tmplGo.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.06f);
             tmplGo.GetComponent<LayoutElement>().minHeight = 16;
-            TMP_Text tmplLabel = TextAt("Label", (RectTransform)tmplGo.transform, 0, 0, 0, 0, 12, TextAlignmentOptions.Left, false);
+            TMP_Text tmplLabel = TextAt("Label", (RectTransform)tmplGo.transform, 0, 0, 0, 0, 12, TextAlignmentOptions.TopLeft, false);
             Stretch(tmplLabel.rectTransform, 4, 0, 4, 0);
             tmplLabel.color = Color.white;
             tmplLabel.textWrappingMode = TextWrappingModes.NoWrap;
@@ -268,6 +268,7 @@ namespace Arcanum.Editor.UI
             tmplLabel.fontSizeMin = 7;
             tmplLabel.fontSizeMax = 12;
             tmplLabel.overflowMode = TextOverflowModes.Ellipsis;
+            OriginalFont.Set(tmplLabel, OriginalFont.Flare12, hasShadow: true); // tc_init (tc.c)
             var reply = tmplGo.GetComponent<DialogReplyButton>();
             reply.transition = Selectable.Transition.None;
             reply.navigation = new Navigation { mode = Navigation.Mode.None };
@@ -298,6 +299,7 @@ namespace Arcanum.Editor.UI
             so.FindProperty("MessagePanel").objectReferenceValue = messageWindow;
             so.FindProperty("SpeechPanel").objectReferenceValue = speech.gameObject;
             so.FindProperty("SpeechText").objectReferenceValue = speechText;
+            so.FindProperty("SpeechFontArt").intValue = OriginalFont.Flare12; // tb_init (tb.c)
             so.FindProperty("_dialogOptions").objectReferenceValue = opts;
             so.FindProperty("_optionTemplate").objectReferenceValue = tmplGo.GetComponent<Button>();
             so.FindProperty("HealthVial").objectReferenceValue = health;
@@ -346,7 +348,7 @@ namespace Arcanum.Editor.UI
 
             const int HeaderSize = 15, TextSize = 12;
             so.FindProperty("Header").objectReferenceValue =
-                MessageText("Header", holder, 290, 504, 291, 19, HeaderSize, TextAlignmentOptions.TopLeft, false);
+                MessageText("Header", holder, 290, 504, 291, 19, HeaderSize, TextAlignmentOptions.TopLeft, false, OriginalFont.Morph15);
             so.FindProperty("HeaderRight").objectReferenceValue =
                 MessageText("HeaderRight", holder, 290, 504, 291, 19, TextSize, TextAlignmentOptions.TopRight, false);
             so.FindProperty("Second").objectReferenceValue =
@@ -376,12 +378,13 @@ namespace Arcanum.Editor.UI
         }
 
         private static TMP_Text MessageText(string name, Transform parent, int x, int y, int w, int h, int size,
-            TextAlignmentOptions align, bool wraps)
+            TextAlignmentOptions align, bool wraps, int font = OriginalFont.Flare12)
         {
             TMP_Text text = TextAt(name, parent, x, y, w, h, size, align, true);
             text.color = Color.white;
             text.textWrappingMode = wraps ? TextWrappingModes.Normal : TextWrappingModes.NoWrap;
             text.overflowMode = TextOverflowModes.Truncate; // the engine cuts what does not fit
+            if (font > 0) OriginalFont.Set(text, font);
             text.text = "";
             return text;
         }

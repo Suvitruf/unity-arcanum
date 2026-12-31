@@ -69,9 +69,10 @@ namespace Arcanum.Runtime.UI
             return letters;
         }
 
-        /// <param name="letters">Of <see cref="CreateBubbleMaterial"/>.</param>
+        /// <param name="letters">Of <see cref="CreateBubbleMaterial"/>; not used with <paramref name="font"/>.</param>
+        /// <param name="font">The original's font with its shadow; null for the project's own.</param>
         internal static FloatingText SpawnBubble(Transform anchor, RectTransform viewport, string text, Color color, bool permanent,
-            Material letters, ClientSettings settings)
+            Material letters, UiFont font, ClientSettings settings)
         {
             var go = new GameObject("DialogBubble", typeof(RectTransform));
             go.transform.SetParent(viewport, false);
@@ -93,11 +94,15 @@ namespace Arcanum.Runtime.UI
             tmp.textWrappingMode = TextWrappingModes.Normal;
             tmp.overflowMode = TextOverflowModes.Truncate;
             tmp.text = text;
-            if (letters) tmp.fontSharedMaterial = letters;
+            if (font != null) font.Apply(tmp, isShadowed: true);
+            else if (letters) tmp.fontSharedMaterial = letters;
             RectTransform rect = tmp.rectTransform;
             rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.up;
             Vector2 size = tmp.GetPreferredValues(text, 200f, Mathf.Infinity);
-            rect.sizeDelta = new Vector2(Mathf.Min(200f, Mathf.Ceil(size.x)), Mathf.Min(200f, Mathf.Ceil(size.y)));
+            // The shadow is a part of the bubble's rectangle, not of the letters' (tig_font_write, 0x535570).
+            float shadow = font != null ? 1f : 0f;
+            tmp.margin = new Vector4(0f, 0f, shadow, shadow);
+            rect.sizeDelta = new Vector2(Mathf.Min(200f, Mathf.Ceil(size.x)) + shadow, Mathf.Min(200f, Mathf.Ceil(size.y)) + shadow);
             return ft;
         }
 

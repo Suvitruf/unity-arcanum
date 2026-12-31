@@ -12,7 +12,7 @@ namespace Arcanum.Runtime.UI
     /// so no original art ships in the build — windows reference art by path and this fills them in.
     /// Sprites are cached by (path, frame, border). Backed by the same VFS the world rendering uses.
     /// </summary>
-    public sealed class UiSpriteProvider
+    public sealed class UiSpriteProvider : IDisposable
     {
         private readonly DatVirtualFileSystem _vfs;
         private readonly Dictionary<Sprite, Vector2> _hotspots = new Dictionary<Sprite, Vector2>();
@@ -56,6 +56,24 @@ namespace Arcanum.Runtime.UI
         }
 
         private readonly Dictionary<int, TigFont> _fonts = new Dictionary<int, TigFont>();
+
+        /// <summary>The same font for a TextMeshPro text; null when the art is missing.</summary>
+        public UiFont GetTextFont(int artNum)
+        {
+            if (_textFonts.TryGetValue(artNum, out UiFont text)) return text;
+            TigFont font = GetInterfaceFont(artNum);
+            if (font != null) text = new UiFont(new TigFontAtlas(font), "Font" + artNum);
+            _textFonts[artNum] = text;
+            return text;
+        }
+
+        private readonly Dictionary<int, UiFont> _textFonts = new Dictionary<int, UiFont>();
+
+        public void Dispose()
+        {
+            foreach (UiFont font in _textFonts.Values) font?.Dispose();
+            _textFonts.Clear();
+        }
 
         /// <summary>The art path of an interface-art NUMBER (through <c>interface.mes</c>), or null.</summary>
         public string InterfacePath(int artNum)

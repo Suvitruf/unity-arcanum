@@ -11,7 +11,8 @@
         "Arcanum.World",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner",
-        "ApanasikDI"
+        "ApanasikDI",
+        "Unity.TextMeshPro"
     ],
     "includePlatforms": [
         "Editor"
