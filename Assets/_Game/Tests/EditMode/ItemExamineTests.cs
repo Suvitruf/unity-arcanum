@@ -139,6 +139,7 @@ namespace Arcanum.Formats.Tests
             MesFile translated = MesReader.Read("{8199}{KZ:3 SU:7}");
             Assert.That(RetailTextCorrections.Apply(Path, translated), Is.SameAs(translated));
             Assert.That(RetailTextCorrections.Apply("mes/item.mes", stock), Is.SameAs(stock));
+            Assert.That(RetailTextCorrections.Apply(Path, stock, number => true), Is.SameAs(stock), "a mod has mended the thing itself");
         }
 
         [Test]

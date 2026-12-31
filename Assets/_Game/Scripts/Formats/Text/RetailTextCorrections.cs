@@ -69,19 +69,25 @@ namespace Arcanum.Formats.Text
 
         public static IReadOnlyList<Line> All => Lines;
 
+        private const string EffectFile = "mes/item_effect.mes";
+        private const int PrototypeOffset = 20;
+
         /// <summary>A line of the numbers of an item: its key is the prototype less 20.</summary>
         private static Line Effect(int key, string original, string corrected)
-            => new Line("mes/item_effect.mes", key, original, corrected);
+            => new Line(EffectFile, key, original, corrected);
 
         private static Line Scheme(int key, string original, string corrected)
             => new Line("sound/schemelist.mes", key, original, corrected);
 
-        public static MesFile Apply(string path, MesFile file)
+        /// <param name="isOfMod">Whether a mod brings this prototype. What is said of it is then the mod's own affair: it may
+        /// have mended the thing to fit the words.</param>
+        public static MesFile Apply(string path, MesFile file, Func<int, bool> isOfMod = null)
         {
             List<KeyValuePair<int, string>> changed = null;
             foreach (Line line in Lines)
             {
                 if (!string.Equals(line.Path, path, StringComparison.OrdinalIgnoreCase) || file.Get(line.Key) != line.Original) continue;
+                if (line.Path == EffectFile && isOfMod != null && isOfMod(line.Key + PrototypeOffset)) continue;
                 changed ??= new List<KeyValuePair<int, string>>();
                 changed.Add(new KeyValuePair<int, string>(line.Key, line.Corrected));
             }

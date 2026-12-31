@@ -57,7 +57,8 @@ namespace Arcanum.Runtime
             var boot = _container.Resolve<Boot.GameBoot>();
             boot.Register(demo.CreateBootSystems());
             var loading = components.Make<Boot.LoadingScreen>("LoadingScreen", transform);
-            loading.Bind(boot, () => demo.CanReturnToTitle, demo.LeaveFailedStart);
+            loading.Bind(boot, demo.FailedStartHint, demo.LeaveFailedStart);
+            boot.Ready += demo.Files.Started;
             demo.BootMenuChanged += visible => loading.gameObject.SetActive(!visible);
             boot.Begin();
         }
@@ -66,6 +67,7 @@ namespace Arcanum.Runtime
         {
             _container.RegisterSingleton(demo);        // game state access for windows
             _container.RegisterSingleton(demo.Vfs);    // shared game-data VFS; the world mounted it and closes it
+            _container.RegisterSingleton(demo.Files);
             // The session-wide art cache (decoded .art + built sprites + the packing atlas). The world builds it when it
             // mounts the .dats and disposes it; registered here, any screen that needs art asks for the same one.
             if (demo.Art != null) _container.RegisterSingleton(demo.Art);

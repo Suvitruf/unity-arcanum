@@ -70,6 +70,7 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private DisplayPage DisplaySettings;
         [SerializeField] private Button DisplayButton;
         [SerializeField] private Button DisplayBackButton;
+        [SerializeField] private ModsPage ModsList;
         [SerializeField] private TMP_Text _statusText;              // "Game saved." feedback line
 
         [Inject] private World.GameTexts _texts;
@@ -78,6 +79,7 @@ namespace Arcanum.Runtime.UI
         [Inject] private UiSpriteProvider _sprites;
         [Inject] private ArcanumSectorDemo _demo;
         [Inject] private SaveSystem _saves;
+        [Inject] private Mods.GameFiles _files;
         [Inject] private Audio.AudioService _sfx;
         [Inject] private Audio.MusicService _music;
         [Inject] private Audio.VoiceService _voice;
@@ -378,7 +380,8 @@ namespace Arcanum.Runtime.UI
             bool quit = _page == Page.Quit;
             bool locked = !AtTitle && !picker && _demo && (_demo.IsInConversation || _demo.IsCreatingCharacter || _demo.IsOthersTurn);
             int first = picker ? 420 : single ? 50 : AtTitle ? 460 : 30;
-            int count = quit ? 2 : picker ? 3 : single ? 5 : AtTitle ? 4 : 5;
+            bool isTitle = AtTitle && !single && !quit && !picker;
+            int count = quit ? 2 : picker ? 3 : 5;
             bool hasSave = single && _saves.LastSlot().HasValue;
             if (_sprites != null) Background.sprite = _sprites.GetInterfaceSprite(single ? 331 : 329);
             for (int i = 0; i < _buttons.Length; i++)
@@ -388,7 +391,9 @@ namespace Arcanum.Runtime.UI
                 _buttons[i].interactable = quit || !locked || i >= 2;
                 if (single && i == 2) _buttons[i].interactable = hasSave;
                 if (quit) _labels[i].text = i == 0 ? MenuLabel(AtTitle ? 463 : 33, "Quit") : MenuLabel(54, "Cancel");
-                else _labels[i].text = MenuLabel(first + i, _labels[i].text);
+                // The original's title has four entries. Ours has one more between them.
+                else if (isTitle && i == ModsEntry) _labels[i].text = "Mods";
+                else _labels[i].text = MenuLabel(first + (isTitle && i > ModsEntry ? i - 1 : i), _labels[i].text);
             }
             SetStatus(quit ? MenuLabel(5100, "Are you sure you want to quit?")
                 : !AtTitle ? "" : _saves.LeftUnsaved ? "The game could not be saved." : LeftOutText());
@@ -396,8 +401,10 @@ namespace Arcanum.Runtime.UI
 
         private string LeftOutText()
         {
-            if (!_demo || _demo.UnreadableLayers.Count == 0) return "";
-            string names = string.Join(", ", _demo.UnreadableLayers.Keys.Select(System.IO.Path.GetFileName));
+            if (_files == null) return "";
+            if (_files.IsSuspended) return "Started without mods: the game failed with them.";
+            if (_files.Unreadable.Count == 0) return "";
+            string names = string.Join(", ", _files.Unreadable.Keys.Select(System.IO.Path.GetFileName));
             return $"Cannot be read and left out: {names}.";
         }
 
@@ -421,9 +428,22 @@ namespace Arcanum.Runtime.UI
             {
                 case 0: ShowPage(Page.SinglePlayer); break;
                 case 1: ShowPage(Page.Options); break;
-                case 2: _demo.PlayCredits(); break;
-                case 3: ShowPage(Page.Quit); break;
+                case ModsEntry: OpenMods(); break;
+                case 3: _demo.PlayCredits(); break;
+                case 4: ShowPage(Page.Quit); break;
             }
+        }
+
+        private const int ModsEntry = 2;
+
+        private void OpenMods()
+        {
+            ShowPage(Page.Mods);
+            ModsList.Open(() =>
+            {
+                if (ModsList.IsChanged) _demo.ReloadTitle();
+                else ShowPage(Page.Main);
+            });
         }
 
         // The last save goes on at once, unless it was made with other files: then its page tells what is different.
@@ -652,6 +672,7 @@ namespace Arcanum.Runtime.UI
         protected override void OnEscapePressed()
         {
             if (Browsing) BackFromSlots();
+            else if (_page == Page.Mods) ModsList.GoBack();
             else if (_page == Page.Controls || _page == Page.Display) ShowPage(Page.Options);
             else if (_page != Page.Main) ShowPage(Page.Main);
             else if (AtTitle) ShowPage(Page.Quit);
@@ -685,6 +706,7 @@ namespace Arcanum.Runtime.UI
             Options,
             Controls,
             Display,
+            Mods,
         }
 
         private void ShowPage(Page page)
@@ -698,6 +720,7 @@ namespace Arcanum.Runtime.UI
             if (_optionsPage != null) _optionsPage.SetActive(page == Page.Options);
             if (_controlsPage) _controlsPage.gameObject.SetActive(page == Page.Controls);
             if (DisplaySettings) DisplaySettings.gameObject.SetActive(page == Page.Display);
+            if (ModsList && page != Page.Mods) ModsList.gameObject.SetActive(false);
             if (!buttons && !AtTitle && _demo) _demo.CentreViewOnPlayer(); // the lens of these pages, mainmenu_ui.c:2109, :2283, :2995
         }
 

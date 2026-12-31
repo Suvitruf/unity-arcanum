@@ -34,6 +34,16 @@ namespace Arcanum.Formats.Tests
             => Assert.AreEqual("They lie in another order.", DataSet.Difference(Set("one:1", "two:2"), Set("two:2", "one:1")));
 
         [Test]
+        public void AModIsNamedOnceAndNotItsArchives()
+        {
+            DataSet game = Set("data", "arcanum4.dat:a"), modded = Set("data", "arcanum5.dat:u", "arcanum6.dat:v", "data", "arcanum4.dat:a");
+            foreach (DataSet.Part part in modded.Parts.Take(3)) part.Mod = "UAP";
+            Assert.AreEqual("Missing now: UAP.", DataSet.Difference(modded, game));
+            Assert.AreEqual("New: UAP.", DataSet.Difference(game, modded));
+            Assert.IsNull(DataSet.Difference(modded, modded));
+        }
+
+        [Test]
         public void TheSaveKeepsThem()
         {
             var data = new CharacterSaveData { Files = Set("Arcanum", "arcanum4.dat:a") };

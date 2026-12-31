@@ -81,6 +81,7 @@ namespace Arcanum.Runtime.World
 
         // Shared rendering state, set up once and reused across every loaded sector.
         private DatVirtualFileSystem _vfs;
+        internal Mods.GameFiles Files { get; private set; }
         private TimeOfDay _timeOfDay;
         private NocturnalController _nocturnal;
 
@@ -213,36 +214,12 @@ namespace Arcanum.Runtime.World
                 return;
             }
 
-            _vfs = new DatVirtualFileSystem();
-            InstallLayers.Mount(_vfs, Path.GetDirectoryName(_assetsPath), "Arcanum", LeaveOut, GameDataLocator.Find,
-                new[] { AssetsArchive, "arcanum1.dat", "arcanum3.dat", "arcanum4.dat", "tig.dat" });
+            Files = new Mods.GameFiles(Path.GetDirectoryName(_assetsPath));
+            _vfs = Files.Vfs;
 
             // Built here, right after the mounts, so it is available to everything that boots later
             // (GameInitializer registers it for injection) — not in SetupResolvers, which runs mid-boot.
             _art = new ArtCache(_vfs, PixelsPerUnit, UseSpriteAtlas);
-        }
-
-        private readonly Dictionary<string, System.Exception> _unreadableLayers = new Dictionary<string, System.Exception>();
-
-        /// <summary>The archives and folders that could not be read when the game began, and why.</summary>
-        internal IReadOnlyDictionary<string, System.Exception> UnreadableLayers => _unreadableLayers;
-
-        private void LeaveOut(string path, System.Exception error)
-        {
-            _unreadableLayers[path] = error;
-            ReportUnreadable(path, error);
-        }
-
-        // The game does without a patch, but not without its own archives. The original passes over a bad arcanum*.dat as
-        // well (gamelib.c:1828) and refuses a module for a bad patch (gamelib.c:1866).
-        private void RequireArchives()
-        {
-            foreach (string name in Arcanum.World.GameDataManifest.Required)
-            {
-                string path = GameDataLocator.Find(name);
-                if (path != null && _unreadableLayers.TryGetValue(path, out System.Exception error))
-                    throw new InvalidDataException($"{name} cannot be read. {(error is Formats.DatFormatException ? "It is damaged or no archive of Arcanum." : error.Message)}", error);
-            }
         }
 
         private void Start()
@@ -278,7 +255,7 @@ namespace Arcanum.Runtime.World
         // thread (it's quick); CreateDayNight makes Unity objects so it must stay here too.
         private IEnumerator InitResolversSystem(System.Action<float> progress)
         {
-            RequireArchives();
+            Files.Require();
             SetupResolvers();
             CreateDayNight();
             progress(1f);
@@ -379,6 +356,7 @@ namespace Arcanum.Runtime.World
                 if (_timeOfDay) _timeOfDay.Paused = true;
                 // The fade canvas outlives the ending scene and blocks clicks above the title.
                 _fader.SetClear();
+                Files.Started();
                 yield return _cutscenes.ShowStartupMovies();
                 BootMenuChanged?.Invoke(true);
                 UI.MainMenuWindow menu = _windows.OpenWindow<UI.MainMenuWindow>();
@@ -583,6 +561,7 @@ namespace Arcanum.Runtime.World
             Step(LeaveRules);
             Step(DisposePictures);
             if (_speechLetters) Destroy(_speechLetters);
+            Step(() => Files?.Leave());
             DatVirtualFileSystem mounted = _vfs;
             if (_bootData != null && !_bootData.IsCompleted)
                 _bootData.ContinueWith(_ => mounted.Dispose(), System.Threading.Tasks.TaskScheduler.Default);
@@ -1207,7 +1186,24 @@ namespace Arcanum.Runtime.World
         internal void LeaveFailedStart()
         {
             if (CanReturnToTitle) ReturnToTitle(save: false);
+            else if (Files.IsModded)
+            {
+                Files.Suspend();
+                ReloadTitle();
+            }
             else Application.Quit();
+        }
+
+        /// <summary>What a key does after a failed start, for the loading screen.</summary>
+        internal string FailedStartHint()
+            => CanReturnToTitle ? "Press any key to go back to the title."
+                : Files.IsModded ? "Press any key to start without mods." : "Press any key to leave.";
+
+        /// <summary>Begins anew at the title: the files of the game are read again.</summary>
+        internal void ReloadTitle()
+        {
+            _saves?.PrepareTitle(save: false, singlePlayer: false);
+            UnityEngine.SceneManagement.SceneManager.LoadScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
         }
 
         internal void ReturnToTitle(bool save)

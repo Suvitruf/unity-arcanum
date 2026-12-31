@@ -1,0 +1,46 @@
+[
+  {
+    "Id": "uap",
+    "Name": "Unofficial Arcanum Patch",
+    "Files": ["Arcanum5.dat", "modules/Arcanum.PATCH1"],
+    "Holds": "scr/30317educator's_guide.scr",
+    "Excludes": ["grand-fix", "multiverse"],
+    "WantsNewGame": true
+  },
+  {
+    "Id": "uap-hotfixes",
+    "Name": "UAP Hotfixes",
+    "Files": ["Arcanum8.dat", "modules/Arcanum.PATCH8"],
+    "Holds": "townmap/torin quarry/torin quarry.tmi",
+    "Needs": ["uap"],
+    "Excludes": ["grand-fix", "multiverse"]
+  },
+  {
+    "Id": "grand-fix",
+    "Name": "Grand Fix",
+    "Files": ["arcanum4.dat", "arcanum5.dat", "modules/arcanum.patch0"],
+    "Without": ["arcanum6.dat"],
+    "Holds": "scr/30320vampirictouch_hit.scr",
+    "Excludes": ["uap", "multiverse"],
+    "WantsNewGame": true,
+    "Note": "Its texts are Russian."
+  },
+  {
+    "Id": "multiverse",
+    "Name": "Arcanum Multiverse Edition",
+    "Files": ["ArcanumA_Art.dat", "ArcanumA_Rules.dat", "modules/Arcanum.dat"],
+    "Kind": "WholeGame",
+    "WantsNewGame": true,
+    "Note": "What its own Config.exe switches in the program is not here: this game has its own options.",
+    "Variants": [
+      { "Name": "English", "Folders": ["GPS_SYSTEM/EngLang", "GPS_SYSTEM/EngLang/AME"] },
+      { "Name": "Russian", "Folders": ["GPS_SYSTEM/RusLang", "GPS_SYSTEM/RusLang/AME"] }
+    ]
+  },
+  {
+    "Id": "high-resolution",
+    "Name": "High Resolution Patch",
+    "Files": ["ArcanumZHighRes.dat"],
+    "Note": "Its pictures are drawn for the original program on a large screen. This game fits its interface to the screen itself and is better without them."
+  }
+]

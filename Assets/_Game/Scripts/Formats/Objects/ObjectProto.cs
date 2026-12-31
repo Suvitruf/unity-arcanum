@@ -488,8 +488,11 @@ namespace Arcanum.Formats.Objects
         {
             _vfs = vfs;
             _onUnreadable = onUnreadable;
-            _pathByNumber = vfs?.FilesByNumber("proto/", ".pro", NumberOf) ?? new Dictionary<int, string>();
+            _pathByNumber = vfs != null ? FilesOf(vfs) : new Dictionary<int, string>();
         }
+
+        /// <summary>The files of the prototypes by their numbers.</summary>
+        public static Dictionary<int, string> FilesOf(DatVirtualFileSystem vfs) => vfs.FilesByNumber("proto/", ".pro", NumberOf);
 
         // "006103 - weapon.pro" → 6103. The names differ from one language to the next.
         private static int NumberOf(string name)

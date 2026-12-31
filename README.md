@@ -48,7 +48,7 @@ Keep archives, local configuration edits and player saves out of commits. The pr
 | Encounters | [Combat and AI](documentation_unity/combat.md), [magic](documentation_unity/magick-spells.md), [fate points](documentation_unity/fate-points.md) |
 | Conversations | [Scripts and dialog](documentation_unity/scripting.md), [quests and journal](documentation_unity/quests.md) |
 | Items | [Inventory](documentation_unity/inventory.md), [barter](documentation_unity/barter.md), [crafting](documentation_unity/crafting-and-messages.md), [locks](documentation_unity/locks.md) |
-| Interface | [Controls](documentation_unity/controls.md), [windows and skins](documentation_unity/ui-skins.md), [films](documentation_unity/movies.md), [gameplay options](documentation_unity/gameplay-options.md) |
+| Interface | [Controls](documentation_unity/controls.md), [windows and skins](documentation_unity/ui-skins.md), [films](documentation_unity/movies.md), [mods](documentation_unity/mods.md), [gameplay options](documentation_unity/gameplay-options.md) |
 
 Use the [original engine reference](documentation/README.md) to look up game rules and file formats. The [Unity guide](documentation_unity/README.md) maps those systems to assemblies, scenes and tests.
 

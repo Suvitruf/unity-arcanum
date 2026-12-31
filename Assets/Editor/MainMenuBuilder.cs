@@ -122,6 +122,8 @@ namespace Arcanum.Editor.UI
             ControlsPage controlsPage = BuildControlsPage(rt, out Button controlsBack);
             DisplayPage displayPage = BuildDisplayPage(rt, out Button displayBack, out Toggle projectedShadows, out Toggle smoothDaylight, out Toggle smoothRoofs);
 
+            ModsPage modsPage = BuildModsPage(rt);
+
             var win = root.AddComponent<MainMenuWindow>();
             var so = new SerializedObject(win);
             SerializedProperty btns = so.FindProperty("_buttons");
@@ -139,6 +141,7 @@ namespace Arcanum.Editor.UI
             so.FindProperty("BrightnessSlider").objectReferenceValue = brightness;
             so.FindProperty("DisplaySettings").objectReferenceValue = displayPage;
             so.FindProperty("DisplayButton").objectReferenceValue = display;
+            so.FindProperty("ModsList").objectReferenceValue = modsPage;
             so.FindProperty("DisplayBackButton").objectReferenceValue = displayBack;
             so.FindProperty("BrightnessLabel").objectReferenceValue = brightnessLabel;
             so.FindProperty("FloatsSlider").objectReferenceValue = floats;
@@ -188,46 +191,119 @@ namespace Arcanum.Editor.UI
             Debug.Log($"Created {Path} — ESC opens it.");
         }
 
-        private static void BuildSlots(RectTransform root, SerializedObject window)
+        // The mods (not in the original game) on the wooden panel of the saved games: the list on the left, what is told of
+        // the chosen one on the right, and under it what can be done with it.
+        private static ModsPage BuildModsPage(RectTransform root)
         {
-            // mainmenu_ui.c, MM_WINDOW_SAVE_GAME and MM_WINDOW_LOAD_GAME share the partial window.
-            var page = Child("SlotsPage", root, typeof(RectTransform));
+            var page = Child("ModsPage", root, typeof(RectTransform));
             Place((RectTransform)page.transform, 0, 0, 800, 600);
             Transform parent = page.transform;
+            ListPanel(parent);
+            var component = page.AddComponent<ModsPage>();
+            var so = new SerializedObject(component);
+            void Bind(string name, Object value) => so.FindProperty(name).objectReferenceValue = value;
+
+            Bind("Back", ArtButton(parent, "ModsBack", 323, 69, 55, 61, 61));
+            Bind("Remove", ArtButton(parent, "ModsRemove", 32, 115, 396, 38, 37));
+            BuildRows(parent, so, "Mod", "Rows", "RowNames", "ScrollUp", "ScrollDown");
+
+            TMP_Text heading = Label("ModsHeading", parent, 515, 102, 432, 32, 24);
+            heading.alignment = TextAlignmentOptions.Center;
+            heading.color = Gold;
+            heading.text = "Mods";
+            TMP_Text details = Label("ModsDetails", parent, 515, 138, 440, 164, 15);
+            details.alignment = TextAlignmentOptions.TopLeft;
+            details.richText = false;
+            details.enableAutoSizing = true;
+            details.fontSizeMin = 10;
+            details.fontSizeMax = 15;
+            Bind("Details", details);
+            TMP_Text message = Label("ModsMessage", parent, 515, 304, 440, 50, 14);
+            message.alignment = TextAlignmentOptions.Center;
+            message.richText = false;
+            message.color = Gold;
+            message.enableAutoSizing = true;
+            message.fontSizeMin = 10;
+            message.fontSizeMax = 14;
+            Bind("Message", message);
+
+            var actions = Child("ModsActions", parent, typeof(RectTransform));
+            Place((RectTransform)actions.transform, 0, 0, 800, 600);
+            Bind("Actions", actions);
+            (Button turn, TMP_Text turnLabel) = TextButton("ModsSwitch", actions.transform, 340, 360, "Turn on", 18, 100);
+            Bind("Switch", turn);
+            Bind("SwitchLabel", turnLabel);
+            Bind("Sooner", TextButton("ModsSooner", actions.transform, 428, 360, "Up", 18, 60).Item1);
+            Bind("Later", TextButton("ModsLater", actions.transform, 498, 360, "Down", 18, 70).Item1);
+            (Button kind, TMP_Text kindLabel) = TextButton("ModsKind", actions.transform, 582, 360, "Kind", 18, 96);
+            Bind("Kind", kind);
+            Bind("KindLabel", kindLabel);
+            Bind("Add", TextButton("ModsAdd", actions.transform, 690, 360, "Add...", 18, 90).Item1);
+
+            var answers = Child("ModsAnswers", parent, typeof(RectTransform));
+            Place((RectTransform)answers.transform, 0, 0, 800, 600);
+            Bind("Answers", answers);
+            (Button first, TMP_Text firstLabel) = TextButton("ModsFirst", answers.transform, 360, 360, "Copy", 18, 110);
+            Bind("First", first);
+            Bind("FirstLabel", firstLabel);
+            (Button second, TMP_Text secondLabel) = TextButton("ModsSecond", answers.transform, 515, 360, "Read there", 18, 130);
+            Bind("Second", second);
+            Bind("SecondLabel", secondLabel);
+            Bind("Cancel", TextButton("ModsCancel", answers.transform, 670, 360, "Cancel", 18, 110).Item1);
+            answers.SetActive(false);
+
+            var browser = Child("ModsBrowser", parent, typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
+            Place((RectTransform)browser.transform, 200, 52, 560, 372);
+            browser.GetComponent<Image>().color = new Color(0.10f, 0.10f, 0.12f, 1f);
+            var column = browser.GetComponent<VerticalLayoutGroup>();
+            column.padding = new RectOffset(10, 10, 8, 8);
+            column.spacing = 5;
+            column.childForceExpandHeight = false;
+            column.childControlWidth = column.childControlHeight = true;
+            browser.SetActive(false);
+            Bind("BrowserPanel", browser.transform);
+
+            so.ApplyModifiedPropertiesWithoutUndo();
+            page.SetActive(false);
+            return component;
+        }
+
+        // The wooden panel of mainmenu_ui.c, MM_WINDOW_SAVE_GAME and MM_WINDOW_LOAD_GAME. The stock picture is transparent
+        // inside the preview frame.
+        private static void ListPanel(Transform parent)
+        {
             var shield = Child("Backdrop", parent, typeof(Image));
             Place((RectTransform)shield.transform, -1600, 0, 4000, 600);
             shield.GetComponent<Image>().color = new Color(0, 0, 0, 0.6f);
             var panel = Child("Panel", parent, typeof(Image), typeof(UiSpriteRef));
             Place((RectTransform)panel.transform, 0, 41, 800, 400);
             panel.GetComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(745);
-            // The stock background is transparent inside the preview frame.
             var inset = Child("Preview", parent, typeof(Image));
             Place((RectTransform)inset.transform, 281, 96, 468, 300);
             inset.GetComponent<Image>().color = new Color(0.055f, 0.039f, 0.028f);
-            void Bind(string name, Object value) => window.FindProperty(name).objectReferenceValue = value;
-            Bind("SlotsPage", page);
-            void ArtButton(string name, int art, int x, int y, int width, int height)
-            {
-                var go = Child(name, parent, typeof(Image), typeof(Button), typeof(UiSpriteRef));
-                Place((RectTransform)go.transform, x, y, width, height);
-                go.GetComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(art);
-                Button button = go.GetComponent<Button>();
-                button.targetGraphic = go.GetComponent<Image>();
-                Bind(name, button);
-            }
-            ArtButton("SlotBack", 323, 69, 55, 61, 61);
-            ArtButton("SlotAccept", 321, 675, 55, 61, 61);
-            ArtButton("SlotDelete", 32, 115, 396, 38, 37);
-            var (up, _) = TextButton("Up", parent, 219, 152, "+", 16, 20);
-            var (down, _) = TextButton("Down", parent, 219, 355, "-", 16, 20);
-            Bind("SlotUp", up);
-            Bind("SlotDown", down);
-            SerializedProperty buttons = window.FindProperty("SlotButtons");
-            SerializedProperty labels = window.FindProperty("SlotNames");
+        }
+
+        private static Button ArtButton(Transform parent, string name, int art, int x, int y, int width, int height)
+        {
+            var go = Child(name, parent, typeof(Image), typeof(Button), typeof(UiSpriteRef));
+            Place((RectTransform)go.transform, x, y, width, height);
+            go.GetComponent<UiSpriteRef>().ArtPath = EditorUiArt.InterfacePath(art);
+            Button button = go.GetComponent<Button>();
+            button.targetGraphic = go.GetComponent<Image>();
+            return button;
+        }
+
+        // The eleven rows of the black list on the panel and the two marks that move it.
+        private static void BuildRows(Transform parent, SerializedObject window, string prefix, string buttonsField, string labelsField, string upField, string downField)
+        {
+            window.FindProperty(upField).objectReferenceValue = TextButton("Up", parent, 219, 152, "+", 16, 20).Item1;
+            window.FindProperty(downField).objectReferenceValue = TextButton("Down", parent, 219, 355, "-", 16, 20).Item1;
+            SerializedProperty buttons = window.FindProperty(buttonsField);
+            SerializedProperty labels = window.FindProperty(labelsField);
             buttons.arraySize = labels.arraySize = 11;
             for (int i = 0; i < buttons.arraySize; i++)
             {
-                var (button, label) = TextButton($"Slot{i}", parent, 123, 161 + 20 * i, "", 14, 162);
+                var (button, label) = TextButton($"{prefix}{i}", parent, 123, 161 + 20 * i, "", 14, 162);
                 Place((RectTransform)button.transform, 42, 161 + 20 * i, 162, 20);
                 label.alignment = TextAlignmentOptions.MidlineLeft;
                 label.textWrappingMode = TextWrappingModes.NoWrap;
@@ -236,6 +312,20 @@ namespace Arcanum.Editor.UI
                 buttons.GetArrayElementAtIndex(i).objectReferenceValue = button;
                 labels.GetArrayElementAtIndex(i).objectReferenceValue = label;
             }
+        }
+
+        private static void BuildSlots(RectTransform root, SerializedObject window)
+        {
+            var page = Child("SlotsPage", root, typeof(RectTransform));
+            Place((RectTransform)page.transform, 0, 0, 800, 600);
+            Transform parent = page.transform;
+            ListPanel(parent);
+            void Bind(string name, Object value) => window.FindProperty(name).objectReferenceValue = value;
+            Bind("SlotsPage", page);
+            Bind("SlotBack", ArtButton(parent, "SlotBack", 323, 69, 55, 61, 61));
+            Bind("SlotAccept", ArtButton(parent, "SlotAccept", 321, 675, 55, 61, 61));
+            Bind("SlotDelete", ArtButton(parent, "SlotDelete", 32, 115, 396, 38, 37));
+            BuildRows(parent, window, "Slot", "SlotButtons", "SlotNames", "SlotUp", "SlotDown");
             TMP_Text Text(string name, int y, int height, int size)
             {
                 TMP_Text label = Label(name, parent, 515, y, 432, height, size);

@@ -25,6 +25,7 @@ namespace Arcanum.Formats.Database
             public DatArchive Archive;
             public string Root;
             public Dictionary<string, string> Files;
+            public string Owner;
             public bool IsLive => Archive == null && Files == null;
         }
 
@@ -46,10 +47,13 @@ namespace Arcanum.Formats.Database
         /// <summary>The folders whose files may come and go while the game runs.</summary>
         public IReadOnlyList<string> LooseRoots => _looseRoots;
 
+        /// <summary>The mod whose layers are being mounted, null for the game itself.</summary>
+        public string Owner { get; set; }
+
         /// <summary>Everything that is searched, the first on top, each with what tells it apart from another of the same
-        /// name (a folder has nothing).</summary>
-        public IEnumerable<(string Name, string Print)> Parts
-            => _layers.Select(layer => (Path.GetFileName((layer.Archive?.FilePath ?? layer.Root).TrimEnd('/', '\\')), layer.Archive?.Print));
+        /// name (a folder has nothing) and with its mod.</summary>
+        public IEnumerable<(string Name, string Print, string Owner)> Parts
+            => _layers.Select(layer => (Path.GetFileName((layer.Archive?.FilePath ?? layer.Root).TrimEnd('/', '\\')), layer.Archive?.Print, layer.Owner));
 
         /// <summary>Retail inserts the sorted game archives at the head of its search list.
         /// Module and custom overlays precede the numbered archives, with tig.dat last.
@@ -79,7 +83,7 @@ namespace Arcanum.Formats.Database
         public void Mount(DatArchive archive)
         {
             _mounts.Add(archive);
-            _layers.Add(new Layer { Archive = archive });
+            _layers.Add(new Layer { Archive = archive, Owner = Owner });
             MountVersion++;
         }
 
@@ -135,40 +139,45 @@ namespace Arcanum.Formats.Database
 
         /// <summary>Puts a folder under what is mounted. Its files are listed now and found in any case of letters.
         /// One whose files come and go is asked for each file anew (<paramref name="isLive"/>).</summary>
-        public void MountFolder(string root, bool isLive = false)
+        /// <param name="isListed">Whether a file by its lower-case path belongs to the game; all do without it.</param>
+        public void MountFolder(string root, bool isLive = false, Func<string, bool> isListed = null)
         {
             if (string.IsNullOrEmpty(root)) throw new ArgumentNullException(nameof(root));
             if (isLive) _looseRoots.Add(root);
-            _layers.Add(new Layer { Root = root, Files = isLive ? null : FilesOf(root) });
+            _layers.Add(new Layer { Root = root, Files = isLive ? null : FilesOf(root, isListed), Owner = Owner });
             MountVersion++;
         }
 
-        private static Dictionary<string, string> FilesOf(string root)
+        private static Dictionary<string, string> FilesOf(string root, Func<string, bool> isListed = null)
         {
             var files = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                files[DatFileEntry.Normalize(file.Substring(root.Length))] = file;
+            {
+                string path = DatFileEntry.Normalize(file.Substring(root.Length));
+                if (isListed == null || isListed(path)) files[path] = file;
+            }
             return files;
         }
 
         // The layer that gives a file: an entry of its archive, or a file on the disk.
-        private bool TryFind(string virtualPath, out DatArchive archive, out DatFileEntry entry, out string file)
+        private Layer Find(string virtualPath, out DatFileEntry entry, out string file)
         {
             string normalized = DatFileEntry.Normalize(virtualPath);
             foreach (Layer layer in _layers)
             {
-                archive = layer.Archive;
                 entry = null;
                 file = null;
-                if (archive != null ? archive.TryGetNormalizedEntry(normalized, out entry)
-                    : layer.IsLive ? TryLive(layer.Root, normalized, out file) : layer.Files.TryGetValue(normalized, out file)) return true;
+                if (layer.Archive != null ? layer.Archive.TryGetNormalizedEntry(normalized, out entry)
+                    : layer.IsLive ? TryLive(layer.Root, normalized, out file) : layer.Files.TryGetValue(normalized, out file)) return layer;
             }
 
-            archive = null;
             entry = null;
             file = null;
-            return false;
+            return null;
         }
+
+        /// <summary>The mod that gives a file; null for the game itself and for a file nobody has.</summary>
+        public string OwnerOf(string virtualPath) => Find(virtualPath, out _, out _)?.Owner;
 
         private static bool TryLive(string root, string normalized, out string file)
         {
@@ -189,7 +198,7 @@ namespace Arcanum.Formats.Database
 
         /// <summary>The file on the disk that <paramref name="virtualPath"/> is, or null when it lies in an archive or
         /// nowhere.</summary>
-        public string FileOnDisk(string virtualPath) => TryFind(virtualPath, out _, out _, out string file) ? file : null;
+        public string FileOnDisk(string virtualPath) => Find(virtualPath, out _, out string file) != null ? file : null;
 
         /// <summary>Every virtual path under <paramref name="prefix"/> in all layers, each once.
         /// Recursive prefix match (not the engine's single-level glob), which is what our consumers want.</summary>
@@ -235,7 +244,7 @@ namespace Arcanum.Formats.Database
         public Func<byte[]> ResidentReader(string virtualPath)
         {
             var resident = _resident;
-            if (resident == null || !TryFind(virtualPath, out _, out DatFileEntry entry, out _) || entry == null
+            if (resident == null || Find(virtualPath, out DatFileEntry entry, out _) == null || entry == null
                 || !resident.TryGetValue(entry, out byte[] stored)) return null;
             return () =>
             {
@@ -246,7 +255,8 @@ namespace Arcanum.Formats.Database
 
         public byte[] ReadAllBytes(string virtualPath)
         {
-            if (!TryFind(virtualPath, out DatArchive archive, out DatFileEntry entry, out string file))
+            Layer layer = Find(virtualPath, out DatFileEntry entry, out string file);
+            if (layer == null)
                 throw new FileNotFoundException($"'{virtualPath}' not present in any mounted archive or loose directory");
             if (file != null) return File.ReadAllBytes(file);
             var resident = _resident;
@@ -255,7 +265,7 @@ namespace Arcanum.Formats.Database
                 System.Threading.Interlocked.Increment(ref _residentHits);
                 return DatArchive.Expand(entry, stored, shared: true);
             }
-            return archive.ReadAllBytes(entry);
+            return layer.Archive.ReadAllBytes(entry);
         }
 
         /// <summary>A file to be read bit by bit: a loose one from the disk, so that a film of forty megabytes does not

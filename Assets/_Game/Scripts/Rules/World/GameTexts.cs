@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Arcanum.Formats.Database;
+using Arcanum.Formats.Objects;
 using Arcanum.Formats.Dialog;
 using Arcanum.Formats.Text;
 
@@ -112,6 +113,14 @@ namespace Arcanum.Runtime.World
 
         /// <summary>A file that is wanted once, to make a table of it.</summary>
         public MesFile Read(string path)
-            => _vfs != null && _vfs.Exists(path) ? RetailTextCorrections.Apply(path, MesReader.Read(_vfs.ReadAllBytes(path))) : null;
+            => _vfs != null && _vfs.Exists(path) ? RetailTextCorrections.Apply(path, MesReader.Read(_vfs.ReadAllBytes(path)), IsPrototypeOfMod) : null;
+
+        private Dictionary<int, string> _prototypes;
+
+        private bool IsPrototypeOfMod(int number)
+        {
+            _prototypes ??= ProtoLibrary.FilesOf(_vfs);
+            return _prototypes.TryGetValue(number, out string file) && _vfs.OwnerOf(file) != null;
+        }
     }
 }

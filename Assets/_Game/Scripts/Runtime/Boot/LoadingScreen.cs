@@ -24,16 +24,16 @@ namespace Arcanum.Runtime.Boot
         private GameBoot _boot;
         private RectTransform _barFill;
         private TextMeshProUGUI _status;
-        private Func<bool> _canGoToTitle;
+        private Func<string> _hint;
         private Action _leave;
         private string _failure;
 
-        /// <param name="canGoToTitle">Whether a failed start can be left for the title; if not, the game ends.</param>
-        /// <param name="leave">Leaves a failed start one way or the other.</param>
-        public void Bind(GameBoot boot, Func<bool> canGoToTitle, Action leave)
+        /// <param name="hint">Says where a key leads after a failed start.</param>
+        /// <param name="leave">Leaves a failed start that way.</param>
+        public void Bind(GameBoot boot, Func<string> hint, Action leave)
         {
             _boot = boot;
-            _canGoToTitle = canGoToTitle;
+            _hint = hint;
             _leave = leave;
             BuildUi();
             boot.ProgressChanged += OnProgress;
@@ -52,8 +52,7 @@ namespace Arcanum.Runtime.Boot
         // The start may break off behind a menu, a film or a fade, all of which hide this screen.
         private void ShowFailure(Exception error)
         {
-            _failure = $"\n<color=#FF9A7A>The game cannot be loaded: {error.Message}</color>\n\nThe saved game was not touched. "
-                + (_canGoToTitle() ? "Press any key to go back to the title." : "Press any key to leave.");
+            _failure = $"\n<color=#FF9A7A>The game cannot be loaded: {error.Message}</color>\n\nThe saved game was not touched. {_hint()}";
             _fader.Release();
             gameObject.SetActive(true);
             Refresh();

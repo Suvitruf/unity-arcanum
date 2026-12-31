@@ -214,7 +214,7 @@ namespace Arcanum.Formats.Tests
             vfs.MountFile(first);
             vfs.MountFile(second);
             vfs.MountDirectory(folder);
-            Assert.That(vfs.Parts, Is.EqualTo(new[] { ("loose", (string)null), ("one.dat", $"{plain.Length}"), ("two.dat", string.Concat(Enumerable.Repeat("ab", 16))) }));
+            Assert.That(vfs.Parts, Is.EqualTo(new[] { ("loose", null, null), ("one.dat", $"{plain.Length}", null), ("two.dat", string.Concat(Enumerable.Repeat("ab", 16)), (string)null) }));
             Assert.That(Text(vfs.Mounts[1].ReadAllBytes("x.txt")), Is.EqualTo("A"));
         }
 

@@ -24,6 +24,8 @@ namespace Arcanum.Runtime.Boot
         private readonly IReadOnlyList<string> _roots;
         private readonly Action<string> _chosen;
         private readonly Action _cancelled;
+        private readonly Func<string, string> _tell;
+        private readonly string _ending;
         private readonly float _rowHeight;
         private readonly GameObject _panel;
         private readonly TMP_Text _path, _hint;
@@ -33,8 +35,13 @@ namespace Arcanum.Runtime.Boot
         private int _rows, _archives;
 
         /// <param name="panel">An empty column to fill; shown while the browser is open.</param>
-        public FolderBrowser(RectTransform panel, IReadOnlyList<string> roots, float rowHeight, Action<string> chosen, Action cancelled)
+        /// <param name="tell">What is said of a folder; without it, how many archives of the game it holds.</param>
+        /// <param name="ending">The files that can be chosen as well, by the end of their names.</param>
+        public FolderBrowser(RectTransform panel, IReadOnlyList<string> roots, float rowHeight, Action<string> chosen, Action cancelled,
+            Func<string, string> tell = null, string ending = null)
         {
+            _tell = tell;
+            _ending = ending;
             _roots = roots;
             _rowHeight = rowHeight;
             _chosen = chosen;
@@ -81,7 +88,7 @@ namespace Arcanum.Runtime.Boot
             PlainUi.Clear(_list);
             _list.anchoredPosition = Vector2.zero; // back to the top of the list
             _rows = 0;
-            _archives = folder != null ? GameDataManifest.CountIn(folder) : 0;
+            _archives = folder != null && _tell == null ? GameDataManifest.CountIn(folder) : 0;
             _up.interactable = folder != null && _roots.Count > 0 && !(IsRoot(folder) && _roots.Count == 1);
             _choose.interactable = folder != null;
 
@@ -94,10 +101,11 @@ namespace Arcanum.Runtime.Boot
             }
 
             _path.text = folder;
-            string[] folders = null;
+            string[] folders = null, files = Array.Empty<string>();
             try
             {
                 folders = Directory.GetDirectories(folder);
+                if (_ending != null) files = Array.FindAll(Directory.GetFiles(folder), file => file.EndsWith(_ending, StringComparison.OrdinalIgnoreCase));
             }
             catch (Exception)
             {
@@ -108,8 +116,10 @@ namespace Arcanum.Runtime.Boot
                 _hint.text = "<color=#FF7C6C>The game cannot read this folder.</color>";
                 return;
             }
-            _hint.text = _archives == 0 ? "No Arcanum archives in this folder."
+            _hint.text = _tell != null ? _tell(folder) : _archives == 0 ? "No Arcanum archives in this folder."
                 : $"<color=#7CFC7C>This folder holds {_archives} of the {GameDataManifest.Count} Arcanum archives.</color>";
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            foreach (string path in files) AddRow(Path.GetFileName(path), path, () => Choose(path));
             Array.Sort(folders, StringComparer.OrdinalIgnoreCase);
             foreach (string path in folders)
             {
@@ -120,9 +130,9 @@ namespace Arcanum.Runtime.Boot
             }
         }
 
-        private void AddRow(string caption, string path)
+        private void AddRow(string caption, string path, Action clicked = null)
         {
-            Button row = PlainUi.Button(_list, caption, () => Show(path), height: _rowHeight);
+            Button row = PlainUi.Button(_list, caption, clicked ?? (() => Show(path)), height: _rowHeight);
             row.name = caption;
             PlainUi.Caption(row).alignment = TextAlignmentOptions.MidlineLeft;
             _rows++;
@@ -142,9 +152,13 @@ namespace Arcanum.Runtime.Boot
 
         private void Choose()
         {
-            if (_current == null) return;
+            if (_current != null) Choose(_current);
+        }
+
+        private void Choose(string path)
+        {
             Close();
-            _chosen(_current);
+            _chosen(path);
         }
 
         private void Cancel()

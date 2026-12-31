@@ -15,6 +15,26 @@ namespace Arcanum.Formats.Database
     {
         private const string GameArchives = "arcanum", Archive = ".dat", ToolkitArchive = "tig.dat";
 
+        // What lies in the archives, and so in "data" and in the folder of a module.
+        private static readonly HashSet<string> LooseFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "art", "dlg", "maps", "mes", "movies", "oemes", "players", "portrait", "proto", "rules", "scr", "semes", "slide", "sound",
+            "terrain", "townmap", "worldmap",
+        };
+
+        /// <summary>Whether files of the game lie in a folder of this name.</summary>
+        public static bool IsLooseFolder(string name) => LooseFolders.Contains(name);
+
+        /// <summary>Puts a mod under what is mounted. It is laid out like an installation, or has the inside of <c>data</c>
+        /// or of <c>modules</c> alone.</summary>
+        public static void MountMod(DatVirtualFileSystem vfs, string root, string module, Action<string, Exception> onUnreadable)
+        {
+            if (Entries(root, isFolder: true).Any(path => IsLooseFolder(Path.GetFileName(path))))
+                MountFolder(vfs, root, onUnreadable, path => IsLooseFolder(path.Substring(0, Math.Max(0, path.IndexOf('/')))));
+            if (Find(root, "modules", isFolder: true) == null) vfs.MountModule(Path.Combine(root, module + Archive), null, onUnreadable);
+            Mount(vfs, root, module, onUnreadable);
+        }
+
         /// <summary>Puts what lies in <paramref name="root"/> under what is mounted.</summary>
         /// <param name="module">The name of the module that is played.</param>
         /// <param name="onUnreadable">Told of an archive or a folder that is left out: its path and what is wrong.</param>
@@ -46,10 +66,10 @@ namespace Arcanum.Formats.Database
             vfs.MountGameArchives(archives.Keys, name => archives[name], onUnreadable);
         }
 
-        private static void MountFolder(DatVirtualFileSystem vfs, string folder, Action<string, Exception> onUnreadable)
+        private static void MountFolder(DatVirtualFileSystem vfs, string folder, Action<string, Exception> onUnreadable, Func<string, bool> isListed = null)
         {
             if (folder == null) return;
-            try { vfs.MountFolder(folder); }
+            try { vfs.MountFolder(folder, isListed: isListed); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { onUnreadable(folder, e); }
         }
 
