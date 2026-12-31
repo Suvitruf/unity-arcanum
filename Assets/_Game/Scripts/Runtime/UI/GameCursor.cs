@@ -76,6 +76,9 @@ namespace Arcanum.Runtime.UI
         /// <summary>The picture given to the system as the pointer, or null — for tooling.</summary>
         public Texture2D ShownTexture => _isSet && _built.TryGetValue(_shown, out (Texture2D Texture, Vector2 Hot) built) ? built.Texture : null;
 
+        /// <summary>The point of that picture that is on the mouse, from its top-left corner.</summary>
+        public Vector2 ShownHotSpot => _shownHot;
+
         /// <summary>What is shown, for tooling: the art, its frame, the enlargement, what is carried.</summary>
         public string Describe()
             => !_isSet ? $"system hidden={_isHidden}"

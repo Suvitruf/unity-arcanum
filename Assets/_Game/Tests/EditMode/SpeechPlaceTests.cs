@@ -47,6 +47,26 @@ namespace Arcanum.Formats.Tests
         public void ALineStandsOverTheOneTheViewIsOn(float height, float top)
             => Assert.AreEqual(top, Place(400f, 220f, height, true).yMin);
 
+        // Its first Update comes a frame after it is made: at the size it is made with it covered the whole screen.
+        [Test]
+        public void ARisingLineHasItsSizeFromTheFirstFrame()
+        {
+            var eye = new GameObject("Eye", typeof(Camera)) { tag = "MainCamera" };
+            Camera camera = eye.GetComponent<Camera>();
+            camera.orthographic = true;
+            camera.orthographicSize = 5f;
+            FloatingText line = FloatingText.Spawn(Vector3.zero, "Game saved.", Color.white);
+            try
+            {
+                Assert.Less(line.transform.localScale.x, 0.02f * Camera.main.orthographicSize);
+            }
+            finally
+            {
+                Object.DestroyImmediate(line.gameObject);
+                Object.DestroyImmediate(eye);
+            }
+        }
+
         private static Rect Place(float x, float y, float height, bool isConversation)
         {
             var speaker = new Vector2(x, y);

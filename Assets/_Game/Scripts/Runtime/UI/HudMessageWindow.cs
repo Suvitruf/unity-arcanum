@@ -41,6 +41,9 @@ namespace Arcanum.Runtime.UI
         [SerializeField] private Button OlderButton;
         [SerializeField] private Button NewerButton;
 
+        private const float RowGap = 6f;     // between the two ends of a row
+        private const int SmallestRow = 70; // percent of the letters' size
+
         private static readonly Color Red = Color.red; // intgame_flare12_red_font, (255, 0, 0)
         private static readonly Color Blue = new Color32(100, 100, 255, 255);  // intgame_morph15_blue_font
         private static readonly Color Orange = new Color32(255, 114, 0, 255);  // intgame_morph15_orange_font
@@ -144,6 +147,10 @@ namespace Arcanum.Runtime.UI
             Set(ThirdRight, message.ThirdRight);
             Set(Fourth, message.Fourth, true);
             Set(FourthRight, message.FourthRight, true);
+            MakeRoom(Header, HeaderRight);
+            MakeRoom(Second, SecondRight);
+            MakeRoom(Third, ThirdRight);
+            MakeRoom(Fourth, FourthRight);
             Set(body, message.Body);
         }
 
@@ -154,6 +161,18 @@ namespace Arcanum.Runtime.UI
             Icon.sprite = sprite;
             Icon.enabled = sprite;
             if (sprite) Icon.SetNativeSize();
+        }
+
+        // The open letters are wider than the original's: a gun's third row would run into its ammunition. The left part is
+        // drawn a little smaller then.
+        private static void MakeRoom(TMP_Text left, TMP_Text right)
+        {
+            if (!left || !right || left.text.Length == 0 || right.text.Length == 0) return;
+            float room = left.rectTransform.rect.width - right.GetPreferredValues(right.text).x - RowGap;
+            float width = left.GetPreferredValues(left.text).x;
+            if (width <= room) return;
+            int percent = Mathf.Max(SmallestRow, Mathf.FloorToInt(100f * room / width));
+            left.text = $"<size={percent}%>{left.text}</size>";
         }
 
         private static void Set(TMP_Text slot, string text, bool isRed = false)

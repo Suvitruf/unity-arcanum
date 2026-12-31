@@ -55,6 +55,7 @@ namespace Arcanum.Runtime.UI
             ft._color = color;
             ft._cam = Camera.main;
             ft.MakeText(text, color, new Vector2(40f, 12f), 8f);
+            ft.Billboard(); // drawn before its first Update, it would fill the screen for a frame
             return ft;
         }
 

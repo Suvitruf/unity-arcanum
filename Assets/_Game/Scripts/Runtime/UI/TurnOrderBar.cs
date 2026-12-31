@@ -8,7 +8,7 @@ using UnityEngine.UI;
 namespace Arcanum.Runtime.UI
 {
     /// <summary>
-    /// Optional turn-order strip below the HUD's top bar: one cell per combatant in initiative order,
+    /// Optional turn-order strip below the HUD's top bar: one cell per living combatant in initiative order,
     /// rotated so the CURRENT actor is first — order number, avatar (the critter's live world sprite)
     /// and action points (the actor's live pool; upcoming combatants show the pool they'll receive,
     /// max(5, SPEED)). Visible only during a turn-based fight. The component stays active on its holder
@@ -18,6 +18,10 @@ namespace Arcanum.Runtime.UI
     {
         private const int CellW = 56, CellH = 46, Pad = 4;
         private const int MaxCells = 8;
+
+        // The world and the health bars over the heads go on under the strip: they must not show through it.
+        private static readonly Color CurrentColor = new Color(0.42f, 0.32f, 0.08f, 1f);
+        private static readonly Color CellColor = new Color(0.1f, 0.1f, 0.11f, 1f);
 
         [SerializeField] private GameObject _panel; // the strip background (builder-placed, hidden by default)
 
@@ -41,18 +45,19 @@ namespace Arcanum.Runtime.UI
 
             IReadOnlyList<Critter> order = cm.Combatants;
             int cur = IndexOf(order, cm.Current);
-            int count = Mathf.Min(order.Count, MaxCells);
+            int count = 0;
 
             // Rebuild only when something the strip shows actually changed (turn, membership, AP).
-            bool changed = count != _shownCount;
-            for (int i = 0; i < count; i++)
+            bool changed = false;
+            for (int i = 0; i < order.Count && count < MaxCells; i++)
             {
                 Critter c = order[(cur + i) % order.Count];
+                if (!c.Body || c.Body.IsDead) continue; // the engine keeps the bodies near by in its list and passes them over
                 int ap = ApFor(cm, c, i == 0);
-                if (_shown[i].Actor != c || _shown[i].Ap != ap) changed = true;
-                _shown[i] = (c, ap);
+                if (_shown[count].Actor != c || _shown[count].Ap != ap) changed = true;
+                _shown[count++] = (c, ap);
             }
-            if (!changed) return;
+            if (!changed && count == _shownCount) return;
             if (count < _shownCount) System.Array.Clear(_shown, count, _shownCount - count);
             _shownCount = count;
 
@@ -88,7 +93,7 @@ namespace Arcanum.Runtime.UI
             rt.anchoredPosition = new Vector2(Pad + slot * (CellW + Pad), -Pad);
 
             var bg = go.AddComponent<Image>();
-            bg.color = current ? new Color(0.85f, 0.65f, 0.1f, 0.4f) : new Color(0f, 0f, 0f, 0.4f);
+            bg.color = current ? CurrentColor : CellColor;
             bg.raycastTarget = false;
 
             Text(rt, "Num", (slot + 1).ToString(), 9, TextAlignmentOptions.TopLeft,

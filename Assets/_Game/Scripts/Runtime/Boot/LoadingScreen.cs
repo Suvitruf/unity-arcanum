@@ -2,6 +2,7 @@ using System;
 using System.Text;
 using ApanasikDI;
 using Arcanum.Runtime.Controls;
+using Arcanum.Runtime.UI;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -98,6 +99,7 @@ namespace Arcanum.Runtime.Boot
             var scaler = go.GetComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
             scaler.referenceResolution = new Vector2(800, 600);
+            PlainUi.FitNow(scaler);
             var root = (RectTransform)go.transform;
             Stretch(root);
 

@@ -29,8 +29,8 @@ namespace Arcanum.Runtime.Combat
         private const int CanvasOrder = -10; // under the interface's canvas (0)
 
         private static readonly Color EmptyColor = new Color(0.25f, 0f, 0f, 0.85f);
-        private static readonly Color PanelColor = new Color(0.05f, 0.05f, 0.06f, 0.82f);
-        private static readonly Color ButtonColor = new Color(0.2f, 0.2f, 0.22f, 0.95f);
+        private static readonly Color PanelColor = new Color(0.05f, 0.05f, 0.06f);
+        private static readonly Color ButtonColor = new Color(0.2f, 0.2f, 0.22f);
 
         private readonly List<Bar> _bars = new List<Bar>();
         private ArcanumSectorDemo _world;
@@ -102,7 +102,10 @@ namespace Arcanum.Runtime.Combat
             _shownMode = combat.Mode;
             _shownCurrent = combat.Current;
             _shownAp = ap;
-            _status.text = turnBased ? _texts.Own("Turn-Based — %1's turn — AP %2", Name(combat.Current), ap) : _texts.Own("Real-Time");
+            bool isPlayer = combat.Current != null && combat.Current == _world.LocalCritter;
+            _status.text = !turnBased ? _texts.Own("Real-Time")
+                : isPlayer ? _texts.Own("Turn-Based — your turn — AP %1", ap)
+                : _texts.Own("Turn-Based — %1's turn — AP %2", Name(combat.Current), ap);
         }
 
         // The buttons say which keys do the same; the keys can be rebound.

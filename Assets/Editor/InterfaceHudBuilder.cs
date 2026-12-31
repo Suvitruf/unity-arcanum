@@ -232,8 +232,10 @@ namespace Arcanum.Editor.UI
             RectTransform toHolder = Place("TurnOrderBar", col, 0, 0, 800, 600, false); // full design rect
             var orderBar = toHolder.gameObject.AddComponent<Arcanum.Runtime.UI.TurnOrderBar>();
             RectTransform toPanel = Place("Panel", toHolder, 160, 44, 480, 54, false); // just under the 41px top bar
+            toPanel.pivot = new Vector2(0.5f, 1f); // it shrinks to its cells about the middle
+            toPanel.anchoredPosition += new Vector2(240f, 0f);
             var toBg = toPanel.gameObject.AddComponent<Image>();
-            toBg.color = new Color(0f, 0f, 0f, 0.35f);
+            toBg.color = new Color(0.03f, 0.03f, 0.03f, 1f);
             toBg.raycastTarget = false; // purely informational — never eats world clicks
             var toSo = new SerializedObject(orderBar);
             toSo.FindProperty("_panel").objectReferenceValue = toPanel.gameObject;

@@ -49,7 +49,16 @@ namespace Arcanum.Runtime.UI
             scaler.referenceResolution = new Vector2(height * 16f / 9f, height);
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
             scaler.matchWidthOrHeight = 1f;
+            FitNow(scaler);
             return canvas;
+        }
+
+        /// <summary>Puts a scaler's settings into effect. It scales its canvas when it is switched on and in its Update,
+        /// so one set up in code would show its first frame at the scale of another screen.</summary>
+        public static void FitNow(CanvasScaler scaler)
+        {
+            scaler.enabled = false;
+            scaler.enabled = true;
         }
 
         /// <summary>Makes an event system if the scene has none (a test scene, the data gate), on the

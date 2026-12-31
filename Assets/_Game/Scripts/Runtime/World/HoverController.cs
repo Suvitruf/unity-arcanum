@@ -211,7 +211,9 @@ namespace Arcanum.Runtime.World
                 labeled = _groundLabels.Show(World.GroundItems, Cam, _hot);
             else _groundLabels.Hide();
 
-            string name = _hot && !labeled ? _hot.EffectiveName : null;
+            // The one who speaks stays the hot thing for the whole talk, wherever the pointer is.
+            bool speaking = _hot && _hot == Demo.DialogSpeaker;
+            string name = _hot && !labeled && !speaking ? _hot.EffectiveName : null;
             bool shown = !string.IsNullOrEmpty(name);
             if (_label && _label.gameObject.activeSelf != shown) _label.gameObject.SetActive(shown);
             if (!shown) return;
