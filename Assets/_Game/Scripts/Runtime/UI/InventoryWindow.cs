@@ -581,7 +581,14 @@ namespace Arcanum.Runtime.UI
 
         protected override void OnShow()
         {
-            if (_sprites != null) UiSpriteBinder.BindAll(gameObject, _sprites);
+            if (_sprites != null)
+            {
+                UiSpriteBinder.BindAll(gameObject, _sprites);
+                // BindAll puts every baked picture back — the left half to the doll's 223, the target's
+                // figure to 349 — over the one the mode had chosen. Forget what is painted, so the mode
+                // picks its art again (sub_5782D0, inven_ui.c:3773); the window outlives its showing.
+                _leftArt = _targetDollArt = 0;
+            }
             SizeButton(_takeAllBtn);
             SizeButton(_arrangeBtn);
             SizeButton(PreviousFollower);
